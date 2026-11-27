@@ -3,6 +3,9 @@
    a constraint, when it is local to the table, so the SQL can recreate it
    with ALTER TABLE ... ADD CONSTRAINT rather than an inline NOT NULL, and
    whether there is one for the column dialog's "Don't validate?" switch.
+   Also return the name of the column's NOT NULL constraint, validated or
+   not, whether it is NO INHERIT, and whether it is inherited from a parent
+   (which cannot be altered), for the "No inherit?" switch.
    Apart from this, keep this file in step with default/properties.sql. #}
 WITH INH_TABLES AS
     (SELECT
@@ -56,8 +59,10 @@ SELECT DISTINCT ON (att.attnum) att.attname as name, att.atttypid, att.attlen, a
 	nn.conname AS notnull_notvalid_conname,
 	pg_catalog.pg_get_constraintdef(nn.oid) AS notnull_notvalid_condef,
 	{### Any NOT VALID NOT NULL constraint, including one inherited from a parent, which has no local row in nn ###}
-	EXISTS(SELECT 1 FROM pg_catalog.pg_constraint nnv WHERE nnv.conrelid = att.attrelid
-	    AND nnv.contype = 'n' AND nnv.conkey[1] = att.attnum AND NOT nnv.convalidated) AS notnull_notvalid
+	COALESCE(NOT nnc.convalidated, false) AS notnull_notvalid,
+	nnc.conname AS notnull_conname,
+	COALESCE(nnc.connoinherit, false) AS notnull_noinherit,
+	COALESCE(nnc.coninhcount > 0, false) AS notnull_inherited
 FROM pg_catalog.pg_attribute att
   JOIN pg_catalog.pg_type ty ON ty.oid=atttypid
   LEFT OUTER JOIN pg_catalog.pg_attrdef def ON adrelid=att.attrelid AND adnum=att.attnum
@@ -72,6 +77,8 @@ FROM pg_catalog.pg_attribute att
   LEFT OUTER JOIN pg_catalog.pg_constraint nn ON nn.conrelid = att.attrelid
     AND nn.contype = 'n' AND nn.conkey[1] = att.attnum
     AND NOT nn.convalidated AND nn.conislocal
+  LEFT OUTER JOIN pg_catalog.pg_constraint nnc ON nnc.conrelid = att.attrelid
+    AND nnc.contype = 'n' AND nnc.conkey[1] = att.attnum
 WHERE att.attrelid = {{tid}}::oid
 {% if clid %}
     AND att.attnum = {{clid}}::int
