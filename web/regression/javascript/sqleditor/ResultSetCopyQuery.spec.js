@@ -164,7 +164,7 @@ describe('ResultSetToolbar SQL query popup', () => {
     expect(sqlBtn).toHaveAttribute('aria-expanded', 'true');
   });
 
-  it('moves back inside the window when it grows past the right edge', () => {
+  it('moves back inside the window when it or the window resizes past its right edge', () => {
     // Other parts of the toolbar watch their sizes too.
     const observers = [];
     const origObserver = global.ResizeObserver;
@@ -200,8 +200,17 @@ describe('ResultSetToolbar SQL query popup', () => {
       onResize();
       expect(popup.style.left).toBe('0px');
 
+      // The window narrows without the popup changing size.
+      popup.style.left = '150px';
+      right = 619;
+      fireEvent(window, new Event('resize'));
+      expect(popup.style.left).toBe('81px');
+
       unmount();
       expect(observer.disconnect).toHaveBeenCalled();
+      popup.style.left = '150px';
+      fireEvent(window, new Event('resize'));
+      expect(popup.style.left).toBe('150px');
     } finally {
       global.ResizeObserver = origObserver;
       delete document.documentElement.clientWidth;

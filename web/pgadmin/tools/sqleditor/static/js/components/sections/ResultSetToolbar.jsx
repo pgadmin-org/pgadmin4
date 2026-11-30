@@ -152,16 +152,23 @@ function ShowDataOutputQueryPopup({query, anchorRef, onClose}) {
   });
 
   /* The portal renders the popup after its first effects have run, so watch
-     its size from here. It grows once the editor has rendered the query. */
-  const resizeObserverRef = useRef(null);
+     its size and the window's from here. The popup grows once the editor has
+     rendered the query, and the window can narrow whilst the popup is open. */
+  const stopWatchingRef = useRef(null);
   const setPopupRef = useCallback((ele)=>{
     popupRef.current = ele;
-    resizeObserverRef.current?.disconnect();
-    resizeObserverRef.current = null;
+    stopWatchingRef.current?.();
+    stopWatchingRef.current = null;
     if(ele) {
       setEditorPosition(anchorRef.current, ele, '.MuiBox-root', 29);
-      resizeObserverRef.current = new ResizeObserver(()=>keepInWindow(ele));
-      resizeObserverRef.current.observe(ele);
+      const onResize = ()=>keepInWindow(ele);
+      const observer = new ResizeObserver(onResize);
+      observer.observe(ele);
+      window.addEventListener('resize', onResize);
+      stopWatchingRef.current = ()=>{
+        observer.disconnect();
+        window.removeEventListener('resize', onResize);
+      };
     }
   }, []);
 
