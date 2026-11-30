@@ -31,7 +31,7 @@ export class VacuumSchema extends BaseUISchema {
   }
   isApplicableForOnly(state) {
     return (state?.op == 'VACUUM' || state?.op == 'ANALYZE') &&
-      Boolean(this.top?.nodeInfo?.table) && !this.top?.nodeInfo?.partition;
+      Boolean(this.top?.nodeInfo?.table);
   }
 
   get baseFields() {
@@ -119,8 +119,7 @@ export class VacuumSchema extends BaseUISchema {
       min_version: 120000,
     }, {
       // ONLY skips the inheritance children or partitions of the selected
-      // table, so it is meaningless unless a table is the target. It is
-      // hidden for a partition, as the command would then name its parent.
+      // table or partition, so it is meaningless unless one is the target.
       id: 'only',
       deps: ['op'],
       type: 'switch',

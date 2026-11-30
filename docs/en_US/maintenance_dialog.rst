@@ -38,8 +38,8 @@ maintenance:
 
    * Move the *ONLY* switch to the *Yes* position to specify that VACUUM should
      process only the selected table, and not its inheritance children or
-     partitions. This option is shown only when a table is selected, and is
-     available from v18 onwards.
+     partitions. This option is shown only when a table or partition is
+     selected, and is available from v18 onwards.
 
    * Move the *TRUNCATE* switch to the *Yes* position to specify that VACUUM
      should attempt to truncate off any empty pages at the end of the table and
@@ -89,8 +89,8 @@ maintenance:
 
    * Move the *ONLY* switch to the *Yes* position to specify that ANALYZE
      should process only the selected table, and not its inheritance children
-     or partitions. This option is shown only when a table is selected, and is
-     available from v18 onwards.
+     or partitions. This option is shown only when a table or partition is
+     selected, and is available from v18 onwards.
 
    * Use the *BUFFER USAGE LIMIT* field to specify the Buffer Access Strategy
      ring buffer size for ANALYZE. This size is used to calculate the number of
