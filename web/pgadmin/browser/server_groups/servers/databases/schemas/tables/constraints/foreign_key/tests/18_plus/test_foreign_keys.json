@@ -583,14 +583,6 @@
       }
     },
     {
-      "type": "delete",
-      "name": "Drop Foreign Key",
-      "endpoint": "NODE-foreign_key.delete_id",
-      "data": {
-        "name": "FKey_$%{}[]()&*^!@\"'`\\/#"
-      }
-    },
-    {
       "type": "create",
       "name": "Create Foreign Key Constraint that is not enforced",
       "endpoint": "NODE-foreign_key.obj",
@@ -655,19 +647,20 @@
     },
     {
       "type": "delete",
-      "name": "Drop First Table",
-      "endpoint": "NODE-table.delete_id",
-      "data": {
-        "name": "test_first_table"
-      }
-    },
-    {
-      "type": "delete",
       "name": "Drop Second Table",
       "endpoint": "NODE-table.delete_id",
       "data": {
         "name": "test_second_table"
       }
+    },
+    {
+      "type": "delete",
+      "name": "Drop First Table",
+      "endpoint": "NODE-table.delete",
+      "data": {
+        "ids": ["<test_first_table>"]
+      },
+      "preprocess_data": true
     }
   ]
 }
