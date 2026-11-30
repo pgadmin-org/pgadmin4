@@ -22,7 +22,7 @@ from pgadmin.utils.csrf import pgCSRFProtect
 from pgadmin.utils.ajax import bad_request
 from .utils import user_supported_mfa_methods, mfa_user_registered, \
     mfa_suppored_methods, ValidationException, mfa_delete, is_mfa_enabled, \
-    is_mfa_session_authenticated
+    is_mfa_session_authenticated, user_unavailable_mfa_methods
 from pgadmin.utils.constants import MessageType
 
 
@@ -307,6 +307,34 @@ def __handle_registration_view_for_post_method(
     return next_url, None, _mfa_auths
 
 
+def _flash_unavailable_mfa_methods(_other_methods: bool) -> None:
+    """
+    Tell the user, who has registered only for the auth methods that can't be
+    used at present (e.g. email, when email is turned off), why they have to
+    set up another auth method.
+
+    Args:
+        _other_methods (bool): Is any other auth method available to set up?
+    """
+    unavailable = user_unavailable_mfa_methods()
+
+    if len(unavailable) == 0:
+        return
+
+    labels = ', '.join("'{}'".format(mfa.label) for mfa in unavailable)
+
+    if _other_methods:
+        flash(_(
+            "{} can't be used at present. Set up another authentication "
+            "method to continue."
+        ).format(labels), MessageType.WARNING)
+    else:
+        flash(_(
+            "{} can't be used at present, and no other authentication "
+            "method is available. Contact your administrator."
+        ).format(labels), MessageType.ERROR)
+
+
 @pgCSRFProtect.exempt
 def registration_view() -> Response:
     """
@@ -378,6 +406,8 @@ def registration_view() -> Response:
             flash(_("Complete the authentication process first"),
                   MessageType.ERROR)
             return redirect(login_url("mfa.validate", next_url=next_url))
+        elif found_one_mfa is False:
+            _flash_unavailable_mfa_methods(len(mfa_list) > 0)
 
     return Response(render_template(
         "mfa/register.html", _=_,

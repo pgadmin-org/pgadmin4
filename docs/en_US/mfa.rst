@@ -38,7 +38,12 @@ modify the values for the following parameters.
 
 *NOTE: You must set the 'Mail server settings' in config_local.py or
 config_system.py in order to use 'email' as two-factor authentication method
-(see the* :ref:`config.py <config_py>` *documentation).*
+(see the* :ref:`config.py <config_py>` *documentation). If email is turned off
+by setting MAIL_SERVER to an empty string or None, 'email' is not offered, and
+a user who has registered only for 'email' must set up another method at their
+next login. That applies only whilst 'email' is in MFA_SUPPORTED_METHODS: if it
+is removed from the list, such a user is not asked for a second factor unless
+MFA_FORCE_REGISTRATION is True.*
 
 
 Configure two-factor authentication

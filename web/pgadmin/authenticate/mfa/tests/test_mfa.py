@@ -14,6 +14,7 @@ from .test_config import config_scenarios
 from .test_user_execution import user_execution_scenarios
 from .test_mfa_view import validation_view_scenarios
 from .test_email_retry import email_retry_scenarios
+from .test_email_unavailable import email_unavailable_scenarios
 from .utils import init_dummy_auth_class
 
 
@@ -22,6 +23,7 @@ test_scenarios += config_scenarios
 test_scenarios += user_execution_scenarios
 test_scenarios += validation_view_scenarios
 test_scenarios += email_retry_scenarios
+test_scenarios += email_unavailable_scenarios
 
 
 class TestMFATests(BaseTestGenerator):
