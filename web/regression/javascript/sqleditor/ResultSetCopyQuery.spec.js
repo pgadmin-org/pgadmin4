@@ -27,18 +27,23 @@ jest.mock('../../../pgadmin/tools/sqleditor/static/js/components/QueryToolCompon
 
 // Like the real editor, render the focusable query text followed by a closed
 // dialog that stays in the DOM with visibility hidden, and that, like the find
-// and go to line dialogs, handles Escape with preventDefault() alone.
+// and go to line dialogs, handles Escape with preventDefault() alone. Keep the
+// callback the editor calls when one of those dialogs opens or closes.
+let mockOnDialogToggle;
 jest.mock('../../../pgadmin/static/js/components/ReactCodeMirror', () => {
   const React = require('react');
   return {
     __esModule: true,
-    default: ({ value }) => React.createElement(React.Fragment, null,
-      React.createElement('div', { tabIndex: 0, 'data-test': 'query-text' }, value),
-      React.createElement('div', {
-        tabIndex: 0, style: { visibility: 'hidden' }, 'data-test': 'editor-dialog',
-        onKeyDown: (e) => { if(e.key === 'Escape') e.preventDefault(); },
-      }),
-    ),
+    default: ({ value, onDialogToggle }) => {
+      mockOnDialogToggle = onDialogToggle;
+      return React.createElement(React.Fragment, null,
+        React.createElement('div', { tabIndex: 0, 'data-test': 'query-text' }, value),
+        React.createElement('div', {
+          tabIndex: 0, style: { visibility: 'hidden' }, 'data-test': 'editor-dialog',
+          onKeyDown: (e) => { if(e.key === 'Escape') e.preventDefault(); },
+        }),
+      );
+    },
   };
 });
 
@@ -110,6 +115,27 @@ describe('ResultSetToolbar SQL query popup', () => {
 
     expect(document.body.querySelector('button[data-label="Copy SQL"]')).not.toBeNull();
     expect(document.body.querySelector('button[data-label="Copied!"]')).toBeNull();
+  });
+
+  it('hides the copy button whilst a dialog of the editor covers it', async () => {
+    const user = userEvent.setup();
+    const { container } = renderToolbar();
+    const sqlBtn = container.querySelector('#sql-query');
+    act(() => { sqlBtn.focus(); });
+    await user.keyboard('{Enter}');
+    expect(getCopyBtn()).not.toBeNull();
+
+    act(() => { mockOnDialogToggle(true); });
+    expect(getCopyBtn()).toBeNull();
+    // Tab skips the hidden button.
+    const queryText = getPopup().querySelector('[data-test="query-text"]');
+    act(() => { queryText.focus(); });
+    await user.tab();
+    expect(document.activeElement).toBe(queryText);
+
+    act(() => { mockOnDialogToggle(false); });
+    await user.tab();
+    expect(document.activeElement).toBe(getCopyBtn());
   });
 
   it('moves the focus into the popup when opened from the keyboard and keeps Tab inside it', async () => {

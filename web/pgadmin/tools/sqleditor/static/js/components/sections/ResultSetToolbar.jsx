@@ -147,6 +147,8 @@ function ShowDataOutputQueryPopup({query, anchorRef, onClose}) {
 
   const popupRef = useRef(null);
   const [isCopied, setIsCopied] = useState(false);
+  // The editor's find and go to line dialogs would cover the copy button.
+  const [editorDialogOpen, setEditorDialogOpen] = useState(false);
   const revertCopied = useDelayedCaller(()=>{
     setIsCopied(false);
   });
@@ -194,7 +196,7 @@ function ShowDataOutputQueryPopup({query, anchorRef, onClose}) {
           <FocusTrap open disableEnforceFocus disableRestoreFocus getTabbable={getVisibleTabbable}>
             <StyledEditor ref={setPopupRef} onKeyDown={onKeyDown} tabIndex={-1} role="dialog"
               aria-label={gettext('SQL query of data')}>
-              <PgIconButton size="small" className='DataOutputQuery-copyButton'
+              {!editorDialogOpen && <PgIconButton size="small" className='DataOutputQuery-copyButton'
                 icon={isCopied ? <CheckRoundedIcon /> : <FileCopyRoundedIcon />}
                 title={isCopied ? gettext('Copied!') : gettext('Copy SQL')}
                 onClick={async ()=>{
@@ -203,11 +205,12 @@ function ShowDataOutputQueryPopup({query, anchorRef, onClose}) {
                     revertCopied(1500);
                   }
                 }}
-              />
+              />}
               <CodeMirror
                 value={query || ''}
                 className={'textarea'}
                 readonly={true}
+                onDialogToggle={setEditorDialogOpen}
               />
             </StyledEditor>
           </FocusTrap>
