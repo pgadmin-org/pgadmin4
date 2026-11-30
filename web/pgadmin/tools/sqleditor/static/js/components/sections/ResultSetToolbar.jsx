@@ -66,9 +66,23 @@ const StyledEditor = styled('div')(({theme})=>({
   fontSize: '12px',
   ...theme.mixins.panelBorder.all,
   maxWidth:'50%',
-  overflow:'auto',
-  maxHeight:'35%',
+  /* Leave room for the editor's find and go to line dialogs, which are 250px
+     wide and sit over the top right of the query, and for the start of a short
+     query beside them. This wins over the cap in a narrow window. */
+  minWidth: 'min(400px, calc(100% - 20px))',
+  overflow:'hidden',
   outline: 0,
+  /* The editor scrolls the query instead of the popup, so the dialogs, which
+     are positioned against the editor, stay in view when a search moves to a
+     match further down. The popup is positioned against the window, so this is
+     the same 35% cap it had before, less its borders. */
+  '& .cm-editor': {
+    minHeight: '72px',
+    maxHeight: 'calc(35vh - 2px)',
+  },
+  '& .cm-scroller': {
+    overflow: 'auto',
+  },
   '& .textarea': {
     border: 0,
     outline: 0,
@@ -105,6 +119,16 @@ function getVisibleTabbable(root) {
     .map((a)=>a.node);
 }
 
+/* setEditorPosition() places the popup once, measuring against the toolbar,
+   which is wider than the window when the window is narrow, so pull the popup
+   back inside the window, keeping the right of the editor's dialogs visible. */
+function keepInWindow(ele) {
+  const overflow = ele.getBoundingClientRect().right + 10 - document.documentElement.clientWidth;
+  if(overflow > 0) {
+    ele.style.left = `${Math.max(ele.offsetLeft - overflow, 0)}px`;
+  }
+}
+
 function ShowDataOutputQueryPopup({query, anchorRef, onClose}) {
   function onKeyDown(e) {
     if(e.keyCode == 13) {
@@ -127,6 +151,20 @@ function ShowDataOutputQueryPopup({query, anchorRef, onClose}) {
     setIsCopied(false);
   });
 
+  /* The portal renders the popup after its first effects have run, so watch
+     its size from here. It grows once the editor has rendered the query. */
+  const resizeObserverRef = useRef(null);
+  const setPopupRef = useCallback((ele)=>{
+    popupRef.current = ele;
+    resizeObserverRef.current?.disconnect();
+    resizeObserverRef.current = null;
+    if(ele) {
+      setEditorPosition(anchorRef.current, ele, '.MuiBox-root', 29);
+      resizeObserverRef.current = new ResizeObserver(()=>keepInWindow(ele));
+      resizeObserverRef.current.observe(ele);
+    }
+  }, []);
+
   /* The focus trap moves the focus into the popup when it opens and keeps
      Tab and Shift+Tab inside it. It does not enforce the focus, so a mouse
      click elsewhere still focuses whatever was clicked, and the click-away
@@ -147,11 +185,8 @@ function ShowDataOutputQueryPopup({query, anchorRef, onClose}) {
       }}>
         <div>
           <FocusTrap open disableEnforceFocus disableRestoreFocus getTabbable={getVisibleTabbable}>
-            <StyledEditor ref={(ele)=>{
-              popupRef.current = ele;
-              setEditorPosition(anchorRef.current, ele, '.MuiBox-root', 29);
-            }} onKeyDown={onKeyDown} tabIndex={-1} role="dialog"
-            aria-label={gettext('SQL query of data')}>
+            <StyledEditor ref={setPopupRef} onKeyDown={onKeyDown} tabIndex={-1} role="dialog"
+              aria-label={gettext('SQL query of data')}>
               <PgIconButton size="small" className='DataOutputQuery-copyButton'
                 icon={isCopied ? <CheckRoundedIcon /> : <FileCopyRoundedIcon />}
                 title={isCopied ? gettext('Copied!') : gettext('Copy SQL')}

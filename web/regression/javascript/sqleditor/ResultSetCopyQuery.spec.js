@@ -164,6 +164,50 @@ describe('ResultSetToolbar SQL query popup', () => {
     expect(sqlBtn).toHaveAttribute('aria-expanded', 'true');
   });
 
+  it('moves back inside the window when it grows past the right edge', () => {
+    // Other parts of the toolbar watch their sizes too.
+    const observers = [];
+    const origObserver = global.ResizeObserver;
+    global.ResizeObserver = jest.fn((cb) => {
+      const observer = {cb, observe: jest.fn(), disconnect: jest.fn()};
+      observers.push(observer);
+      return observer;
+    });
+    Object.defineProperty(document.documentElement, 'clientWidth', {value: 560, configurable: true});
+    try {
+      const { unmount } = renderToolbar();
+      fireEvent.click(document.body.querySelector('#sql-query'));
+      const popup = getPopup();
+      const observer = observers.find((o)=>o.observe.mock.calls.some(([ele])=>ele === popup));
+      expect(observer).toBeDefined();
+      const onResize = observer.cb;
+
+      // 10px clear of the right edge already, so it stays where it is.
+      Object.defineProperty(popup, 'offsetLeft', {value: 150});
+      let right = 550;
+      popup.getBoundingClientRect = () => ({right});
+      popup.style.left = '150px';
+      onResize();
+      expect(popup.style.left).toBe('150px');
+
+      // The editor's dialogs at its right would be cut off by the window.
+      right = 619;
+      onResize();
+      expect(popup.style.left).toBe('81px');
+
+      // Wider than the window, so it starts at the left edge.
+      right = 750;
+      onResize();
+      expect(popup.style.left).toBe('0px');
+
+      unmount();
+      expect(observer.disconnect).toHaveBeenCalled();
+    } finally {
+      global.ResizeObserver = origObserver;
+      delete document.documentElement.clientWidth;
+    }
+  });
+
   it('closes on a click outside it, and the SQL button still toggles it', async () => {
     const user = userEvent.setup();
     const { container } = renderToolbar();
