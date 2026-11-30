@@ -11,6 +11,7 @@ import getApiInstance from 'sources/api_instance';
 import MaintenanceSchema, {getVacuumSchema} from './maintenance.ui';
 import { getNodeListByName } from '../../../../browser/static/js/node_ajax';
 import { AllPermissionTypes } from '../../../../browser/static/js/constants';
+import { getMaintenanceExtraData } from './maintenance_utils';
 
 define([
   'sources/gettext', 'sources/url_for', 'sources/pgadmin', 'pgadmin.browser',
@@ -93,28 +94,7 @@ define([
       );
     },
     setExtraParameters(treeInfo) {
-      let extraData = {};
-      extraData['database'] = treeInfo.database._label;
-      if(treeInfo?.schema) {
-        extraData['schema'] = treeInfo?.schema._label;
-      }
-      if(treeInfo?.table) {
-        extraData['table'] = treeInfo?.table._label;
-      }
-      if(treeInfo?.mview) {
-        extraData['table'] = treeInfo?.mview._label;
-      }
-      if(treeInfo?.primary_key) {
-        extraData['primary_key'] = treeInfo?.primary_key._label;
-      }
-      if(treeInfo?.unique_constraint) {
-        extraData['unique_constraint'] = treeInfo?.unique_constraint._label;
-      }
-      if(treeInfo?.index) {
-        extraData['index'] = treeInfo?.index._label;
-      }
-      extraData['save_btn_icon'] = 'done';
-      return extraData;
+      return getMaintenanceExtraData(treeInfo);
     },
     /*
       Open the dialog for the maintenance functionality

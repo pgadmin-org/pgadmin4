@@ -44,8 +44,18 @@ describe('MaintenanceSchema', ()=>{
       expect(getOnlyField(tableNode).min_version).toBe(180000);
     });
 
-    it.each(['VACUUM', 'ANALYZE'])('is enabled for %s on a table', (op)=>{
-      let field = getOnlyField(tableNode);
+    const partitionNode = {
+      schema: {label: 'public'}, table: {label: 'parent'},
+      partition: {label: 'part'}, server: {version: 180000},
+    };
+
+    it.each([
+      ['VACUUM', 'a table', tableNode],
+      ['ANALYZE', 'a table', tableNode],
+      ['VACUUM', 'a partition', partitionNode],
+      ['ANALYZE', 'a partition', partitionNode],
+    ])('is enabled for %s on %s', (op, _desc, nodeInfo)=>{
+      let field = getOnlyField(nodeInfo);
       let state = {op: op, only: true};
       expect(field.visible(state)).toBe(true);
       expect(field.disabled(state)).toBe(false);
@@ -65,10 +75,6 @@ describe('MaintenanceSchema', ()=>{
       ['a materialized view', {
         schema: {label: 'public'}, mview: {label: 'mv'},
         server: {version: 180000},
-      }],
-      ['a partition', {
-        schema: {label: 'public'}, table: {label: 'parent'},
-        partition: {label: 'part'}, server: {version: 180000},
       }],
     ])('is cleared for %s', (_desc, nodeInfo)=>{
       let field = getOnlyField(nodeInfo);
