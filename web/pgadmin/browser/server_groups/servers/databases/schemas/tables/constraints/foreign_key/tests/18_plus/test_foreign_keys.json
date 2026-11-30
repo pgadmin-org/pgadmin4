@@ -302,16 +302,8 @@
       "endpoint": "NODE-foreign_key.delete_id",
       "data": {
         "name": "FKey_period"
-      }
-    },
-    {
-      "type": "delete",
-      "name": "Drop Table with a Foreign Key using PERIOD",
-      "endpoint": "NODE-table.delete_id",
-      "data": {
-        "name": "test_period_table"
       },
-      "post_scenario_sql": "DROP TABLE testschema.test_period_ref_table;"
+      "post_scenario_sql": "DROP TABLE testschema.test_period_table, testschema.test_period_ref_table;"
     },
     {
       "type": "create",
