@@ -12,10 +12,10 @@ the server dialog and the servers.json import."""
 
 import json
 import config
-from pgadmin.model import db, Role, Server, ServerGroup, User
+from pgadmin.model import db, Role, Server, User
 from pgadmin.utils.route import BaseTestGenerator
 from regression.python_test_utils import test_utils as utils
-from .utils import restore_server_fixture_on_cleanup
+from .utils import restore_server_fixture_on_cleanup, own_server_group
 from regression.test_setup import config_data
 from regression.python_test_utils.test_utils import \
     create_user_wise_test_client
@@ -53,27 +53,6 @@ def _grant_user_role(test_case, email):
                 db.session.commit()
 
     test_case.addCleanup(revoke)
-
-
-def _own_group(test_case, email):
-    """Give the test user a server group of its own, as a user created
-    through user management would have, and return its id: a server can
-    only be added to one of its owner's groups."""
-    app = test_case.app
-    with app.app_context():
-        user = User.query.filter_by(email=email).first()
-        group = ServerGroup(user_id=user.id, name='Servers')
-        db.session.add(group)
-        db.session.commit()
-        gid = group.id
-
-    def remove():
-        with app.app_context():
-            ServerGroup.query.filter_by(id=gid).delete()
-            db.session.commit()
-
-    test_case.addCleanup(remove)
-    return gid
 
 
 def _server_row(app, sid):
@@ -135,7 +114,7 @@ class NonAdminServerSharingTestCase(BaseTestGenerator):
     @create_user_wise_test_client(test_user_details)
     def runTest(self):
         _grant_user_role(self, test_user_details['login_username'])
-        gid = _own_group(self, test_user_details['login_username'])
+        gid = own_server_group(self, test_user_details['login_username'])
         server = dict(self.server)
         server.pop('shared', None)
         server.pop('shared_username', None)

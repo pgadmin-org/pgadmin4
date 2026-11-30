@@ -44,7 +44,7 @@ import config
 
 from pgadmin.utils.route import BaseTestGenerator
 from pgadmin.browser.server_groups.servers.tests.utils import \
-    restore_server_fixture_on_cleanup
+    restore_server_fixture_on_cleanup, own_server_group
 from regression.python_test_utils import test_utils as utils
 from regression.test_setup import config_data
 from regression.python_test_utils.test_utils import \
@@ -253,6 +253,8 @@ class AdhocConnectServerStoredRoutingTestCase(BaseTestGenerator):
 
     @create_user_wise_test_client(test_user_details)
     def runTest(self):
+        # The clone goes in one of the caller's own groups.
+        own_server_group(self, test_user_details['login_username'])
         data = dict(
             server_name=self.PROBE_NAME,
             did=self.server.get('did', 1),
