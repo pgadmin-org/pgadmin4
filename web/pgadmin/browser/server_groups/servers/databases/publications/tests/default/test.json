@@ -158,6 +158,33 @@
     },
     {
       "type": "create",
+      "name": "Create Publication with no events and no partition root option",
+      "endpoint": "NODE-publication.obj",
+      "sql_endpoint": "NODE-publication.sql_id",
+      "msql_endpoint": "NODE-publication.msql",
+      "data": {
+        "name": "test_publication_no_events_2",
+        "evnt_insert": false,
+        "evnt_update": false,
+        "evnt_delete": false,
+        "evnt_truncate": false,
+        "pubowner": "<OWNER>",
+        "all_table": true,
+        "pubtable": ""
+      },
+      "expected_sql_file": "create_publication_no_events_no_root.sql",
+      "expected_msql_file": "create_publication_no_events_no_root_msql.sql"
+    },
+    {
+      "type": "delete",
+      "name": "Drop publication with no events and no partition root option",
+      "endpoint": "NODE-publication.delete_id",
+      "data": {
+        "name": "test_publication_no_events_2"
+      }
+    },
+    {
+      "type": "create",
       "name": "Create  Publication for few tables",
       "endpoint": "NODE-publication.obj",
       "sql_endpoint": "NODE-publication.sql_id",
