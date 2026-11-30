@@ -7,6 +7,7 @@
 #
 ##############################################################################
 import datetime
+import time
 from types import SimpleNamespace
 from unittest.mock import patch, MagicMock
 
@@ -18,28 +19,33 @@ from pgadmin.authenticate.mfa.utils import ValidationException
 
 
 __MFA_PACKAGE = '.'.join((__package__.split('.'))[:-1])
-_SECRET = 'JBSWY3DPEHPK3PXP'
+_SECRET = 'JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP'
+_STEP = 30
+# 2026-01-01 12:00:15 UTC: mid-way through a step, so the frozen clock is
+# unambiguous.
+_NOW = 1767268815
 
 
 class _FrozenDatetime(datetime.datetime):
     """Stands in for datetime.datetime inside pyotp, with a fixed now()."""
     @classmethod
     def now(cls, tz=None):
-        return _NOW
-
-
-# Mid-way through a 30-second step, so the frozen clock is unambiguous.
-_NOW = _FrozenDatetime(2026, 1, 1, 12, 0, 15, tzinfo=datetime.timezone.utc)
+        return cls.fromtimestamp(_NOW, tz=datetime.timezone.utc)
 
 
 def _code(offset):
     """The code for the step *offset* steps away from the frozen clock."""
-    return pyotp.TOTP(_SECRET).at(_NOW, offset)
+    return pyotp.TOTP(_SECRET).at(_NOW + offset * _STEP)
 
 
 def _with_frozen_clock(fn):
+    # pyotp 2.9 reads the clock from datetime.datetime.now() and 2.12
+    # from time.time(), so freeze both.
     with patch('pyotp.totp.datetime',
-               new=SimpleNamespace(datetime=_FrozenDatetime)):
+               new=SimpleNamespace(datetime=_FrozenDatetime)), \
+            patch('pyotp.totp.time',
+                  new=SimpleNamespace(time=lambda: _NOW,
+                                      mktime=time.mktime)):
         return fn()
 
 
