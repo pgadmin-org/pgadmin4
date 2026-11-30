@@ -2469,6 +2469,25 @@ Failed to reset the connection to the server due to following error:
             else:
                 return query
 
+    @staticmethod
+    def _restore_cursor_position(cur, pos):
+        """
+        Move the cursor back to pos, the index of the next row to fetch.
+        :param cur: cursor object
+        :param pos: position to restore
+        """
+        try:
+            cur.scroll(pos, mode='absolute')
+        except IndexError:
+            # A client-side cursor that has read every row sits one past
+            # the last row, which psycopg will not scroll to, so move to
+            # the last row and read it to leave the cursor exhausted again.
+            # Server-side cursors never raise here.
+            if pos < 1:
+                raise
+            cur.scroll(pos - 1, mode='absolute')
+            cur.fetchone()
+
     def download_binary_data(self, cur, params):
         """
         This function will return the binary data for the given query.
@@ -2492,7 +2511,7 @@ Failed to reset the connection to the server due to following error:
                 row = cur.fetchone()
             finally:
                 # Always restore the cursor position
-                cur.scroll(saved_pos, mode='absolute')
+                self._restore_cursor_position(cur, saved_pos)
 
             if row is None or col_pos >= len(row):
                 return internal_server_error(
