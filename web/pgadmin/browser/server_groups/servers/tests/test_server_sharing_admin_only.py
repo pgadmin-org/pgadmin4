@@ -15,7 +15,7 @@ import config
 from pgadmin.model import db, Role, Server, User
 from pgadmin.utils.route import BaseTestGenerator
 from regression.python_test_utils import test_utils as utils
-from .utils import restore_server_fixture_on_cleanup
+from .utils import restore_server_fixture_on_cleanup, own_server_group
 from regression.test_setup import config_data
 from regression.python_test_utils.test_utils import \
     create_user_wise_test_client
@@ -114,6 +114,7 @@ class NonAdminServerSharingTestCase(BaseTestGenerator):
     @create_user_wise_test_client(test_user_details)
     def runTest(self):
         _grant_user_role(self, test_user_details['login_username'])
+        gid = own_server_group(self, test_user_details['login_username'])
         server = dict(self.server)
         server.pop('shared', None)
         server.pop('shared_username', None)
@@ -121,7 +122,7 @@ class NonAdminServerSharingTestCase(BaseTestGenerator):
 
         servers_before = _server_count(self.app)
         response = self.tester.post(
-            '/browser/server/obj/{0}/'.format(utils.SERVER_GROUP),
+            '/browser/server/obj/{0}/'.format(gid),
             data=json.dumps(server),
             content_type='html/json'
         )
@@ -138,7 +139,7 @@ class NonAdminServerSharingTestCase(BaseTestGenerator):
                 data = dict(self.update, id=self.server_id)
                 response = self.tester.put(
                     '/browser/server/obj/{0}/{1}'.format(
-                        utils.SERVER_GROUP, self.server_id),
+                        gid, self.server_id),
                     data=json.dumps(data),
                     content_type='html/json'
                 )

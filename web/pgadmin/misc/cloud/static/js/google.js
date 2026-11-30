@@ -13,6 +13,7 @@ import { getNodeAjaxOptions, getNodeListById } from 'pgbrowser/node_ajax';
 import SchemaView from '../../../../static/js/SchemaView';
 import url_for from 'sources/url_for';
 import { isEmptyString } from 'sources/validators';
+import { ownServerGroupId } from './cloud_constants';
 import PropTypes from 'prop-types';
 import getApiInstance from '../../../../static/js/api_instance';
 import { CloudWizardEventsContext } from './CloudWizard';
@@ -194,10 +195,13 @@ export function GoogleDatabaseDetails(props) {
 
   React.useMemo(() => {
     const googleDBSchema = new GoogleDatabaseSchema({
-      server_groups: ()=>getNodeListById(pgAdmin.Browser.Nodes['server_group'], props.nodeInfo, props.nodeData),
+      // Only the user's own groups: a shared group is not one a server can be
+      // added to.
+      server_groups: ()=>getNodeListById(pgAdmin.Browser.Nodes['server_group'], props.nodeInfo, props.nodeData, {},
+        (sg)=> !sg.is_shared),
     },
     {
-      gid: props.nodeInfo['server_group']._id,
+      gid: ownServerGroupId(props.nodeInfo),
     }
     );
     setGoogleDBInstance(googleDBSchema);
@@ -249,7 +253,7 @@ export function validateGoogleStep3(cloudDBDetails, nodeInfo) {
     isError = true;
   }
 
-  if (isEmptyString(cloudDBDetails.gid)) cloudDBDetails.gid = nodeInfo['server_group']._id;
+  if (isEmptyString(cloudDBDetails.gid)) cloudDBDetails.gid = ownServerGroupId(nodeInfo);
   return isError;
 }
 

@@ -20,3 +20,11 @@ export const CLOUD_PROVIDERS_LABELS = {
   GOOGLE: 'Google Cloud SQL',
   STARFLEET: 'pgEdge Starfleet',
 };
+
+// The group a new cloud server starts in: the group the wizard was opened
+// from, unless that group is shown only because it holds another user's
+// shared servers, as a server cannot be added to it.
+export function ownServerGroupId(nodeInfo) {
+  const group = nodeInfo?.['server_group'];
+  return group && !group.is_shared ? group._id : undefined;
+}

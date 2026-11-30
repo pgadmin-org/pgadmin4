@@ -18,7 +18,8 @@ from flask_security import current_user
 from pgadmin.utils import PgAdminModule, get_invalid_connection_param_key, \
     ServiceNotAllowed, check_connection_params_allowed
 from pgadmin.model import db, Server
-from pgadmin.utils.server_access import get_server
+from pgadmin.utils.server_access import get_server, get_server_group, \
+    get_server_groups_for_user
 from pgadmin.utils.driver import get_driver
 from pgadmin.utils.ajax import bad_request, make_json_response
 from pgadmin.browser.server_groups.servers.utils import (
@@ -61,6 +62,22 @@ def _routing_preserved_params(requested, stored):
     params.update({k: stored[k] for k in ROUTING_CONNECTION_PARAMS
                    if stored.get(k) is not None})
     return params
+
+
+def _owned_server_group(data, preferred_gid=None):
+    """
+    Return the server group an ad hoc server goes in, which the user must
+    own, as when creating a server in the server dialog: the one given in
+    the request, else preferred_gid if the user owns it, else the user's
+    first group. None when there is no such group.
+    """
+    if 'gid' in data:
+        return get_server_group(data['gid'], hide_shared=True)
+    group = get_server_group(preferred_gid, hide_shared=True)
+    if group is None:
+        groups = get_server_groups_for_user(hide_shared=True)
+        group = groups[0] if groups else None
+    return group
 
 
 def _not_registered_error():
@@ -261,8 +278,18 @@ def adhoc_connect_server():
                     if connection_params is None:
                         return _not_registered_error()
 
+                # The clone goes in a group the user owns, not necessarily
+                # the source's: a shared server's group belongs to its owner.
+                group = _owned_server_group(data, server.servergroup_id)
+                if group is None:
+                    return bad_request(gettext('Server group not found.'))
+
                 # Clone the server object
                 server = server.clone()
+                # Set the relationship, not just the column: clone() copies
+                # the source's loaded servergroup, which would otherwise put
+                # the source's group back on flush.
+                server.servergroup = group
 
                 # Server.clone() copies every column from the source row,
                 # including user_id/shared/shared_username. When the source
@@ -297,9 +324,13 @@ def adhoc_connect_server():
                 if not can_register_server:
                     return _not_registered_error()
 
+                group = _owned_server_group(data)
+                if group is None:
+                    return bad_request(gettext('Server group not found.'))
+
                 server = Server(
                     user_id=current_user.id,
-                    servergroup_id=data.get('gid', 1),
+                    servergroup_id=group.id,
                     name=new_server_name,
                     host=new_host,
                     port=new_port,

@@ -808,3 +808,35 @@ class TestGetSharedServerRaisesOnNone(BaseTestGenerator):
         self.assertIn(
             'Failed to create shared server',
             str(ctx.exception))
+
+
+class TestGetSharedServerUsesServerGroup(BaseTestGenerator):
+    """Verify get_shared_server() files a new SharedServer under the
+    shared server's own group, not the group given in the request."""
+
+    scenarios = [
+        ('Creates the SharedServer in the server\'s group',
+         dict(test_method='test_uses_server_group')),
+    ]
+
+    def runTest(self):
+        getattr(self, self.test_method)()
+
+    @patch(SRV_MODULE + '.SharedServer')
+    @patch(SRV_MODULE + '.current_user')
+    def test_uses_server_group(self, mock_cu, mock_ss):
+        mock_cu.id = 200
+        # No record at first; one exists once it has been created.
+        mock_ss.query.filter_by.return_value.first.side_effect = \
+            [None, MagicMock()]
+
+        from pgadmin.browser.server_groups.servers import \
+            ServerModule
+
+        server = _make_server(servergroup_id=7)
+
+        with patch.object(ServerModule,
+                          'create_shared_server') as create:
+            ServerModule.get_shared_server(server, 99)
+
+        create.assert_called_once_with(server, 7)
