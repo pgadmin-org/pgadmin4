@@ -63,11 +63,14 @@ CopyButton.propTypes = {
 };
 
 
-export default function CodeMirror({className, currEditor, showCopyBtn=false, customKeyMap=[], onTextSelect, ...props}) {
+export default function CodeMirror({className, currEditor, showCopyBtn=false, customKeyMap=[], onTextSelect, onDialogToggle, ...props}) {
   const editor = useRef();
   const [[showFind, isReplace, findKey], setShowFind] = useState([false, false, false]);
   const [showGoto, setShowGoto] = useState(false);
   const [showCopy, setShowCopy] = useState(false);
+  /* The find and go to line dialogs sit over the top right corner, where the
+     copy button is, so the button is hidden whilst either one is open. */
+  const dialogOpen = showFind || showGoto;
   const preferences = usePreferences().getPreferencesForModule('sqleditor');
   const editorPrefs = usePreferences().getPreferencesForModule('editor');
 
@@ -152,6 +155,10 @@ export default function CodeMirror({className, currEditor, showCopyBtn=false, cu
   const onMouseEnter = useCallback(()=>{showCopyBtn && setShowCopy(true);}, []);
   const onMouseLeave = useCallback(()=>{showCopyBtn && setShowCopy(false);}, []);
 
+  useEffect(() => {
+    onDialogToggle?.(dialogOpen);
+  }, [dialogOpen]);
+
   // Use to handle text selection events.
   useEffect(() => {
     if (!onTextSelect) return;
@@ -183,7 +190,7 @@ export default function CodeMirror({className, currEditor, showCopyBtn=false, cu
   return (
     <Root className={[className].join(' ')} onMouseEnter={onMouseEnter} onMouseLeave={onMouseLeave} >
       <Editor currEditor={currEditorWrap} customKeyMap={finalCustomKeyMap} {...props} />
-      {showCopy && <CopyButton editor={editor.current} />}
+      {showCopy && !dialogOpen && <CopyButton editor={editor.current} />}
       <FindDialog key={findKey} editor={editor.current} show={showFind} replace={isReplace} onClose={closeFind} />
       <GotoDialog editor={editor.current} show={showGoto} onClose={closeGoto} />
     </Root>
@@ -196,4 +203,7 @@ CodeMirror.propTypes = {
   showCopyBtn: PropTypes.bool,
   customKeyMap: PropTypes.array,
   onTextSelect:PropTypes.func,
+  // Called with true when the find or go to line dialog opens, and false when
+  // it closes, so that a copy button of the parent's own can be hidden too.
+  onDialogToggle: PropTypes.func,
 };
