@@ -19,6 +19,7 @@ from flask_login import current_user
 from flask_security import send_mail
 
 import config
+from pgadmin.utils import is_mail_enabled
 from pgadmin.utils.csrf import pgCSRFProtect
 from .registry import BaseMFAuth
 from .utils import ValidationException, mfa_add, fetch_auth_option
@@ -75,6 +76,11 @@ def _send_code_to_email(_email: str = None) -> (bool, int, str):
 
     if _email is None:
         return False, 401, _("No email address is available.")
+
+    if not is_mail_enabled():
+        return False, 503, _(
+            "Email is turned off, so the code cannot be sent."
+        )
 
     try:
         session["mfa_email_code"] = __generate_otp()
@@ -286,6 +292,12 @@ class EmailAuthentication(BaseMFAuth):
     @property
     def label(self):
         return email_authentication_label()
+
+    @property
+    def is_available(self):
+        # The code is sent by email, so this method can't be used when
+        # email is turned off.
+        return is_mail_enabled()
 
     def validate(self, **kwargs):
         code = kwargs.get('code', None)

@@ -434,7 +434,8 @@ SESSION_DIGEST_METHOD = 'hashlib.sha256'
 # See: http://pythonhosted.org/Flask-Mail/ for more info
 # Set MAIL_SERVER to '' or None to turn email off. Password recovery needs
 # email, so the "Forgotten your password?" link is then hidden and the
-# password recovery pages are refused.
+# password recovery pages are refused. The 'email' method of two-factor
+# authentication is not offered either.
 MAIL_SERVER = 'localhost'
 MAIL_PORT = 25
 MAIL_USE_SSL = False
@@ -1053,7 +1054,8 @@ MFA_FORCE_REGISTRATION = False
 MFA_SUPPORTED_METHODS = ["email", "authenticator"]
 
 # NOTE: Please set the 'Mail server settings' to use 'email' as two-factor
-#       authentication method.
+#       authentication method. When email is turned off, a user registered
+#       only for 'email' must set up another method at their next login.
 
 # Subject for the email verification code
 # Default: <APP_NAME> - Verification Code
