@@ -100,7 +100,10 @@ export function AwsInstanceDetails(props) {
           return url_for('rds.db_instances');
         }
       }),
-      server_groups: ()=>getNodeListById(pgAdmin.Browser.Nodes['server_group'], props.nodeInfo, props.nodeData),
+      // Only the user's own groups: a shared group is not one a server can be
+      // added to.
+      server_groups: ()=>getNodeListById(pgAdmin.Browser.Nodes['server_group'], props.nodeInfo, props.nodeData, {},
+        (sg)=> !sg.is_shared),
     }, {
       gid: props.nodeInfo['server_group']._id,
       hostIP: props.hostIP,
@@ -135,7 +138,10 @@ export function AwsDatabaseDetails(props) {
 
   React.useMemo(() => {
     const cloudDBSchema = new DatabaseSchema({
-      server_groups: ()=>getNodeListById(pgAdmin.Browser.Nodes['server_group'], props.nodeInfo, props.nodeData),
+      // Only the user's own groups: a shared group is not one a server can be
+      // added to.
+      server_groups: ()=>getNodeListById(pgAdmin.Browser.Nodes['server_group'], props.nodeInfo, props.nodeData, {},
+        (sg)=> !sg.is_shared),
     },
     {
       gid: props.nodeInfo['server_group']._id,

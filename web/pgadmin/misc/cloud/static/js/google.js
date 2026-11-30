@@ -194,7 +194,10 @@ export function GoogleDatabaseDetails(props) {
 
   React.useMemo(() => {
     const googleDBSchema = new GoogleDatabaseSchema({
-      server_groups: ()=>getNodeListById(pgAdmin.Browser.Nodes['server_group'], props.nodeInfo, props.nodeData),
+      // Only the user's own groups: a shared group is not one a server can be
+      // added to.
+      server_groups: ()=>getNodeListById(pgAdmin.Browser.Nodes['server_group'], props.nodeInfo, props.nodeData, {},
+        (sg)=> !sg.is_shared),
     },
     {
       gid: props.nodeInfo['server_group']._id,

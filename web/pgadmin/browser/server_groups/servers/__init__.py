@@ -1101,6 +1101,15 @@ class ServerNode(PGChildNodeView):
         if sharing_err:
             return forbidden(errmsg=sharing_err)
 
+        # Moving a server to another group needs a group the user owns, as
+        # when creating one. An unchanged group is let through, as a shared
+        # server's non-owner record keeps the owner's group.
+        if 'gid' in data and \
+                str(data['gid']) != \
+                str((sharedserver or server).servergroup_id) and \
+                get_server_group(data['gid'], hide_shared=True) is None:
+            return bad_request(gettext('Server group not found.'))
+
         data, passexec_err = prepare_passexec_data(
             data, _is_non_owner(server))
         if passexec_err:
@@ -1490,6 +1499,13 @@ class ServerNode(PGChildNodeView):
         if not crypt_key_present:
             raise CryptKeyMissing
 
+        # A server is always filed under one of its owner's own groups,
+        # never under a group another user owns (even one shown because it
+        # holds a shared server).
+        gid = data.get('gid', gid)
+        if get_server_group(gid, hide_shared=True) is None:
+            return bad_request(gettext('Server group not found.'))
+
         # Some fields can be provided with service file so they are optional
         if 'service' in data and not data['service']:
             required_args.extend([
@@ -1528,7 +1544,7 @@ class ServerNode(PGChildNodeView):
         try:
             server = Server(
                 user_id=current_user.id,
-                servergroup_id=data.get('gid', gid),
+                servergroup_id=gid,
                 name=data.get('name'),
                 host=data.get('host', None),
                 port=data.get('port'),
