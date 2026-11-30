@@ -600,9 +600,12 @@ export default class ColumnSchema extends BaseUISchema {
           return false;
         }
         // A validated NOT NULL constraint cannot be made NOT VALID, but a
-        // NOT VALID one can be validated, and one can be added.
+        // NOT VALID one can be validated, and one can be added. One that
+        // is only inherited from a parent has no local name, and is
+        // validated on the parent.
         let origData = obj.getOrigData(state);
-        return Boolean(origData.attnotnull) && !origData.notnull_notvalid;
+        return Boolean(origData.attnotnull) && !(origData.notnull_notvalid
+          && origData.notnull_notvalid_conname);
       },
     }, {
       id: 'colconstype',

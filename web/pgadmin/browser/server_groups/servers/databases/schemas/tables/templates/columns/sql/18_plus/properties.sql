@@ -55,7 +55,9 @@ SELECT DISTINCT ON (att.attnum) att.attname as name, att.atttypid, att.attlen, a
 	pg_catalog.format_type(seq.seqtypid, NULL) AS seqtypname,
 	nn.conname AS notnull_notvalid_conname,
 	pg_catalog.pg_get_constraintdef(nn.oid) AS notnull_notvalid_condef,
-	(nn.oid IS NOT NULL) AS notnull_notvalid
+	{### Any NOT VALID NOT NULL constraint, including one inherited from a parent, which has no local row in nn ###}
+	EXISTS(SELECT 1 FROM pg_catalog.pg_constraint nnv WHERE nnv.conrelid = att.attrelid
+	    AND nnv.contype = 'n' AND nnv.conkey[1] = att.attnum AND NOT nnv.convalidated) AS notnull_notvalid
 FROM pg_catalog.pg_attribute att
   JOIN pg_catalog.pg_type ty ON ty.oid=atttypid
   LEFT OUTER JOIN pg_catalog.pg_attrdef def ON adrelid=att.attrelid AND adnum=att.attnum

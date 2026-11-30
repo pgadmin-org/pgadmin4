@@ -286,7 +286,8 @@ describe('ColumnSchema', ()=>{
       ['a new identity column', {}, {attnotnull: true, colconstype: 'i'}, true],
       ['an existing column getting Not NULL', {attnum: 1, attnotnull: false}, {attnum: 1, attnotnull: true}, false],
       ['an existing validated Not NULL', {attnum: 1, attnotnull: true, notnull_notvalid: false}, {attnum: 1, attnotnull: true}, true],
-      ['an existing NOT VALID Not NULL', {attnum: 1, attnotnull: true, notnull_notvalid: true}, {attnum: 1, attnotnull: true, notnull_notvalid: false}, false],
+      ['an existing NOT VALID Not NULL', {attnum: 1, attnotnull: true, notnull_notvalid: true, notnull_notvalid_conname: 't_c_not_null'}, {attnum: 1, attnotnull: true, notnull_notvalid: false}, false],
+      ['a NOT VALID Not NULL inherited from a parent', {attnum: 1, attnotnull: true, notnull_notvalid: true}, {attnum: 1, attnotnull: true, notnull_notvalid: true}, true],
     ])('readonly in the column dialog for %s', (_desc, origData, state, expected)=>{
       let schema = createSchemaObj();
       schema.nodeInfo = pg18Table();
@@ -301,7 +302,7 @@ describe('ColumnSchema', ()=>{
         isNew: ()=>false,
         origData: {columns: [
           {cid: 'nn1', attnum: 1, attnotnull: true, notnull_notvalid: false},
-          {cid: 'nn2', attnum: 2, attnotnull: true, notnull_notvalid: true},
+          {cid: 'nn2', attnum: 2, attnotnull: true, notnull_notvalid: true, notnull_notvalid_conname: 't_c2_not_null'},
         ]},
       };
       let readonly = getField(schema).readonly;
