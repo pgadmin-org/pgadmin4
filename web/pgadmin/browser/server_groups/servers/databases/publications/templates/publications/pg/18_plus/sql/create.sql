@@ -22,7 +22,7 @@ CREATE PUBLICATION {{ conn|qtIdent(data.name) }}
 {% endif %}
 
 {% endif %}
-{% if data.evnt_insert or data.evnt_update or data.evnt_delete or data.evnt_truncate %}
+{% if data.evnt_insert is defined or data.evnt_update is defined or data.evnt_delete is defined or data.evnt_truncate is defined %}
     WITH (publish = '{% if data.evnt_insert %}insert{% if add_comma_after_insert == 'insert' %}, {% endif %}{% endif %}{% if data.evnt_update %}update{% if add_comma_after_update == 'update' %}, {% endif %}{% endif %}{% if data.evnt_delete %}delete{% if add_comma_after_delete == 'delete' %}, {% endif %}{% endif %}{% if data.evnt_truncate %}truncate{% endif %}', publish_via_partition_root = {{ data.publish_via_partition_root|lower }}{% if publish_gencols %}, publish_generated_columns = stored{% endif %});
 {% elif publish_gencols %}
     WITH (publish_generated_columns = stored);

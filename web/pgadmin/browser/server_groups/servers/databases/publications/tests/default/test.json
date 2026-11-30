@@ -106,6 +106,58 @@
     },
     {
       "type": "create",
+      "name": "Create Publication for all tables with no events",
+      "endpoint": "NODE-publication.obj",
+      "sql_endpoint": "NODE-publication.sql_id",
+      "msql_endpoint": "NODE-publication.msql",
+      "data": {
+        "name": "test_publication_no_events",
+        "evnt_insert": false,
+        "evnt_update": false,
+        "evnt_delete": false,
+        "evnt_truncate": false,
+        "pubowner": "<OWNER>",
+        "publish_via_partition_root": true,
+        "all_table": true,
+        "pubtable": ""
+      },
+      "expected_sql_file": "create_publication_no_events.sql",
+      "expected_msql_file": "create_publication_no_events_msql.sql"
+    },
+    {
+      "type": "alter",
+      "name": "Alter Publication from no events to insert",
+      "endpoint": "NODE-publication.obj_id",
+      "sql_endpoint": "NODE-publication.sql_id",
+      "msql_endpoint": "NODE-publication.msql_id",
+      "data": {
+        "evnt_insert": true
+      },
+      "expected_sql_file": "alter_publication_no_events_insert.sql",
+      "expected_msql_file": "alter_publication_no_events_insert_msql.sql"
+    },
+    {
+      "type": "alter",
+      "name": "Alter Publication back to no events",
+      "endpoint": "NODE-publication.obj_id",
+      "sql_endpoint": "NODE-publication.sql_id",
+      "msql_endpoint": "NODE-publication.msql_id",
+      "data": {
+        "evnt_insert": false
+      },
+      "expected_sql_file": "create_publication_no_events.sql",
+      "expected_msql_file": "alter_publication_no_events_msql.sql"
+    },
+    {
+      "type": "delete",
+      "name": "Drop publication with no events",
+      "endpoint": "NODE-publication.delete_id",
+      "data": {
+        "name": "test_publication_no_events"
+      }
+    },
+    {
+      "type": "create",
       "name": "Create  Publication for few tables",
       "endpoint": "NODE-publication.obj",
       "sql_endpoint": "NODE-publication.sql_id",
