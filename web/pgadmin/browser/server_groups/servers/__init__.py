@@ -681,7 +681,8 @@ class ServerModule(sg.ServerGroupPluginModule):
         constraint on (osid, user_id) prevents duplicates from
         concurrent requests.
         :param server:
-        :param gid:
+        :param gid: not used; a new record takes the server's own group,
+            not one given in the request.
         :return: shared_server (never None)
         :raises: Exception if SharedServer cannot be created
         """
@@ -692,7 +693,7 @@ class ServerModule(sg.ServerGroupPluginModule):
         if shared_server is None:
             try:
                 ServerModule.create_shared_server(
-                    server, int(gid))
+                    server, server.servergroup_id)
             except IntegrityError:
                 # Unique constraint violation from a concurrent
                 # request — the record now exists.

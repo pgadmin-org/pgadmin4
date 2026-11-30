@@ -18,7 +18,8 @@ from flask_security import current_user
 from pgadmin.utils import PgAdminModule, get_invalid_connection_param_key, \
     ServiceNotAllowed, check_connection_params_allowed
 from pgadmin.model import db, Server
-from pgadmin.utils.server_access import get_server, get_server_group
+from pgadmin.utils.server_access import get_server, get_server_group, \
+    get_server_groups_for_user
 from pgadmin.utils.driver import get_driver
 from pgadmin.utils.ajax import bad_request, make_json_response
 from pgadmin.browser.server_groups.servers.utils import (
@@ -297,15 +298,20 @@ def adhoc_connect_server():
                 if not can_register_server:
                     return _not_registered_error()
 
-                # A group given in the request must be one the user owns,
-                # as when creating a server in the server dialog.
-                if 'gid' in data and get_server_group(
-                        data['gid'], hide_shared=True) is None:
+                # The server goes in a group the user owns, as when
+                # creating one in the server dialog: the one given in the
+                # request, or else the user's first group.
+                if 'gid' in data:
+                    group = get_server_group(data['gid'], hide_shared=True)
+                else:
+                    groups = get_server_groups_for_user(hide_shared=True)
+                    group = groups[0] if groups else None
+                if group is None:
                     return bad_request(gettext('Server group not found.'))
 
                 server = Server(
                     user_id=current_user.id,
-                    servergroup_id=data.get('gid', 1),
+                    servergroup_id=group.id,
                     name=new_server_name,
                     host=new_host,
                     port=new_port,

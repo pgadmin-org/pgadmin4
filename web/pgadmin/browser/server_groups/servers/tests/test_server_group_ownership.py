@@ -28,6 +28,8 @@ class ServerGroupOwnershipTestCase(BaseTestGenerator):
     scenarios = [
         ("Create a server in another user's group is refused",
          dict(action='create', group='other', expected=400)),
+        ("Create a server without a group is refused",
+         dict(action='create', group=None, expected=400)),
         ("Move a server to another user's group is refused",
          dict(action='update', group='other', expected=400)),
         ("Move a server to another of the user's own groups is accepted",
@@ -36,8 +38,12 @@ class ServerGroupOwnershipTestCase(BaseTestGenerator):
          dict(action='test_connection', group='other', expected=400)),
         ("Ad hoc connection in another user's group is refused",
          dict(action='adhoc', group='other', expected=400)),
+        ("Ad hoc connection without a group uses the user's own group",
+         dict(action='adhoc', group=None, expected=None)),
         ("Cloud deployment in another user's group is refused",
          dict(action='cloud', group='other', expected=400)),
+        ("Cloud deployment without a group is refused",
+         dict(action='cloud', group=None, expected=400)),
     ]
 
     def setUp(self):
@@ -76,7 +82,7 @@ class ServerGroupOwnershipTestCase(BaseTestGenerator):
             return Server.query.filter_by(id=sid).first().servergroup_id
 
     def runTest(self):
-        gid = self.gids[self.group]
+        gid = self.gids.get(self.group)
         server = dict(self.server, name=self.name)
 
         if self.action == 'create':
@@ -100,16 +106,26 @@ class ServerGroupOwnershipTestCase(BaseTestGenerator):
                     utils.SERVER_GROUP),
                 dict(server, gid=gid, password=server['db_password']))
         elif self.action == 'adhoc':
+            data = dict(server_name=self.name, did=server['db'],
+                        host=server['host'], port=server['port'],
+                        user=server['username'])
+            if gid is not None:
+                data['gid'] = gid
             response = self.tester.post(
                 '/misc/workspace/adhoc_connect_server',
-                data=json.dumps(dict(
-                    server_name=self.name, did=server['db'],
-                    host=server['host'], port=server['port'],
-                    user=server['username'], gid=gid)),
-                content_type='application/json')
+                data=json.dumps(data), content_type='application/json')
         else:
             response = self._post('/cloud/deploy', dict(
                 cloud='aws', db_details={'gid': gid}))
+
+        if self.expected is None:
+            # Whether the connection succeeds does not matter here, only
+            # the group the new server was filed under.
+            with self.app.app_context():
+                row = Server.query.filter_by(name=self.name).first()
+                self.assertIsNotNone(row, response.data)
+                self.assertEqual(row.servergroup_id, utils.SERVER_GROUP)
+            return
 
         self.assertEqual(response.status_code, self.expected, response.data)
 

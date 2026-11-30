@@ -12,6 +12,7 @@ import gettext from 'sources/gettext';
 import pgAdmin from 'sources/pgadmin';
 import url_for from 'sources/url_for';
 import { isEmptyString } from 'sources/validators';
+import { ownServerGroupId } from './cloud_constants';
 import { getNodeAjaxOptions, getNodeListById } from 'pgbrowser/node_ajax';
 import SchemaView from '../../../../static/js/SchemaView';
 import getApiInstance from '../../../../static/js/api_instance';
@@ -125,7 +126,7 @@ export function StarfleetDatabaseDetails(props) {
       server_groups: ()=>getNodeListById(pgAdmin.Browser.Nodes['server_group'], props.nodeInfo, props.nodeData, {},
         (sg)=> !sg.is_shared),
     }, {
-      gid: props.nodeInfo['server_group']._id,
+      gid: ownServerGroupId(props.nodeInfo),
     }));
   }, [props.cloudProvider]);
 
@@ -161,7 +162,7 @@ export function validateStarfleetStep2(inst) {
 }
 
 export function validateStarfleetStep3(db, nodeInfo) {
-  if (isEmptyString(db.gid)) db.gid = nodeInfo['server_group']._id;
+  if (isEmptyString(db.gid)) db.gid = ownServerGroupId(nodeInfo);
   return false;
 }
 

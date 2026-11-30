@@ -13,6 +13,7 @@ import { getNodeAjaxOptions, getNodeListById } from 'pgbrowser/node_ajax';
 import SchemaView from '../../../../static/js/SchemaView';
 import url_for from 'sources/url_for';
 import { isEmptyString } from 'sources/validators';
+import { ownServerGroupId } from './cloud_constants';
 import PropTypes from 'prop-types';
 import getApiInstance from '../../../../static/js/api_instance';
 import { CloudWizardEventsContext } from './CloudWizard';
@@ -217,7 +218,7 @@ export function AzureDatabaseDetails(props) {
         (sg)=> !sg.is_shared),
     },
     {
-      gid: props.nodeInfo['server_group']._id,
+      gid: ownServerGroupId(props.nodeInfo),
     }
     );
     setAzureDBInstance(azureDBSchema);
@@ -265,7 +266,7 @@ export function validateAzureStep3(cloudDBDetails, nodeInfo) {
     isError = true;
   }
 
-  if (isEmptyString(cloudDBDetails.gid)) cloudDBDetails.gid = nodeInfo['server_group']._id;
+  if (isEmptyString(cloudDBDetails.gid)) cloudDBDetails.gid = ownServerGroupId(nodeInfo);
   return isError;
 }
 
