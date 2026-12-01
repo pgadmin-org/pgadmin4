@@ -133,8 +133,7 @@ class BackupMessage(IProcessDesc):
             driver = get_driver(PG_DEFAULT_DRIVER)
             manager = driver.connection_manager(self.sid)
 
-            host = manager.local_bind_host if manager.use_ssh_tunnel \
-                else s.host
+            host = s.host
             port = manager.local_bind_port if manager.use_ssh_tunnel \
                 else s.port
 
@@ -224,8 +223,8 @@ def _get_args_params_values(data, conn, backup_obj_type, backup_file, server,
     from pgadmin.utils.driver import get_driver
     driver = get_driver(PG_DEFAULT_DRIVER)
 
-    host, port = (manager.local_bind_host, manager.local_bind_port) \
-        if manager.use_ssh_tunnel else (server.host, server.port)
+    host = server.host
+    port = manager.local_bind_port if manager.use_ssh_tunnel else server.port
 
     args = ['--file', backup_file]
 
