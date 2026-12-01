@@ -12,6 +12,7 @@ gc_timeout() must not change the saved connection state in the Flask
 session of the request that runs the sweep."""
 
 import datetime
+import threading
 from unittest.mock import MagicMock, patch
 
 from flask import session
@@ -60,5 +61,45 @@ class GcTimeoutKeepsCurrentSessionStateTest(BaseTestGenerator):
             self.assertEqual(session.get('__pgsql_server_managers'),
                              self.saved)
             self.assertEqual(idle_mgr.connections, {})
-            self.assertFalse(
-                getattr(idle_mgr, 'releasing_for_other_session', False))
+
+            # Once the sweep is done, the manager's own session can save
+            # its state again.
+            idle_mgr.ver = 'idle'
+            idle_mgr.connections = {'CONN:1': MagicMock()}
+            with patch.object(ServerManager, 'as_dict',
+                              return_value={'sid': 1, 'ver': 'idle'}):
+                idle_mgr.update_session()
+            self.assertEqual(session['__pgsql_server_managers'][1],
+                             {'sid': 1, 'ver': 'idle'})
+
+
+class OtherSessionMarkerIsPerThreadTest(BaseTestGenerator):
+    """Whilst one thread releases a manager for another session, a request
+    of the manager's own session on another thread still saves its
+    state."""
+
+    scenarios = [
+        ('Marker does not affect other threads', dict()),
+    ]
+
+    def runTest(self):
+        mgr = ServerManager.__new__(ServerManager)
+        mgr.sid = 1
+        saved = {}
+
+        def own_session_request():
+            with self.app.test_request_context():
+                mgr.update_session()
+                saved.update(session['__pgsql_server_managers'])
+
+        with patch.object(ServerManager, 'as_dict',
+                          return_value={'sid': 1}), \
+                self.app.test_request_context():
+            with mgr.releasing_for_other_session():
+                mgr.update_session()
+                other = threading.Thread(target=own_session_request)
+                other.start()
+                other.join()
+            self.assertNotIn('__pgsql_server_managers', session)
+
+        self.assertEqual(saved, {1: {'sid': 1}})

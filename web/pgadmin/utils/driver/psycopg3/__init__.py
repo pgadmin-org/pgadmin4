@@ -516,14 +516,8 @@ class Driver(BaseDriver):
                     m for m in sess_mgr.values() if isinstance(m,
                                                                ServerManager)
                 ]:
-                    # Releasing would otherwise record the manager's state
-                    # in this request's Flask session rather than in the
-                    # idle session that owns it.
-                    mgr.releasing_for_other_session = True
-                    try:
+                    with mgr.releasing_for_other_session():
                         mgr.release()
-                    finally:
-                        mgr.releasing_for_other_session = False
                 # Expired sessions stay in self.managers, so only run the
                 # callbacks once per idle period rather than on every sweep.
                 if not sess_mgr.get('gc_callbacks_run'):
