@@ -906,10 +906,13 @@ class BatchProcess:
 
         conn_env = connection_params_to_env(connection_params)
 
-        # The utility is pointed at the local end of the tunnel by the
-        # caller, so the server's own address must not override it.
+        # Over an SSH tunnel the caller passes the server's host name and the
+        # tunnel's local port, and the utility reaches the local end of the
+        # tunnel through hostaddr, as the interactive connection does, so
+        # that sslmode=verify-full checks the certificate against the host
+        # name rather than the tunnel's address.
         if self.manager_obj and self.manager_obj.use_ssh_tunnel:
-            conn_env.pop('PGHOSTADDR', None)
+            conn_env['PGHOSTADDR'] = self.manager_obj.local_bind_host
 
         # Whether the server has Kerberos enabled decides if the utility may
         # use Kerberos, and so which authentication libpq must refuse.

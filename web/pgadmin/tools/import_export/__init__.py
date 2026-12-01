@@ -685,8 +685,7 @@ def create_import_export_job(sid):
         )
 
         env = dict()
-        env['PGHOST'] = \
-            manager.local_bind_host if manager.use_ssh_tunnel else server.host
+        env['PGHOST'] = server.host
         env['PGPORT'] = \
             str(manager.local_bind_port) if manager.use_ssh_tunnel else str(
                 server.port)

@@ -2509,9 +2509,7 @@ class MViewNode(ViewNode, VacuumSettings):
             # Never pass the user-supplied database name directly: see
             # database_conninfo() for why it is wrapped in a connection string.
             args = [
-                '--host',
-                manager.local_bind_host if manager.use_ssh_tunnel
-                else server.host,
+                '--host', server.host,
                 '--port',
                 str(manager.local_bind_port) if manager.use_ssh_tunnel
                 else str(server.port),
