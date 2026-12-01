@@ -539,11 +539,18 @@ WHERE db.oid = {0}""".format(did))
         for con_key in list(self.connections.keys()):
             conn = self.connections[con_key]
             # Cancel the ongoing transaction before closing the connection
-            # as it may hang forever
-            if conn.connected() and conn.conn_id is not None and \
-               conn.conn_id.startswith('CONN:'):
-                conn.cancel_transaction(conn.conn_id[5:])
-            conn._release()
+            # as it may hang forever. A failure here, or while closing, must
+            # not stop the remaining connections from being released.
+            try:
+                if conn.connected() and conn.conn_id is not None and \
+                   conn.conn_id.startswith('CONN:'):
+                    conn.cancel_transaction(conn.conn_id[5:])
+            except Exception as e:
+                current_app.logger.exception(e)
+            try:
+                conn._release()
+            except Exception as e:
+                current_app.logger.exception(e)
 
         self.connections = dict()
         self.ver = None
