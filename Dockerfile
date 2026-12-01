@@ -193,10 +193,10 @@ COPY --from=env-builder /venv /venv
 
 # Copy in the tools
 COPY --from=tool-builder /usr/local/pgsql /usr/local/
-COPY --from=pg18-builder /usr/local/lib/libpq.so.5.18 /usr/local/lib/libpq-oauth-18.so /usr/lib/liblz4.so.1.10.0 /usr/lib/
+COPY --from=pg19-builder /usr/local/lib/libpq.so.5.19 /usr/local/lib/libpq-oauth.so /usr/lib/liblz4.so.1.10.0 /usr/lib/
 
-RUN ln -s libpq.so.5.18 /usr/lib/libpq.so.5 && \
-    ln -s libpq.so.5.18 /usr/lib/libpq.so && \
+RUN ln -s libpq.so.5.19 /usr/lib/libpq.so.5 && \
+    ln -s libpq.so.5.19 /usr/lib/libpq.so && \
     ln -s liblz4.so.1.10.0 /usr/lib/liblz4.so.1
 
 WORKDIR /pgadmin4
