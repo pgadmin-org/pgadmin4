@@ -74,6 +74,9 @@ class ServerManager(object):
         # fs_uniquifier of the pgAdmin user this manager was built for;
         # set by the driver, see Driver._current_pga_user.
         self.pga_user = None
+        # Set whilst Driver.gc_timeout() releases this manager on behalf
+        # of another session; see update_session().
+        self.releasing_for_other_session = False
 
         self.update(server)
 
@@ -571,6 +574,13 @@ WHERE db.oid = {0}""".format(did))
                 conn.password = passwd
 
     def update_session(self):
+        if getattr(self, 'releasing_for_other_session', False):
+            # The Flask session belongs to the request that is cleaning
+            # up idle sessions, not to the session that owns this
+            # manager, so writing to it would overwrite or drop that
+            # user's own saved state for a server with the same id.
+            return
+
         managers = session['__pgsql_server_managers'] \
             if '__pgsql_server_managers' in session else dict()
         updated_mgr = self.as_dict()
