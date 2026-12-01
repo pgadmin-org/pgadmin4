@@ -106,6 +106,9 @@ class StarfleetClient:
     def post(self, path, body):
         return self._request('POST', path, body=body)
 
+    def patch(self, path, body):
+        return self._request('PATCH', path, body=body)
+
     def _request(self, method, path, body=None, params=None, auth=True,
                  retry=True):
         # Checked here rather than in __init__ so that every caller's

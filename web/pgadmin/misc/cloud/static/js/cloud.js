@@ -7,6 +7,7 @@
 //
 //////////////////////////////////////////////////////////////
 import CloudWizard from './CloudWizard';
+import { showStarfleetImport } from './StarfleetImportDialog';
 import getApiInstance from '../../../../static/js/api_instance';
 import { BROWSER_PANELS } from '../../../../browser/static/js/constants';
 import pgAdmin from 'sources/pgadmin';
@@ -59,6 +60,17 @@ define('pgadmin.misc.cloud', [
         data: {action: 'create'},
         category: 'register',
         node: 'server',
+      }, {
+        name: 'import_from_starfleet',
+        module: this,
+        applies: ['object', 'context'],
+        callback: 'start_starfleet_import',
+        priority: 15,
+        label: gettext('Import from pgEdge Starfleet...'),
+        icon: 'wcTabIcon icon-server',
+        enable: 'canCreate',
+        category: 'register',
+        node: 'server_group',
       }];
 
       pgBrowser.add_menus(menus);
@@ -67,6 +79,12 @@ define('pgadmin.misc.cloud', [
     canCreate: function(node){
       let serverOwner = node.user_id;
       return (serverOwner == current_user.id || _.isUndefined(serverOwner));
+    },
+
+    start_starfleet_import: function() {
+      const t = pgBrowser.tree,
+        i = t.selected();
+      showStarfleetImport(t.itemData(i)._id, i);
     },
 
     // Callback to draw Wizard Dialog

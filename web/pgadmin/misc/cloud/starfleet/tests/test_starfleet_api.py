@@ -73,6 +73,7 @@ class TestStarfleetClient(_SkipServerSetUpMixin, BaseTestGenerator):
         self._test_https_required()
         self._test_bad_success_bodies()
         self._test_default_pool_verifies()
+        self._test_patch()
         self._test_tenant_header()
         self._test_refresh_remints()
         self._test_token_claims()
@@ -166,6 +167,13 @@ class TestStarfleetClient(_SkipServerSetUpMixin, BaseTestGenerator):
             http.calls[1]['url'],
             'https://api.pgedge.com/managed/v1/databases/abc'
             '?user_type=admin')
+
+    def _test_patch(self):
+        client, http = self._client([FakeResponse(200, TOKEN),
+                                     FakeResponse(200, {'ok': 1})])
+        self.assertEqual(client.patch('/x', {'a': 1}), {'ok': 1})
+        self.assertEqual(http.calls[1]['method'], 'PATCH')
+        self.assertEqual(http.calls[1]['body'], {'a': 1})
 
     def _test_https_required(self):
         from pgacloud.utils.starfleet_api import StarfleetError
