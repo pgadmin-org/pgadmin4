@@ -7,6 +7,8 @@
 #
 ##########################################################################
 
+import threading
+
 import config as app_config
 from pgAdmin4 import app
 from pgadmin.utils.route import BaseTestGenerator
@@ -273,6 +275,13 @@ class Oauth2LoginMockTestCase(BaseTestGenerator):
         ('OAuth2 Failed Callback Clears Stored Logout URL', dict(
             oauth2_provider='github',
             kind='callback_login_failure_clears_logout_url',
+            profile={},
+            id_token_claims=None,
+        )),
+        ('Concurrent OAuth2 Callbacks Keep Their Own Provider', dict(
+            oauth2_provider='github',
+            other_provider='oidc-basic',
+            kind='concurrent_callbacks',
             profile={},
             id_token_claims=None,
         )),
@@ -616,6 +625,9 @@ class Oauth2LoginMockTestCase(BaseTestGenerator):
                 self.oauth2_provider)
         elif self.kind == 'oauth2_button_while_logged_in':
             self._test_oauth2_button_while_logged_in(self.oauth2_provider)
+        elif self.kind == 'concurrent_callbacks':
+            self._test_concurrent_callbacks_keep_own_provider(
+                self.oauth2_provider, self.other_provider)
         elif self.kind == 'openid_without_metadata_url':
             self._test_openid_scope_without_metadata_url_fails_fast()
         else:
@@ -1246,6 +1258,51 @@ class Oauth2LoginMockTestCase(BaseTestGenerator):
             self.assertNotIn('oauth2_logout_url', sess)
             self.assertNotIn('oauth2_current_client', sess)
         self._assert_oauth2_session_not_logged_in()
+
+    def _test_concurrent_callbacks_keep_own_provider(self, provider_a,
+                                                     provider_b):
+        """Two OAuth2 callbacks for different providers in flight at once
+        must each use the provider stored in their own session (#10860).
+        Both callbacks wait for each other inside get_user_profile(), so
+        the second one has started before the first one carries on.
+        """
+        from flask import session
+        from pgadmin.authenticate.oauth2 import OAuth2Authentication
+
+        barrier = threading.Barrier(2, timeout=10)
+        seen = {}
+        errors = []
+
+        def _fake_get_user_profile(self):
+            expected = session['oauth2_current_client']
+            barrier.wait()
+            seen[expected] = self.oauth2_current_client
+            # No profile, so the login fails without creating a user.
+            return {}
+
+        def _callback(provider):
+            try:
+                client = self.app.test_client()
+                with client.session_transaction() as sess:
+                    sess['oauth2_current_client'] = provider
+                client.get('/oauth2/authorize', follow_redirects=False)
+            except Exception as e:
+                errors.append(e)
+
+        with patch.object(
+            OAuth2Authentication, 'get_user_profile',
+            new=_fake_get_user_profile
+        ):
+            threads = [threading.Thread(target=_callback, args=(p,))
+                       for p in (provider_a, provider_b)]
+            for t in threads:
+                t.start()
+            for t in threads:
+                t.join()
+
+        self.assertEqual(errors, [])
+        self.assertEqual(seen, {provider_a: provider_a,
+                                provider_b: provider_b})
 
     def _test_openid_scope_without_metadata_url_fails_fast(self):
         """'openid' in OAUTH2_SCOPE without OAUTH2_SERVER_METADATA_URL must
