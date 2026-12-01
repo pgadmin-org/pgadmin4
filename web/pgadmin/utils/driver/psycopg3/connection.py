@@ -2020,15 +2020,31 @@ Failed to reset the connection to the server due to following error:
             return False
 
     def _release(self):
-        if self.wasConnected:
-            if self.conn:
-                if self.async_ == 0:
-                    self.conn.close()
-                elif self.async_ == 1:
-                    self._close_async()
-                self.conn = None
-            self.password = None
-            self.wasConnected = False
+        # The cursor of the last asynchronous query holds every row it
+        # fetched, so drop it with the connection; otherwise a Connection
+        # object that outlives its release keeps the whole result set in
+        # memory.
+        cur = self.__async_cursor
+        self.__async_cursor = None
+
+        try:
+            if self.wasConnected:
+                if self.conn:
+                    if self.async_ == 0:
+                        self.conn.close()
+                    elif self.async_ == 1:
+                        self._close_async()
+                    self.conn = None
+                self.password = None
+                self.wasConnected = False
+        finally:
+            if cur is not None and not cur.closed:
+                try:
+                    cur.close_cursor()
+                except Exception as e:
+                    current_app.logger.warning(
+                        'Failed to close the cursor of a released '
+                        'connection: {0}'.format(str(e)))
 
     def _close_async(self):
         async def _close_conn(conn):
@@ -2172,19 +2188,28 @@ Failed to reset the connection to the server due to following error:
                 if user is None:
                     return False, self.UNAUTHORIZED_REQUEST
 
-                crypt_key_present, crypt_key = get_crypt_key()
-                if not crypt_key_present:
-                    return False, crypt_key
-                try:
-                    password = decrypt(password, crypt_key).decode()
-                except DECRYPT_ERRORS as e:
-                    current_app.logger.warning(
-                        'Ignoring the saved password of the server (#{0}) '
-                        'as it could not be decrypted. Error: {1}'.format(
-                            self.manager.sid, str(e)),
-                        exc_info=True
-                    )
+                if getattr(self.manager, 'pga_user', None) not in (
+                        None, getattr(current_user, 'fs_uniquifier', None)):
+                    # The saved password is encrypted with the key of the
+                    # pgAdmin user the connection belongs to, which is not
+                    # available when another user's request is cleaning up
+                    # idle sessions, so connect without it rather than
+                    # decrypt it with the wrong key.
                     password = None
+                else:
+                    crypt_key_present, crypt_key = get_crypt_key()
+                    if not crypt_key_present:
+                        return False, crypt_key
+                    try:
+                        password = decrypt(password, crypt_key).decode()
+                    except DECRYPT_ERRORS as e:
+                        current_app.logger.warning(
+                            'Ignoring the saved password of the server '
+                            '(#{0}) as it could not be decrypted. '
+                            'Error: {1}'.format(self.manager.sid, str(e)),
+                            exc_info=True
+                        )
+                        password = None
 
             try:
                 with ConnectionLocker(self.manager.kerberos_conn):
