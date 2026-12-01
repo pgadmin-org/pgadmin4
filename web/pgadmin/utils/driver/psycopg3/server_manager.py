@@ -14,7 +14,9 @@ import datetime
 import os
 import config
 import logging
+import threading
 import warnings
+from contextlib import contextmanager
 from flask import current_app, session
 from flask_security import current_user
 from flask_babel import gettext
@@ -53,6 +55,13 @@ if config.SUPPORT_SSH_TUNNEL:
 
 CONN_STRING = 'CONN:{0}'
 DB_STRING = 'DB:{0}'
+
+
+# ids of the managers that this thread is releasing on behalf of another
+# session; see ServerManager.releasing_for_other_session(). It is per
+# thread because a manager is shared by the requests of its own session
+# and by any other request's idle-session sweep.
+_other_session_releases = threading.local()
 
 
 class ServerManager(object):
@@ -570,7 +579,26 @@ WHERE db.oid = {0}""".format(did))
             if conn.conn is not None or conn.wasConnected is True:
                 conn.password = passwd
 
+    @contextmanager
+    def releasing_for_other_session(self):
+        """
+        Used by Driver.gc_timeout() whilst it releases this manager during
+        another session's request. The Flask session then belongs to that
+        request rather than to the session that owns this manager, so
+        update_session() must not write to it, or it would overwrite or
+        drop that user's own saved state for a server with the same id.
+        """
+        ids = _other_session_releases.__dict__.setdefault('ids', set())
+        ids.add(id(self))
+        try:
+            yield
+        finally:
+            ids.discard(id(self))
+
     def update_session(self):
+        if id(self) in getattr(_other_session_releases, 'ids', ()):
+            return
+
         managers = session['__pgsql_server_managers'] \
             if '__pgsql_server_managers' in session else dict()
         updated_mgr = self.as_dict()

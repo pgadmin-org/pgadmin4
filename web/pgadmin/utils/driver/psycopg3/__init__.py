@@ -516,7 +516,8 @@ class Driver(BaseDriver):
                     m for m in sess_mgr.values() if isinstance(m,
                                                                ServerManager)
                 ]:
-                    mgr.release()
+                    with mgr.releasing_for_other_session():
+                        mgr.release()
                 # Expired sessions stay in self.managers, so only run the
                 # callbacks once per idle period rather than on every sweep.
                 if not sess_mgr.get('gc_callbacks_run'):
