@@ -9,7 +9,7 @@
 
 """Unit tests for Schema Diff foreign key dependency extraction."""
 
-from unittest.mock import MagicMock, patch
+from unittest.mock import MagicMock
 
 from pgadmin.browser.server_groups.servers.databases.schemas.tables import (
     TableView,
@@ -91,11 +91,7 @@ class TestSchemaDiffFkDependenciesUnit(BaseTestGenerator):
         ])
 
         raw_method = TableView.get_table_submodules_dependencies.__wrapped__
-        with self.app.app_context(), patch(
-            'pgadmin.browser.server_groups.servers.databases.schemas.'
-            'tables.fkey_utils.get_fkey_dependencies',
-            wraps=fkey_utils.get_fkey_dependencies,
-        ):
+        with self.app.app_context():
             deps = raw_method(view, tid=tid)
 
         self.assertEqual(deps, [
