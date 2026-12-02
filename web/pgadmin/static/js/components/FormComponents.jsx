@@ -75,6 +75,14 @@ const Root = styled('div')(({theme}) => ({
     padding: theme.spacing(1),
     border: `1px solid ${theme.otherVars.borderColor}`
   },
+  // A raw note reads as part of the form, so it takes the form's background
+  // rather than the theme's paper colour.
+  '& .Form-noteRaw': {
+    backgroundColor: 'transparent',
+  },
+  '& .Form-noteRoot a, & .Form-noteRaw a': {
+    color: theme.otherVars.hyperlinkColor,
+  },
   '& .Form-plainstring': {
     padding: theme.spacing(0.5),
   }
@@ -1240,7 +1248,7 @@ export function FormNote({ text, className, controlProps }) {
   return (
     <Root>
       <Box className={className}>
-        <Paper elevation={0} className={controlProps?.raw ? '' : 'Form-noteRoot'}>
+        <Paper elevation={0} className={controlProps?.raw ? 'Form-noteRaw' : 'Form-noteRoot'}>
           {!controlProps?.raw && <Box paddingRight="0.25rem"><DescriptionIcon fontSize="small" /></Box>}
           <Box>{parseHelpHTML(text)}</Box>
         </Paper>
