@@ -161,7 +161,8 @@ LEFT JOIN pg_catalog.pg_roles g ON (e.grantor = g.oid)
    LEFT JOIN pg_catalog.pg_roles gt ON (e.grantee = gt.oid)
 GROUP BY g.rolname, gt.rolname, e.deftype
 ORDER BY e.deftype)) f
--- Within each kind of ACL, list the owner's own entry first and then the other
--- grantees by name, so the generated SQL does not depend on the plan's row order.
-ORDER BY f.acltype DESC, (f.grantee = f.grantor) DESC, f.grantee
+-- Within each kind of ACL, list the owner's own entry first and then the rest
+-- by grantee and grantor name, so the generated SQL does not depend on the
+-- plan's row order.
+ORDER BY f.acltype DESC, (f.grantee = f.grantor) DESC, f.grantee, f.grantor
 {% endif %}
