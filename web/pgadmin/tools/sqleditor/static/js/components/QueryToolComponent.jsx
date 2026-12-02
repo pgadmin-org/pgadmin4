@@ -130,6 +130,13 @@ const FIXED_PREF = {
   },
 };
 
+export function getSQLScriptSource(params) {
+  if (params.restore === true) return 'restore';
+  if (params.is_query_tool && params.query_url) return 'query_url';
+  if (params.sql_id) return 'sql_id';
+  return 'none';
+}
+
 // The body of the request that initialises the transaction. A Query Tool
 // sends the execute options currently chosen on the toolbar, so that they
 // are kept rather than reset to the preferences when the transaction is
@@ -319,9 +326,16 @@ export default function QueryToolComponent({params, pgWindow, pgAdmin, selectedN
   };
 
   const getSQLScript = () => {
-    // Fetch the SQL for Scripts (eg: CREATE/UPDATE/DELETE/SELECT)
-    // Call AJAX only if script type URL is present
-    if (qtState.params.is_query_tool && qtState.params.query_url) {
+    switch (getSQLScriptSource(qtState.params)) {
+    case 'restore':
+      // Never leave the editor disabled if the restore fails, or the tab
+      // comes back read-only with no indication of why.
+      restoreToolContent().catch((err) => {
+        eventBus.current.fireEvent(QUERY_TOOL_EVENTS.HANDLE_API_ERROR, err);
+        setQtStatePartial({ editor_disabled: false });
+      });
+      break;
+    case 'query_url':
       api.get(qtState.params.query_url)
         .then((res) => {
           eventBus.current.fireEvent(QUERY_TOOL_EVENTS.EDITOR_SET_SQL, res.data);
@@ -331,21 +345,17 @@ export default function QueryToolComponent({params, pgWindow, pgAdmin, selectedN
           eventBus.current.fireEvent(QUERY_TOOL_EVENTS.HANDLE_API_ERROR, err);
           setQtStatePartial({ editor_disabled: true });
         });
-    } else if (qtState.params.sql_id && qtState.params.restore !== true) {
+      break;
+    case 'sql_id': {
       let sqlValue = localStorage.getItem(qtState.params.sql_id);
       localStorage.removeItem(qtState.params.sql_id);
       if (sqlValue) {
         eventBus.current.fireEvent(QUERY_TOOL_EVENTS.EDITOR_SET_SQL, sqlValue);
       }
       setQtStatePartial({ editor_disabled: false });
-    } else if (qtState.params.restore === true) {
-      // Never leave the editor disabled if the restore fails, or the tab
-      // comes back read-only with no indication of why.
-      restoreToolContent().catch((err) => {
-        eventBus.current.fireEvent(QUERY_TOOL_EVENTS.HANDLE_API_ERROR, err);
-        setQtStatePartial({ editor_disabled: false });
-      });
-    } else {
+      break;
+    }
+    default:
       setQtStatePartial({ editor_disabled: false });
     }
   };
