@@ -521,7 +521,10 @@ Click on the *+* button to add a new tag. Some of the parameters are:
   that pgAdmin can connect with the details entered, before saving them. The
   test uses the connection, SSL, SSH tunnel, parameter and password exec
   settings from the dialog; it does not run the *Post Connection SQL*, and
-  nothing is saved or left connected afterwards.
+  nothing is saved or left connected afterwards. A server with a token
+  *Authentication method* is tested with a token, and only when it meets the
+  requirements for saving it; if the identity provider needs you to sign in
+  again, the test offers *Sign in again* and then tests the connection again.
 * Click the *Save* button to save your work.
 * Click the *Close* button to exit without saving your work.
 * Click the *Reset* button to return the values specified on the Server dialog
