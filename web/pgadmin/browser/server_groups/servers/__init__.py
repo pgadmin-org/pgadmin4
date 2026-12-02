@@ -1219,6 +1219,12 @@ class ServerNode(PGChildNodeView):
             invalid_key = get_invalid_connection_param_key(
                 data['connection_params'])
             if invalid_key is not None:
+                # A libpq too old for the server's token delivery does not
+                # know its saved OAuth parameters: say that instead.
+                delivery_err = check_token_delivery_available(data.get(
+                    'auth_method', (sharedserver or server).auth_method))
+                if delivery_err:
+                    return bad_auth_method_response(delivery_err)
                 return make_json_response(
                     success=0,
                     status=400,

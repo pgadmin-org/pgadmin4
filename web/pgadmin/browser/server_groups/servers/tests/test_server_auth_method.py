@@ -23,6 +23,7 @@ from unittest.mock import patch
 from psycopg import pq
 
 from pgadmin.model import Server
+from pgadmin.utils import get_libpq_connection_keywords
 from pgadmin.utils.route import BaseTestGenerator
 from regression.python_test_utils import test_utils as utils
 
@@ -35,6 +36,7 @@ OAUTH_PARAMS = [
 ]
 
 LIBPQ_VERSION = 'pgadmin.utils.pg_oauth2.loaded_libpq_version'
+LIBPQ_KEYWORDS = 'pgadmin.utils.get_libpq_connection_keywords'
 LIBPQ_18 = 180000
 LIBPQ_17 = 170006
 
@@ -101,6 +103,24 @@ class ServerAuthMethodTestCase(BaseTestGenerator):
               update={'name': 'auth-method-probe-renamed'},
               update_libpq_version=LIBPQ_17, expected_update=200,
               updated_method='oauth_direct')),
+        # The saved OAuth parameters are unknown to the older libpq, so the
+        # edit is refused either way; it says why.
+        ('Change a parameter of an oauth_direct server on libpq 17',
+         dict(create={'auth_method': 'oauth_direct'}, oauth_params=True,
+              expected_create=200, expected_method='oauth_direct',
+              update={'connection_params': {'changed': [
+                  {'name': 'sslmode', 'value': 'verify-full',
+                   'keyword': 'sslmode'}]}},
+              update_libpq_version=LIBPQ_17, expected_update=400,
+              updated_method='oauth_direct',
+              message='needs libpq 18 or later')),
+        ('Change a parameter of a password server on libpq 17',
+         dict(create={}, expected_create=200, expected_method='password',
+              update={'connection_params': {'changed': [
+                  {'name': 'sslmode', 'value': 'require',
+                   'keyword': 'sslmode'}]}},
+              update_libpq_version=LIBPQ_17, expected_update=200,
+              updated_method='password')),
     ]
 
     oauth_params = False
@@ -180,8 +200,14 @@ class ServerAuthMethodTestCase(BaseTestGenerator):
         if self.update is None:
             return
 
+        # An older libpq also lacks the OAuth connection parameters.
+        keywords = get_libpq_connection_keywords()
+        if self.update_libpq_version is not None and \
+                self.update_libpq_version < LIBPQ_18:
+            keywords = keywords - {p['name'] for p in OAUTH_PARAMS}
         with patch(LIBPQ_VERSION, return_value=self.update_libpq_version or
-                   self.libpq_version):
+                   self.libpq_version), \
+                patch(LIBPQ_KEYWORDS, return_value=keywords):
             response = self.tester.put(
                 self._url(self.server_id),
                 data=json.dumps(dict(self.update, id=self.server_id)),
