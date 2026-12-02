@@ -2093,6 +2093,44 @@ class TestLibpqSelection(
                 self.load_library.assert_not_called()
                 self.assertIsNone(pg_oauth2._libpq)
 
+    def case_an_old_libpq_is_reported_before_the_implementation(self):
+        # An old libpq is the problem to fix first, whatever the
+        # implementation or platform.
+        cases = (
+            ('binary', 'linux'),
+            ('c', 'win32'),
+            ('python', 'darwin'),
+        )
+
+        for implementation, platform in cases:
+            with self.subTest(
+                    implementation=implementation,
+                    platform=platform):
+                with ExitStack() as stack:
+                    stack.enter_context(
+                        patch.object(
+                            self.pq, '__impl__', implementation,
+                        )
+                    )
+                    stack.enter_context(
+                        patch.object(
+                            pg_oauth2.sys, 'platform', platform,
+                        )
+                    )
+                    stack.enter_context(
+                        patch.object(
+                            self.pq, 'version', return_value=170006,
+                        )
+                    )
+
+                    with self.assertRaisesRegex(
+                            RuntimeError,
+                            'needs libpq 18 or later, and pgAdmin is '
+                            'using libpq 17.6'):
+                        pg_oauth2._get_libpq()
+
+                self.assertIsNone(pg_oauth2._libpq)
+
     def case_runtime_version_mismatch_is_rejected(self):
         # Both versions are supported individually, but they disagree.
         self.libpq.PQlibVersion.return_value = 180001
@@ -2105,14 +2143,19 @@ class TestLibpqSelection(
         self.assertIsNone(pg_oauth2._libpq)
         self.libpq.PQsetAuthDataHook.assert_not_called()
 
-    def case_only_libpq_18_versions_are_accepted(self):
-        for version in (180000, 180001, 189999):
+    def case_libpq_18_and_later_versions_are_accepted(self):
+        # libpq 19 keeps the version 1 bearer-token request and falls back
+        # to it when the hook does not answer the version 2 request.
+        for version in (180000, 180001, 189999, 190000, 190001, 200000):
             with self.subTest(version=version):
                 pg_oauth2._check_oauth_libpq_version(version)
 
-        for version in (170000, 179999, 190000, 190001):
+        for version in (170000, 179999):
             with self.subTest(version=version):
-                with self.assertRaisesRegex(RuntimeError, '18.x'):
+                with self.assertRaisesRegex(
+                        RuntimeError,
+                        'needs libpq 18 or later, and pgAdmin is using '
+                        'libpq 17'):
                     pg_oauth2._check_oauth_libpq_version(version)
 
 

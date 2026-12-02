@@ -525,7 +525,8 @@ Prerequisites
 * Configure PostgreSQL OAuth authentication, including a token validator,
   the expected issuer and scopes, and authorization for the database role.
 * Use PostgreSQL 18 or later. The libpq loaded by pgAdmin must be version
-  18.x, with a supported Psycopg implementation as described below.
+  18 or later, with a supported Psycopg implementation as described below.
+  pgAdmin refuses to save a server with an OAuth method when it is not.
 
 Configure the connection
 ~~~~~~~~~~~~~~~~~~~~~~~~
@@ -660,13 +661,14 @@ These requirements apply to the libpq loaded in the pgAdmin process:
    * - Implementation
      - Requirements
    * - ``python``
-     - Reuses Psycopg's libpq handle. Requires a discoverable libpq 18.x
-       installation compatible with pgAdmin's Python runtime.
+     - Reuses Psycopg's libpq handle. Requires a discoverable libpq 18 or
+       later installation compatible with pgAdmin's Python runtime.
    * - ``c``
-     - Linux only. Requires libpq 18.x and an unambiguous loaded libpq
+     - Linux only. Requires libpq 18 or later and an unambiguous loaded libpq
        candidate. Missing or ambiguous candidates are rejected.
    * - ``binary``
-     - Not supported by this integration, even with bundled libpq 18.x.
+     - Not supported by this integration, even with bundled libpq 18 or
+       later.
 
 To select the Python implementation, set ``PSYCOPG_IMPL=python`` in the
 pgAdmin process environment and restart the backend. This affects all
@@ -674,7 +676,7 @@ connections in that process. It is not a connection parameter or a
 ``PGADMIN_CONFIG_`` setting and does not install or upgrade libpq.
 
 Windows and macOS require the Python implementation and a compatible,
-discoverable libpq 18.x installation. The installed pgAdmin package must
+discoverable libpq 18 or later installation. The installed pgAdmin package must
 support that configuration. In containers, configure the environment and
 libraries inside the container.
 

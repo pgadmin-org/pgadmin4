@@ -403,6 +403,8 @@ export default class ServerSchema extends BaseUISchema {
   // A token method's identity provider needs the user to sign in again
   // before it gives a token. Ask first: the pop-up has to be opened from a
   // click, or the browser blocks it. Once the sign-in is done, test again.
+  // A new sign-in stops waiting for an earlier one: they share the one
+  // named pop-up, so both would otherwise test again.
   offerSignInAgain(schemaState, errmsg) {
     const notifier = pgAdmin.Browser.notifier;
     notifier.confirm(
@@ -410,7 +412,12 @@ export default class ServerSchema extends BaseUISchema {
       gettext('You need to sign in again to test this connection.') +
         (errmsg ? '\n\n' + errmsg : ''),
       ()=>{
-        if(!openSignInAgain(()=>this.testConnection(schemaState))) {
+        this.stopSignIn?.();
+        this.stopSignIn = openSignInAgain(()=>{
+          this.stopSignIn = null;
+          this.testConnection(schemaState);
+        });
+        if(!this.stopSignIn) {
           notifier.error(gettext('The sign-in window was blocked. Allow pop-ups for pgAdmin and try again.'));
         }
       },

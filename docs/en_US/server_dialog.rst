@@ -230,7 +230,9 @@ new connection to the server and never stores it.
        for; see :ref:`oauth2_entra`.
 
 The two OAuth methods supply the token when PostgreSQL requests OAuth
-authentication, and need PostgreSQL 18 or later and libpq 18 in pgAdmin.
+authentication, and need PostgreSQL 18 or later and libpq 18 or later in
+pgAdmin. With an older libpq, pgAdmin refuses to save or test a server with
+either of them.
 
 The OAuth parameters are offered in the *Parameters* tab only while one of the
 OAuth methods is selected. For both OAuth methods, add the following
@@ -302,7 +304,7 @@ connect to such a server.
 .. note::
 
    The two OAuth methods, ``oauth_direct`` and ``oauth_exchange``, require
-   the libpq loaded by pgAdmin to be version 18.x, independently of the
+   the libpq loaded by pgAdmin to be version 18 or later, independently of the
    PostgreSQL server version; ``entra`` does not. Supported Psycopg
    implementations, OIDC provider requirements, TLS settings and reconnect
    limitations are described in :ref:`oauth2_postgresql`.

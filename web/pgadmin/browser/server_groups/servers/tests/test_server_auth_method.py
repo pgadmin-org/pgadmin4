@@ -9,10 +9,18 @@
 
 """A server can be saved with, and read back with, each server
 authentication method. The OAuth parameters stay ordinary libpq connection
-parameters, and the old token mode connection parameter is refused."""
+parameters, and the old token mode connection parameter is refused.
+
+The OAuth methods deliver their token through the OAUTHBEARER mechanism of
+libpq 18 and later, so they are refused, with a message that says so, when
+pgAdmin's libpq is older. The libpq version is patched, so each scenario
+runs the same on any libpq."""
 
 import json
 import unittest
+from unittest.mock import patch
+
+from psycopg import pq
 
 from pgadmin.model import Server
 from pgadmin.utils.route import BaseTestGenerator
@@ -25,6 +33,10 @@ OAUTH_PARAMS = [
      'keyword': 'oauth_client_id'},
     {'name': 'oauth_scope', 'value': 'openid', 'keyword': 'oauth_scope'},
 ]
+
+LIBPQ_VERSION = 'pgadmin.utils.pg_oauth2.loaded_libpq_version'
+LIBPQ_18 = 180000
+LIBPQ_17 = 170006
 
 
 class ServerAuthMethodTestCase(BaseTestGenerator):
@@ -63,17 +75,50 @@ class ServerAuthMethodTestCase(BaseTestGenerator):
               expected_method='oauth_direct',
               update={'auth_method': 'magic'}, expected_update=400,
               updated_method='oauth_direct', message='magic')),
+        # The OAuth parameters come first in the request, so a libpq that
+        # does not know them would refuse them first, without saying why.
+        ('Create an oauth_direct server on libpq 17 is refused',
+         dict(create={'auth_method': 'oauth_direct'}, oauth_params=True,
+              libpq_version=LIBPQ_17, expected_create=400,
+              message='needs libpq 18 or later, and pgAdmin is using '
+                      'libpq 17.6')),
+        ('Create an oauth_exchange server on libpq 17 is refused',
+         dict(create={'auth_method': 'oauth_exchange'}, oauth_params=True,
+              libpq_version=LIBPQ_17, expected_create=400,
+              message='The oauth_exchange authentication method is not '
+                      'available')),
+        ('Create a password server on libpq 17',
+         dict(create={'auth_method': 'password'}, libpq_version=LIBPQ_17,
+              expected_create=200, expected_method='password')),
+        ('Switch a password server to oauth_direct on libpq 17 is refused',
+         dict(create={}, libpq_version=LIBPQ_17, expected_create=200,
+              expected_method='password',
+              update={'auth_method': 'oauth_direct'}, expected_update=400,
+              updated_method='password', message='libpq 18 or later')),
+        ('Rename an oauth_direct server on libpq 17',
+         dict(create={'auth_method': 'oauth_direct'}, expected_create=200,
+              expected_method='oauth_direct',
+              update={'name': 'auth-method-probe-renamed'},
+              update_libpq_version=LIBPQ_17, expected_update=200,
+              updated_method='oauth_direct')),
     ]
 
     oauth_params = False
     update = None
     message = None
+    libpq_version = LIBPQ_18
+    update_libpq_version = None
 
     def setUp(self):
         # The server is saved without connecting to it, so no PostgreSQL
         # server is needed.
         unittest.TestCase.setUp(self)
         self.server_id = None
+        # Sending the OAuth parameters needs a libpq that knows them.
+        if self.oauth_params and self.expected_create == 200 and \
+                pq.version() < LIBPQ_18:
+            self.skipTest('The OAuth connection parameters need libpq 18 '
+                          'or later.')
 
     def _payload(self):
         params = [{'name': 'sslmode', 'value': 'verify-full',
@@ -109,9 +154,10 @@ class ServerAuthMethodTestCase(BaseTestGenerator):
                 id=self.server_id).first().auth_method
 
     def runTest(self):
-        response = self.tester.post(
-            self._url(), data=json.dumps(self._payload()),
-            content_type='html/json')
+        with patch(LIBPQ_VERSION, return_value=self.libpq_version):
+            response = self.tester.post(
+                self._url(), data=json.dumps(self._payload()),
+                content_type='html/json')
         self.assertEqual(response.status_code, self.expected_create,
                          response.data)
         if self.expected_create != 200:
@@ -134,10 +180,12 @@ class ServerAuthMethodTestCase(BaseTestGenerator):
         if self.update is None:
             return
 
-        response = self.tester.put(
-            self._url(self.server_id),
-            data=json.dumps(dict(self.update, id=self.server_id)),
-            content_type='html/json')
+        with patch(LIBPQ_VERSION, return_value=self.update_libpq_version or
+                   self.libpq_version):
+            response = self.tester.put(
+                self._url(self.server_id),
+                data=json.dumps(dict(self.update, id=self.server_id)),
+                content_type='html/json')
         self.assertEqual(response.status_code, self.expected_update,
                          response.data)
         if self.expected_update != 200:

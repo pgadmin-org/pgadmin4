@@ -598,6 +598,31 @@ describe('ServerSchema', ()=>{
         expect(networkMock.history.post.length).toBe(2);
       });
 
+      it('stops waiting for an earlier sign-in when another starts', async ()=>{
+        networkMock.onPost(url).replyOnce(428, signInAgain)
+          .onPost(url).replyOnce(428, signInAgain)
+          .onPost(url).reply(200, {success: 1, info: 'Connection successful.'});
+        // Both sign-ins use the one named pop-up, still at the identity
+        // provider until the user finishes.
+        const popup = {closed: false, close: jest.fn(),
+          location: {pathname: '/authorize'}};
+        openSpy.mockReturnValue(popup);
+        const schema = createSchema();
+
+        await schema.testConnection(schemaState);
+        pgAdmin.Browser.notifier.confirm.mock.calls[0][2]();
+        await schema.testConnection(schemaState);
+        pgAdmin.Browser.notifier.confirm.mock.calls[1][2]();
+        popup.location.pathname = '/oauth2/renewed';
+
+        await waitFor(()=>{
+          expect(pgAdmin.Browser.notifier.success).toHaveBeenCalled();
+        });
+        // Long enough for a second poll to have tested again.
+        await new Promise((resolve)=>setTimeout(resolve, 1200));
+        expect(networkMock.history.post.length).toBe(3);
+      });
+
       it('says so when the pop-up is blocked', async ()=>{
         networkMock.onPost(url).reply(428, signInAgain);
         openSpy.mockReturnValue(null);

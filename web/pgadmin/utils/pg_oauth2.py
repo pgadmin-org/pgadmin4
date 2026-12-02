@@ -65,7 +65,7 @@ _TOKEN_REQUEST_TIMEOUT = (5, 30)
 
 class PGoauthBearerRequest(ctypes.Structure):
     """
-    PostgreSQL 18 PGoauthBearerRequest.
+    The PGoauthBearerRequest of libpq 18 and later.
 
     The async and cleanup members are function pointers in C. They are
     represented as c_void_p here because we assign the corresponding
@@ -73,8 +73,9 @@ class PGoauthBearerRequest(ctypes.Structure):
     """
 
     # This ctypes structure follows PostgreSQL 18's public libpq ABI.
-    # Review its layout and callback signatures before enabling another
-    # major version.
+    # libpq 19 left it unchanged: its PGoauthBearerRequestV2 embeds this
+    # structure, and libpq falls back to it (see _oauth_hook()). Review
+    # its layout and callback signatures if a later libpq changes it.
 
     _fields_ = [
         ("openid_configuration", ctypes.c_char_p),
@@ -124,11 +125,36 @@ _token_buffers_lock = threading.Lock()
 _token_buffers = {}
 
 
+# The first libpq with the OAuth auth-data hook API.
+OAUTH_MIN_LIBPQ = 180000
+
+
+def _format_libpq_version(version: int) -> str:
+    """Return a libpq version number, such as 170006, as "17.6"."""
+    return "{0}.{1}".format(version // 10000, version % 10000)
+
+
+def loaded_libpq_version() -> int:
+    """Return the version of the libpq Psycopg uses."""
+    from psycopg import pq
+    return pq.version()
+
+
+def oauth_libpq_version_problem(version: int) -> Optional[str]:
+    """Return why the OAuth hook cannot be used with a libpq of this
+    version, or None when it can."""
+    if version >= OAUTH_MIN_LIBPQ:
+        return None
+    return "it needs libpq 18 or later, and pgAdmin is using libpq " \
+        "{0}".format(_format_libpq_version(version))
+
+
 def _check_oauth_libpq_version(version: int) -> None:
-    if not 180000 <= version < 190000:
+    problem = oauth_libpq_version_problem(version)
+    if problem:
         raise RuntimeError(
-            "This PostgreSQL OAuth adapter supports libpq 18.x; "
-            f"found libpq version {version}."
+            "PostgreSQL OAuth bearer-token support is not available: "
+            "{0}.".format(problem)
         )
 
 
@@ -235,7 +261,7 @@ def _get_libpq() -> ctypes.CDLL:
     """
     Obtain a libpq handle and configure the OAuth auth-data hook API.
 
-    Requires libpq 18.x. This function configures the ctypes function
+    Requires libpq 18 or later. This function configures the ctypes function
     signatures; install_oauth_hook() registers the callback.
 
     Psycopg implementations:
@@ -279,6 +305,11 @@ def _get_libpq() -> ctypes.CDLL:
 
     implementation = pq.__impl__
 
+    # An old libpq is reported first: it is the one thing to change
+    # whatever the implementation.
+    psycopg_version = pq.version()
+    _check_oauth_libpq_version(psycopg_version)
+
     if implementation == "binary":
         raise RuntimeError(
             "PostgreSQL OAuth bearer-token support cannot currently "
@@ -293,9 +324,6 @@ def _get_libpq() -> ctypes.CDLL:
             "OAuth bearer-token support.".format(implementation)
         )
 
-    psycopg_version = pq.version()
-    _check_oauth_libpq_version(psycopg_version)
-
     libpq = None
     libpq_identity = None
 
@@ -303,7 +331,7 @@ def _get_libpq() -> ctypes.CDLL:
         raise RuntimeError(
             "This PostgreSQL OAuth adapter currently supports "
             "Psycopg's 'c' implementation only on Linux. "
-            "Use the 'python' implementation with libpq 18.x."
+            "Use the 'python' implementation with libpq 18 or later."
         )
 
     if implementation == "python":
@@ -404,7 +432,7 @@ def _get_libpq() -> ctypes.CDLL:
     except AttributeError as exc:
         raise RuntimeError(
             "The selected libpq does not provide the "
-            "PostgreSQL 18 OAuth auth-data hook API."
+            "OAuth auth-data hook API of libpq 18 and later."
         ) from exc
 
     pq_set_auth_data_hook.argtypes = [_AUTH_HOOK]
@@ -480,6 +508,9 @@ def _oauth_hook(authdata_type, conn, data):
     """
     Supply the pgAdmin OAuth access token when libpq requests one.
     """
+    # libpq 19 first asks with PQAUTHDATA_OAUTH_BEARER_TOKEN_V2 and, when
+    # that is not answered (0), asks again with the version 1 request
+    # handled here. So the version 2 request is passed on like any other.
     if authdata_type != PQAUTHDATA_OAUTH_BEARER_TOKEN:
         return _delegate_to_previous(authdata_type, conn, data)
 

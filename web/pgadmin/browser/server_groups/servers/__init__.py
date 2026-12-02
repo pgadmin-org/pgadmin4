@@ -39,7 +39,8 @@ from pgadmin.utils.auth_method import AUTH_METHOD_PASSWORD, \
     check_auth_method, check_entra_available, check_token_ssl, \
     check_kerberos_exclusive, is_token_auth_method
 from pgadmin.utils.exception import CryptKeyMissing, ConnectionLost
-from pgadmin.utils.token_auth import sign_in_again_response
+from pgadmin.utils.token_auth import check_token_delivery_available, \
+    sign_in_again_response
 from pgadmin.tools.schema_diff.node_registry import SchemaDiffRegistry
 from pgadmin.browser.server_groups.servers.utils import \
     (is_valid_ipaddress, get_replication_type, convert_connection_parameter,
@@ -1160,8 +1161,13 @@ class ServerNode(PGChildNodeView):
         if service_err:
             return forbidden(errmsg=service_err)
 
+        # The delivery only when this update selects the method: an
+        # unrelated edit of a token server is never refused. Before the
+        # connection parameter check, which would refuse the OAuth
+        # parameters of a libpq that does not know them without saying why.
         if 'auth_method' in data:
-            auth_method_err = check_auth_method(data['auth_method'])
+            auth_method_err = check_auth_method(data['auth_method']) or \
+                check_token_delivery_available(data['auth_method'])
             if auth_method_err:
                 return bad_auth_method_response(auth_method_err)
 
@@ -1736,9 +1742,13 @@ class ServerNode(PGChildNodeView):
 
         # A missing or blank method means password.
         auth_method = data.get('auth_method') or AUTH_METHOD_PASSWORD
+        # The delivery before the connection parameters, which would refuse
+        # the OAuth parameters of a libpq that does not know them without
+        # saying why.
         auth_method_err = check_auth_method(auth_method) or \
             check_kerberos_exclusive(
-                auth_method, data.get('kerberos_conn', False))
+                auth_method, data.get('kerberos_conn', False)) or \
+            check_token_delivery_available(auth_method)
         if auth_method_err:
             return bad_auth_method_response(auth_method_err)
         token_auth = is_token_auth_method(auth_method)
@@ -1990,9 +2000,11 @@ class ServerNode(PGChildNodeView):
 
         # A missing or blank method means password.
         auth_method = data.get('auth_method') or AUTH_METHOD_PASSWORD
+        # As in create().
         auth_method_err = check_auth_method(auth_method) or \
             check_kerberos_exclusive(
-                auth_method, data.get('kerberos_conn', False))
+                auth_method, data.get('kerberos_conn', False)) or \
+            check_token_delivery_available(auth_method)
         if auth_method_err:
             return bad_auth_method_response(auth_method_err)
 
