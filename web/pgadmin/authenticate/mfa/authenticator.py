@@ -30,6 +30,9 @@ from pgadmin.utils.constants import MessageType
 _TOTP_AUTH_METHOD = "authenticator"
 _TOTP_AUTHENTICATOR = _("Authenticator App")
 _OTP_PLACEHOLDER = _("Enter code")
+# Accept codes from one 30-second step either side of the current one, to
+# allow for a small difference between the server and authenticator clocks.
+_TOTP_VALID_WINDOW = 1
 
 
 class TOTPAuthenticator(BaseMFAuth):
@@ -111,7 +114,7 @@ class TOTPAuthenticator(BaseMFAuth):
         code = kwargs.get('code', None)
         totp = TOTPAuthenticator.__create_topt_for_currentuser()
 
-        if totp.verify(code) is False:
+        if totp.verify(code, valid_window=_TOTP_VALID_WINDOW) is False:
             raise ValidationException("Invalid Code")
 
     def validation_view(self) -> dict:
@@ -191,7 +194,8 @@ class TOTPAuthenticator(BaseMFAuth):
         code = form_data.get('code', None)
         authenticator_opt = session.get('mfa_authenticator_opt', None)
         if authenticator_opt is None or \
-                pyotp.TOTP(authenticator_opt).verify(code) is False:
+                pyotp.TOTP(authenticator_opt).verify(
+                    code, valid_window=_TOTP_VALID_WINDOW) is False:
             flash(_("Failed to validate the code"), MessageType.ERROR)
             return self._registration_view()
 

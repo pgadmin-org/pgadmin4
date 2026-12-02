@@ -23,6 +23,7 @@ from pgadmin.utils.text_sanitize import sanitize_external_text
 
 from pgadmin.utils.constants import MIMETYPE_APP_JS
 from pgadmin.model import db, Server, Process
+from pgadmin.utils.server_access import get_server_group
 from pgadmin.misc.cloud.utils import get_my_ip
 
 from pgadmin.misc.cloud.rds import deploy_on_rds, clear_aws_session
@@ -117,6 +118,13 @@ def deploy_on_cloud():
     """Deploy on Cloud."""
 
     data = json.loads(request.data)
+
+    # The new server is filed under a group the user owns, as when
+    # creating one in the server dialog.
+    if get_server_group((data.get('db_details') or {}).get('gid'),
+                        hide_shared=True) is None:
+        return bad_request(gettext('Server group not found.'))
+
     if data['cloud'] == 'aws':
         status, p, resp = deploy_on_rds(data)
     elif data['cloud'] == 'azure':

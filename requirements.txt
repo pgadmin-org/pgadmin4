@@ -25,7 +25,7 @@ azure-mgmt-subscription==3.1.1
 bcrypt==5.0.*
 boto3==1.42.*; python_version <= '3.9'
 boto3==1.44.*; python_version > '3.9'
-certifi==2026.10.23
+certifi==2026.11.20
 cryptography==50.0.*
 Flask-Babel==4.0.*
 Flask-Compress==1.*
@@ -38,8 +38,9 @@ Flask-Security-Too==5.6.*; python_version <= '3.9'
 # User.is_locked() in web/pgadmin/model/__init__.py follows the fixed
 # semantics, so anything earlier in the 5.8 series would refuse all logins.
 # 5.8.3 fixes an open redirect in the default configuration
-# (GHSA-ccgp-pv8r-95wm).
-Flask-Security-Too>=5.8.3,<5.9; python_version > '3.9'
+# (GHSA-ccgp-pv8r-95wm), and 5.8.4 a missing identity binding
+# (GHSA-xmfm-chhh-ch9j). 5.9 requires Python 3.11 or later.
+Flask-Security-Too>=5.8.4,<5.9; python_version > '3.9'
 Flask-SocketIO==5.7.*
 Flask-SQLAlchemy==3.1.*
 Flask-WTF==1.2.*; python_version <= '3.9'

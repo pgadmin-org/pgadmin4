@@ -432,6 +432,10 @@ SESSION_DIGEST_METHOD = 'hashlib.sha256'
 # These settings are used when running in web server mode for confirming
 # and resetting passwords etc.
 # See: http://pythonhosted.org/Flask-Mail/ for more info
+# Set MAIL_SERVER to '' or None to turn email off. Password recovery needs
+# email, so the "Forgotten your password?" link is then hidden and the
+# password recovery pages are refused. The 'email' method of two-factor
+# authentication is not offered either.
 MAIL_SERVER = 'localhost'
 MAIL_PORT = 25
 MAIL_USE_SSL = False
@@ -536,13 +540,15 @@ DEFAULT_BINARY_PATHS = {
     "pg-16": "",
     "pg-17": "",
     "pg-18": "",
+    "pg-19": "",
     "ppas": "",
     "ppas-13": "",
     "ppas-14": "",
     "ppas-15": "",
     "ppas-16": "",
     "ppas-17": "",
-    "ppas-18": ""
+    "ppas-18": "",
+    "ppas-19": ""
 }
 
 ##########################################################################
@@ -558,13 +564,15 @@ FIXED_BINARY_PATHS = {
     "pg-16": "",
     "pg-17": "",
     "pg-18": "",
+    "pg-19": "",
     "ppas": "",
     "ppas-13": "",
     "ppas-14": "",
     "ppas-15": "",
     "ppas-16": "",
     "ppas-17": "",
-    "ppas-18": ""
+    "ppas-18": "",
+    "ppas-19": ""
 }
 
 ##########################################################################
@@ -1057,7 +1065,11 @@ MFA_FORCE_REGISTRATION = False
 MFA_SUPPORTED_METHODS = ["email", "authenticator"]
 
 # NOTE: Please set the 'Mail server settings' to use 'email' as two-factor
-#       authentication method.
+#       authentication method. When email is turned off, a user registered
+#       only for 'email' must set up another method at their next login.
+#       That applies only whilst 'email' is in MFA_SUPPORTED_METHODS: if it
+#       is removed from the list, such a user is not asked for a second
+#       factor unless MFA_FORCE_REGISTRATION is True.
 
 # Subject for the email verification code
 # Default: <APP_NAME> - Verification Code

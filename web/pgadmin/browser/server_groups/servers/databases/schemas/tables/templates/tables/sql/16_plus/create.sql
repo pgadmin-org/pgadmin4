@@ -54,7 +54,11 @@ CREATE {% if data.relpersistence %}UNLOGGED {% endif %}TABLE{% if add_not_exists
 {% if data.columns and data.columns|length > 0 %}
 {% for c in data.columns %}
 {% if c.name and c.cltype %}
-    {% if c.inheritedfromtype and c.has_with_options %}{# Use WITH OPTIONS syntax for modified OF TYPE columns #}{{conn|qtIdent(c.name)}} WITH OPTIONS{%if c.attstorage is defined and c.attstorage != c.defaultstorage%} STORAGE {%if c.attstorage == 'p' %}PLAIN{% elif c.attstorage == 'm'%}MAIN{% elif c.attstorage == 'e'%}EXTERNAL{% elif c.attstorage == 'x'%}EXTENDED{% elif c.attstorage == 'd'%}DEFAULT{% endif %}{% endif %}{% if c.attcompression is defined and c.attcompression is not none and c.attcompression != '' %} COMPRESSION {{c.attcompression}}{% endif %}{% if c.attnotnull %} NOT NULL{% endif %}{% if c.defval is defined and c.defval is not none and c.defval != '' and c.colconstype != 'g' %} DEFAULT {{c.defval}}{% endif %}{% elif c.inheritedfromtable %}{# Inherited from parent table - keep as comment #}-- Inherited from table {{c.inheritedfromtable}}: {{conn|qtIdent(c.name)}}{% if c.defval is defined and c.defval is not none and c.defval != '' and c.colconstype != 'g' %} DEFAULT {{c.defval}}{% endif %}{% else %}{# Regular column or inherited without modifications #}{% if c.inheritedfromtype %}-- Inherited from type {{c.inheritedfromtype}}: {% endif %}{{conn|qtIdent(c.name)}} {% if is_sql %}{{c.displaytypname}}{% else %}{{ GET_TYPE.CREATE_TYPE_SQL(conn, c.cltype, c.attlen, c.attprecision, c.hasSqrBracket) }}{% endif %}{% if c.geometry and not is_sql %}({{c.geometry}}{% if c.srid %},{{c.srid}}{% endif %}){% endif %}{%if c.attstorage is defined and c.attstorage != c.defaultstorage%} STORAGE {%if c.attstorage == 'p' %}PLAIN{% elif c.attstorage == 'm'%}MAIN{% elif c.attstorage == 'e'%}EXTERNAL{% elif c.attstorage == 'x'%}EXTENDED{% elif c.attstorage == 'd'%}DEFAULT{% endif %}{% endif %}{% if c.attcompression is defined and c.attcompression is not none and c.attcompression != '' %} COMPRESSION {{c.attcompression}}{% endif %}{% if c.collspcname %} COLLATE {{c.collspcname}}{% endif %}{% if c.attnotnull %} NOT NULL{% endif %}{% if c.defval is defined and c.defval is not none and c.defval != '' and c.colconstype != 'g' %} DEFAULT {{c.defval}}{% endif %}{% endif %}
+{### PostgreSQL 18 rejects an inline NOT NULL NO INHERIT on a SERIAL, identity or primary key column, though it lets an existing constraint be made NO INHERIT, so such a constraint is named inline and altered below. ###}
+{### A partitioned table cannot have NO INHERIT NOT NULL constraints, and the dialog hides the switch for one, so a value set before the table was made partitioned is dropped. ###}
+{% set c_noinherit = c.notnull_noinherit and not data.is_partitioned %}
+{% set noinherit_later = c.attnotnull and c_noinherit and c.notnull_conname and not c.notnull_notvalid_conname and (c.cltype in ('serial', 'smallserial', 'bigserial') or c.colconstype == 'i' or c.is_primary_key) %}
+    {% if c.inheritedfromtype and c.has_with_options %}{# Use WITH OPTIONS syntax for modified OF TYPE columns #}{{conn|qtIdent(c.name)}} WITH OPTIONS{%if c.attstorage is defined and c.attstorage != c.defaultstorage%} STORAGE {%if c.attstorage == 'p' %}PLAIN{% elif c.attstorage == 'm'%}MAIN{% elif c.attstorage == 'e'%}EXTERNAL{% elif c.attstorage == 'x'%}EXTENDED{% elif c.attstorage == 'd'%}DEFAULT{% endif %}{% endif %}{% if c.attcompression is defined and c.attcompression is not none and c.attcompression != '' %} COMPRESSION {{c.attcompression}}{% endif %}{% if c.attnotnull and not c.notnull_notvalid_conname %}{% if noinherit_later %} CONSTRAINT {{conn|qtIdent(c.notnull_conname)}}{% endif %} NOT NULL{% if c_noinherit and not noinherit_later %} NO INHERIT{% endif %}{% endif %}{% if c.defval is defined and c.defval is not none and c.defval != '' and c.colconstype != 'g' %} DEFAULT {{c.defval}}{% endif %}{% elif c.inheritedfromtable %}{# Inherited from parent table - keep as comment #}-- Inherited from table {{c.inheritedfromtable}}: {{conn|qtIdent(c.name)}}{% if c.defval is defined and c.defval is not none and c.defval != '' and c.colconstype != 'g' %} DEFAULT {{c.defval}}{% endif %}{% else %}{# Regular column or inherited without modifications #}{% if c.inheritedfromtype %}-- Inherited from type {{c.inheritedfromtype}}: {% endif %}{{conn|qtIdent(c.name)}} {% if is_sql %}{{c.displaytypname}}{% else %}{{ GET_TYPE.CREATE_TYPE_SQL(conn, c.cltype, c.attlen, c.attprecision, c.hasSqrBracket) }}{% endif %}{% if c.geometry and not is_sql %}({{c.geometry}}{% if c.srid %},{{c.srid}}{% endif %}){% endif %}{%if c.attstorage is defined and c.attstorage != c.defaultstorage%} STORAGE {%if c.attstorage == 'p' %}PLAIN{% elif c.attstorage == 'm'%}MAIN{% elif c.attstorage == 'e'%}EXTERNAL{% elif c.attstorage == 'x'%}EXTENDED{% elif c.attstorage == 'd'%}DEFAULT{% endif %}{% endif %}{% if c.attcompression is defined and c.attcompression is not none and c.attcompression != '' %} COMPRESSION {{c.attcompression}}{% endif %}{% if c.collspcname %} COLLATE {{c.collspcname}}{% endif %}{% if c.attnotnull and not c.notnull_notvalid_conname %}{% if noinherit_later %} CONSTRAINT {{conn|qtIdent(c.notnull_conname)}}{% endif %} NOT NULL{% if c_noinherit and not noinherit_later %} NO INHERIT{% endif %}{% endif %}{% if c.defval is defined and c.defval is not none and c.defval != '' and c.colconstype != 'g' %} DEFAULT {{c.defval}}{% endif %}{% endif %}
 {% if c.colconstype == 'i' and c.attidentity and c.attidentity != '' %}
 {% if c.attidentity == 'a' %} GENERATED ALWAYS AS IDENTITY{% elif c.attidentity == 'd' %} GENERATED BY DEFAULT AS IDENTITY{% endif %}
 {% if c.seqincrement or c.seqcycle or c.seqincrement or c.seqstart or c.seqmin or c.seqmax or c.seqcache %} ( {% endif %}
@@ -130,6 +134,29 @@ WITH (
 {### SQL for Tablespace ###}
 {% if data.spcname %}
 TABLESPACE {{ conn|qtIdent(data.spcname) }};
+{% endif %}
+{### NOT VALID NOT NULL constraints (PostgreSQL 18+), which the column ###}
+{### definitions above leave out. A SERIAL column is created NOT NULL, ###}
+{### so that constraint is dropped first. ###}
+{% if data.columns and data.columns|length > 0 %}
+{% for c in data.columns if c.notnull_notvalid_conname %}
+{% if c.cltype in ('serial', 'smallserial', 'bigserial') %}
+
+ALTER TABLE IF EXISTS {{conn|qtIdent(data.schema, data.name)}}
+    ALTER COLUMN {{conn|qtIdent(c.name)}} DROP NOT NULL;
+{% endif %}
+
+ALTER TABLE IF EXISTS {{conn|qtIdent(data.schema, data.name)}}
+    ADD CONSTRAINT {{conn|qtIdent(c.notnull_notvalid_conname)}} {{c.notnull_notvalid_condef}};
+{% endfor %}
+{% endif %}
+{### NOT NULL NO INHERIT constraints that could not be declared inline above ###}
+{% if data.columns and data.columns|length > 0 %}
+{% for c in data.columns if c.name and c.cltype and c.attnotnull and c.notnull_noinherit and not data.is_partitioned and c.notnull_conname and not c.notnull_notvalid_conname and (c.cltype in ('serial', 'smallserial', 'bigserial') or c.colconstype == 'i' or c.is_primary_key) %}
+
+ALTER TABLE IF EXISTS {{conn|qtIdent(data.schema, data.name)}}
+    ALTER CONSTRAINT {{conn|qtIdent(c.notnull_conname)}} NO INHERIT;
+{% endfor %}
 {% endif %}
 {### Alter SQL for Owner ###}
 {% if data.relowner %}

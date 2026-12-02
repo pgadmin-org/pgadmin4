@@ -108,8 +108,12 @@ def get_server_group(gid,hide_shared=False):
 
     See get_server_groups_for_user() docstring for the underlying access logic.
     Returns the group if the user owns it, or if it contains shared servers.
-    Returns None otherwise.
+    Returns None otherwise, including when gid is None (which would
+    otherwise match every visible group).
     """
+    if gid is None:
+        return None
+
     sg = get_server_groups_for_user(servergroup_id=gid,
                                     hide_shared=hide_shared)
 

@@ -32,7 +32,7 @@ import config
 
 from pgadmin.utils.route import BaseTestGenerator
 from pgadmin.browser.server_groups.servers.tests.utils import \
-    restore_server_fixture_on_cleanup
+    restore_server_fixture_on_cleanup, own_server_group
 from regression.python_test_utils import test_utils as utils
 from regression.test_setup import config_data
 from regression.python_test_utils.test_utils import \
@@ -79,7 +79,8 @@ class AdhocConnectServerOwnershipTestCase(BaseTestGenerator):
         from pgadmin.model import Server
         with self.app.app_context():
             return [
-                dict(id=s.id, user_id=s.user_id, shared=bool(s.shared))
+                dict(id=s.id, user_id=s.user_id, shared=bool(s.shared),
+                     servergroup_id=s.servergroup_id)
                 for s in Server.query.filter_by(is_adhoc=1).all()
             ]
 
@@ -94,6 +95,9 @@ class AdhocConnectServerOwnershipTestCase(BaseTestGenerator):
         admin_id = self._user_id(admin_email)
         non_admin_id = self._user_id(non_admin_email)
         self.assertIsNotNone(non_admin_id)
+        # The clone goes in one of the caller's own groups, not the
+        # admin's group that holds the shared server.
+        gid = own_server_group(self, non_admin_email)
 
         # As the non-admin, trigger an adhoc connect that clones the
         # admin-owned shared server. The connection attempt itself may
@@ -125,6 +129,11 @@ class AdhocConnectServerOwnershipTestCase(BaseTestGenerator):
                 'Adhoc server row {0} should be owned by the calling '
                 'user (id={1}), got user_id={2}.'.format(
                     row['id'], non_admin_id, row['user_id']))
+            self.assertEqual(
+                row['servergroup_id'], gid,
+                'Adhoc server row {0} should be in the calling user\'s '
+                'group (id={1}), got {2}.'.format(
+                    row['id'], gid, row['servergroup_id']))
             self.assertFalse(
                 row['shared'],
                 'Adhoc server row {0} must not be shared.'.format(

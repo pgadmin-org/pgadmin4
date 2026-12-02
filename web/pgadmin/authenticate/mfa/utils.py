@@ -86,6 +86,8 @@ def mfa_suppored_methods() -> dict:
 
     for auth_method in config.MFA_SUPPORTED_METHODS:
         registry = MultiFactorAuthRegistry.get(auth_method)
+        if not registry.is_available:
+            continue
         supported_mfa_auth_methods[registry.name] = {
             "mfa": registry, "registered": False
         }
@@ -114,12 +116,37 @@ def user_supported_mfa_methods():
     if len(auths) > 0:
         for auth_method in config.MFA_SUPPORTED_METHODS:
             registry = MultiFactorAuthRegistry.get(auth_method)
+            if not registry.is_available:
+                continue
             supported_mfa_auth_methods[registry.name] = registry
 
         for auth in auths:
             if auth.mfa_auth in supported_mfa_auth_methods:
                 res[auth.mfa_auth] = \
                     supported_mfa_auth_methods[auth.mfa_auth]
+
+    return res
+
+
+def user_unavailable_mfa_methods() -> list:
+    """
+    Returns the supported authentication methods, which the current user has
+    registered for, but can't be used at present (e.g. email, when email is
+    turned off).
+
+    Returns:
+        list: Auth method objects
+    """
+    registered = set(
+        auth.mfa_auth
+        for auth in UserMFA.query.filter_by(user_id=current_user.id).all()
+    )
+    res = []
+
+    for auth_method in config.MFA_SUPPORTED_METHODS:
+        registry = MultiFactorAuthRegistry.get(auth_method)
+        if registry.name in registered and not registry.is_available:
+            res.append(registry)
 
     return res
 
@@ -180,6 +207,10 @@ def mfa_user_force_registration_required(register, not_register) -> None:
     for any of the supported authentication method, then the 'register' method
     is executed, otherwise - 'not_register' method is executed.
 
+    The 'register' method is also executed when the user has registered only
+    for the methods, which can't be used at present (e.g. email, when email is
+    turned off), so that the second factor is not skipped for that user.
+
     Args:
         register (Callable[[], None])    : Method to be executed when for
                                            registration required and user has
@@ -189,9 +220,11 @@ def mfa_user_force_registration_required(register, not_register) -> None:
     Returns:
         None: Expecting the methods to return None as it will not be consumed.
     """
-    return register() \
-        if getattr(config, "MFA_FORCE_REGISTRATION", False) is True else \
-        not_register()
+    if getattr(config, "MFA_FORCE_REGISTRATION", False) is True or \
+            len(user_unavailable_mfa_methods()) > 0:
+        return register()
+
+    return not_register()
 
 
 def mfa_user_registered(registered, not_registered) -> None:

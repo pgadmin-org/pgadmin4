@@ -37,7 +37,7 @@ from pgadmin.utils.passexec import build_passexec, \
 from .keywords import scan_keyword
 from ..abstract import BaseDriver
 from .connection import Connection
-from .server_manager import ServerManager
+from .server_manager import ServerManager, TemporaryServerManager
 from pgadmin.utils.auth_method import AUTH_METHOD_PASSWORD
 
 connection_restore_lock = Lock()
@@ -470,6 +470,16 @@ class Driver(BaseDriver):
             with ConnectionLocker():
                 return psycopg.Connection.connect(**params)
 
+    @staticmethod
+    def temporary_connection_manager(server):
+        """
+        Return a manager for a Server object that has not been saved, for
+        testing whether a connection can be made with its details. Unlike
+        connection_manager(), the manager is not kept for the session; see
+        TemporaryServerManager.
+        """
+        return TemporaryServerManager(server)
+
     def release_connection(self, sid, database=None, conn_id=None):
         """
         Release the connection for the given connection-id/database in this
@@ -537,7 +547,8 @@ class Driver(BaseDriver):
                     m for m in sess_mgr.values() if isinstance(m,
                                                                ServerManager)
                 ]:
-                    mgr.release()
+                    with mgr.releasing_for_other_session():
+                        mgr.release()
                 # Expired sessions stay in self.managers, so only run the
                 # callbacks once per idle period rather than on every sweep.
                 if not sess_mgr.get('gc_callbacks_run'):

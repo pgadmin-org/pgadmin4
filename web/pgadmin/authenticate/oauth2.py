@@ -10,6 +10,7 @@
 """A blueprint module implementing the Oauth2 authentication."""
 
 import config
+import copy
 import os
 
 from authlib.integrations.flask_client import OAuth
@@ -182,10 +183,11 @@ def init_app(app):
                   MessageType.ERROR)
             return redirect(get_safe_post_logout_redirect())
 
-        oauth2_source = get_auth_sources(OAUTH2)
-        # Restore the provider selection onto the (process-global) source
-        # instance so login() picks the right OAuth2 client.
-        oauth2_source.oauth2_current_client = oauth2_client
+        # The registered source is shared by every request in the process,
+        # so give this callback its own copy bound to the provider in its
+        # session; setting the provider on the shared instance would let
+        # concurrent callbacks for different providers use each other's.
+        oauth2_source = get_auth_sources(OAUTH2).for_provider(oauth2_client)
 
         auth_obj = AuthSourceManager({}, [OAUTH2])
         auth_obj.set_source(oauth2_source)
@@ -320,8 +322,8 @@ class OAuth2Authentication(BaseAuthentication):
     )
 
     def __init__(self):
-        # Selected provider name (set during authenticate()).
-        # Initializing avoids AttributeError in edge cases/tests.
+        # Selected provider name. It stays None on the shared instance; an
+        # OAuth2 callback sets it on its own copy (see for_provider()).
         self.oauth2_current_client = None
 
         for oauth2_config in config.OAUTH2_CONFIG:
@@ -524,6 +526,16 @@ class OAuth2Authentication(BaseAuthentication):
             client_assertion_type=self._WORKLOAD_IDENTITY_ASSERTION_TYPE,
             client_assertion=assertion
         )
+
+    def for_provider(self, provider_name):
+        """
+        Return a copy of this source bound to the given provider, for use
+        by a single request. The copy shares the class-level clients and
+        configuration, but not the provider selection.
+        """
+        source = copy.copy(self)
+        source.oauth2_current_client = provider_name
+        return source
 
     def get_source_name(self):
         return OAUTH2
@@ -1063,16 +1075,18 @@ class OAuth2Authentication(BaseAuthentication):
     def authenticate(self, form):
         # Prefer the explicit oauth2 button value.
         # Avoid raising BadRequestKeyError when oauth2 isn't selected.
-        self.oauth2_current_client = request.form.get('oauth2_button')
-        if not self.oauth2_current_client:
+        # Keep the provider local: this instance is shared by every request,
+        # and the callback reads the provider from the session instead.
+        provider_name = request.form.get('oauth2_button')
+        if not provider_name:
             return False, gettext('No OAuth2 provider selected.')
         redirect_url = url_for(OAUTH2_AUTHORIZE, _external=True)
 
-        if self.oauth2_current_client not in self.oauth2_clients:
+        if provider_name not in self.oauth2_clients:
             return False, gettext(
                 "Please set the configuration parameters properly.")
         return False, self.oauth2_clients[
-            self.oauth2_current_client].authorize_redirect(redirect_url)
+            provider_name].authorize_redirect(redirect_url)
 
     def __auto_create_user(self, username, email):
         user = User.query.filter_by(username=username,

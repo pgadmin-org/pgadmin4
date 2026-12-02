@@ -11,6 +11,28 @@ with open(CURRENT_PATH + "/servers_test_data.json") as data_file:
     test_cases = json.load(data_file)
 
 
+def own_server_group(test_case, email):
+    """Give the test user a server group of its own, as a user created
+    through user management would have, and return its id: a server can
+    only be added to one of its owner's groups."""
+    from pgadmin.model import db, ServerGroup, User
+    app = test_case.app
+    with app.app_context():
+        user = User.query.filter_by(email=email).first()
+        group = ServerGroup(user_id=user.id, name='Servers')
+        db.session.add(group)
+        db.session.commit()
+        gid = group.id
+
+    def remove():
+        with app.app_context():
+            ServerGroup.query.filter_by(id=gid).delete()
+            db.session.commit()
+
+    test_case.addCleanup(remove)
+    return gid
+
+
 def restore_server_fixture_on_cleanup(test):
     """Restore the shared server fixture once the test finishes.
 

@@ -108,8 +108,7 @@ class RestoreMessage(IProcessDesc):
             driver = get_driver(PG_DEFAULT_DRIVER)
             manager = driver.connection_manager(self.sid)
 
-            host = manager.local_bind_host if manager.use_ssh_tunnel \
-                else s.host
+            host = s.host
             port = manager.local_bind_port if manager.use_ssh_tunnel \
                 else s.port
 
@@ -301,8 +300,7 @@ def get_restore_util_args(data, manager, server, driver, conn, filepath):
     if 'list' in data:
         args.append('--list')
     else:
-        host = manager.local_bind_host if manager.use_ssh_tunnel \
-            else server.host
+        host = server.host
         port = manager.local_bind_port if manager.use_ssh_tunnel \
             else server.port
 
@@ -411,8 +409,7 @@ def get_sql_util_args(data, manager, server, filepath):
     :return: args list.
     """
     restrict_key = secrets.token_hex(32)
-    host = manager.local_bind_host if manager.use_ssh_tunnel \
-        else server.host
+    host = server.host
     port = manager.local_bind_port if manager.use_ssh_tunnel \
         else server.port
     # Never pass the user-supplied database name directly: see

@@ -151,6 +151,21 @@ function insertTabWithUnit({ state, dispatch }) {
   return true;
 }
 
+/* Tab and Shift+Tab indent in an editable editor and are always consumed
+   there. A read-only editor leaves them to the browser, so the keyboard can
+   move the focus out of it. */
+export const tabKeyBinding = {
+  key: 'Tab',
+  run: (view)=>!view.state.readOnly && insertTabWithUnit(view),
+  shift: (view)=>{
+    if(view.state.readOnly) {
+      return false;
+    }
+    indentLess(view);
+    return true;
+  },
+};
+
 /* React wrapper for CodeMirror */
 const defaultExtensions = [
   highlightSpecialChars(),
@@ -167,12 +182,7 @@ const defaultExtensions = [
   keymap.of([{
     key: 'Tab',
     run: acceptCompletion,
-  },{
-    key: 'Tab',
-    preventDefault: true,
-    run: insertTabWithUnit,
-    shift: indentLess,
-  },{
+  }, tabKeyBinding, {
     key: 'Backspace',
     preventDefault: true,
     run: deleteCharBackwardStrict,
@@ -334,7 +344,17 @@ export default function Editor({
     if (!checkIsMounted()) return;
     const keys = keymap.of([
       // Filtering out the default keymaps so that it uses the custom keymaps.
-      customKeyMap??[], ...completionKeymap.filter(k => k.key != 'Ctrl-Space'),
+      customKeyMap??[],
+      // In a dialog, Ctrl/Cmd+Enter saves and closes it (issue #7167), so
+      // claim the key there to stop defaultKeymap's Mod-Enter
+      // (insertBlankLine) adding a newline that then gets saved. The keydown
+      // still bubbles up to the dialog's handler. Elsewhere, such as the
+      // Query Tool, this returns false and Mod-Enter behaves as before.
+      {
+        key: 'Mod-Enter',
+        run: (view) => Boolean(view.dom.closest('[data-save-on-mod-enter]')),
+      },
+      ...completionKeymap.filter(k => k.key != 'Ctrl-Space'),
       defaultKeymap.filter(k => k.key != 'Mod-/'), closeBracketsKeymap, historyKeymap,
       foldKeymap
     ].flat());

@@ -157,6 +157,8 @@ export default class ForeignKeySchema extends BaseUISchema {
       condeferred: undefined,
       confmatchtype: false,
       convalidated: undefined,
+      conenforced: true,
+      conperiod: false,
       columns: undefined,
       confupdtype: 'a',
       confdeltype: 'a',
@@ -192,6 +194,16 @@ export default class ForeignKeySchema extends BaseUISchema {
       return !_.isUndefined(state.oid);
     }
     return !this.isNew(state);
+  }
+
+  getOrigData(state) {
+    if(this.inTable && this.top) {
+      return _.find(
+        this.top.origData['foreign_key'],
+        (r) => r.cid == state.cid
+      ) || {};
+    }
+    return this.origData || {};
   }
 
   get baseFields() {
@@ -242,22 +254,43 @@ export default class ForeignKeySchema extends BaseUISchema {
         {label: 'SIMPLE', value: false},
       ], readonly: obj.isReadonly,
     },{
+      id: 'conperiod', label: gettext('Period?'),
+      type: 'switch', group: gettext('Definition'), min_version: 180000,
+      readonly: obj.isReadonly,
+      helpMessage: gettext('Make this a temporal foreign key: the last column pair is compared with PERIOD, and the referenced key must use WITHOUT OVERLAPS.'),
+      helpMessageMode: ['edit', 'create'],
+    },{
+      id: 'conenforced', label: gettext('Enforced?'),
+      type: 'switch', group: gettext('Definition'), min_version: 180000,
+    },{
       id: 'convalidated', label: gettext('Validated?'),
       type: 'switch', group: gettext('Definition'),
+      deps: ['conenforced'],
       readonly: (state)=>{
+        // A NOT ENFORCED foreign key cannot be validated.
+        if(state.conenforced === false) {
+          return true;
+        }
         if(!obj.isNew(state)) {
-          let origData = {};
-          if(obj.inTable && obj.top) {
-            origData = _.find(
-              obj.top.origData['foreign_key'],
-              (r) => r.cid == state.cid
-            );
-          } else {
-            origData = obj.origData;
-          }
-          return origData.convalidated;
+          let origData = obj.getOrigData(state);
+          // Enforcing an existing foreign key also validates it.
+          return origData.convalidated || origData.conenforced === false;
         }
         return false;
+      },
+      depChange: (state)=>{
+        if(state.conenforced === false) {
+          return {convalidated: false};
+        }
+        if(!obj.isNew(state)) {
+          let origData = obj.getOrigData(state);
+          // Switching enforcement back restores the original validation,
+          // and enforcing a foreign key that was not enforced validates it.
+          return {
+            convalidated: origData.conenforced === false ?
+              true : origData.convalidated,
+          };
+        }
       },
     },{
       id: 'autoindex', label: gettext('Auto FK index?'),
@@ -390,6 +423,13 @@ export default class ForeignKeySchema extends BaseUISchema {
     },{
       id: 'confupdtype', label: gettext('On update'),
       type:'select', group: gettext('Action'), mode: ['edit','create'],
+      deps: ['conperiod'],
+      // A foreign key using PERIOD only supports NO ACTION.
+      depChange: (state)=>{
+        if(state.conperiod) {
+          return {confupdtype: 'a'};
+        }
+      },
       controlProps:{allowClear: false},
       options: [
         {label: 'NO ACTION', value: 'a'},
@@ -397,23 +437,35 @@ export default class ForeignKeySchema extends BaseUISchema {
         {label: 'CASCADE', value: 'c'},
         {label: 'SET NULL', value: 'n'},
         {label: 'SET DEFAULT', value: 'd'},
-      ], readonly: obj.isReadonly,
+      ], readonly: (state)=>obj.isReadonly(state) || state.conperiod,
     },{
       id: 'confdeltype', label: gettext('On delete'),
       type:'select', group: gettext('Action'), mode: ['edit','create'],
+      deps: ['conperiod'],
+      // A foreign key using PERIOD only supports NO ACTION.
+      depChange: (state)=>{
+        if(state.conperiod) {
+          return {confdeltype: 'a'};
+        }
+      },
       options: [
         {label: 'NO ACTION', value: 'a'},
         {label: 'RESTRICT', value: 'r'},
         {label: 'CASCADE', value: 'c'},
         {label: 'SET NULL', value: 'n'},
         {label: 'SET DEFAULT', value: 'd'},
-      ], readonly: obj.isReadonly,
+      ], readonly: (state)=>obj.isReadonly(state) || state.conperiod,
     }];
   }
 
   validate(state, setError) {
     if ((_.isUndefined(state.columns) || _.isNull(state.columns) || state.columns.length < 1)) {
       setError('columns', gettext('Please specify columns for Foreign key.'));
+      return true;
+    }
+
+    if (state.conperiod && state.columns.length < 2) {
+      setError('columns', gettext('A foreign key using PERIOD needs at least two columns.'));
       return true;
     }
 

@@ -726,8 +726,9 @@ export class ResultSetUtils {
     let copiedRowsObjects = [];
     if(fromClipboard) {
       try {
-        /* If the raw row objects are available, use to them identify null values */
-        copiedRowsObjects = JSON.parse(localStorage.getItem('copied-rows'));
+        /* If the raw row objects are available, use to them identify null values.
+         * There are none before the first copy or after a Markdown copy. */
+        copiedRowsObjects = JSON.parse(localStorage.getItem('copied-rows')) ?? [];
       } catch {/* Suppress the error */}
     }
     for(const [recIdx, rec] of result?.entries()??[]) {
@@ -1280,7 +1281,7 @@ export function ResultSet() {
           eventBus.fireEvent(QUERY_TOOL_EVENTS.WARN_SAVE_TEXT_CLOSE);
         }}
       />
-    ), {id: modalId});
+    ), {id: modalId, onClose: ()=>queryToolCtx.keepTabInCloseBatch()});
   };
   useEffect(()=>{
     let isDirty = _.size(dataChangeStore.updated) || _.size(dataChangeStore.added) || _.size(dataChangeStore.deleted);
@@ -1420,13 +1421,21 @@ export function ResultSet() {
     return [startColumnIdx, endColumnIdx, startRowIdx, endRowIdx];
   };
 
-  const copyDataFunc = (withHeaders=false)=>{
+  const copyDataFunc = (withHeaders=false, format='text')=>{
     const queryToolPref = queryToolCtx.preferences.sqleditor;
     let copyData = new CopyData({
       quoting: queryToolPref.results_grid_quoting,
       quote_char: queryToolPref.results_grid_quote_char,
       field_separator: queryToolPref.results_grid_field_separator,
+      quote_single_cell: queryToolPref.results_grid_quote_single_cell,
     });
+    const copyRowsAs = (copyRows, copyCols)=>{
+      if(format == 'markdown') {
+        copyData.copyRowsToMarkdown(copyRows, copyCols);
+      } else {
+        copyData.copyRowsToCsv(copyRows, copyCols, withHeaders);
+      }
+    };
     let copyRows=[], copyCols=[];
     if(allRowsSelect == 'ALL' && !queryToolCtx.server_cursor) {
       /*
@@ -1438,7 +1447,7 @@ export function ResultSet() {
           return;
         }
         setSelectedRows(new Set(allRows.map(rowKeyGetter)));
-        copyData.copyRowsToCsv(allRows, columns, withHeaders);
+        copyRowsAs(allRows, columns);
       });
       return;
     } else if(selectedRows.size > 0) {
@@ -1461,7 +1470,7 @@ export function ResultSet() {
       copyRows = [{[selectedCell.current[1].key]: selectedCell.current[0][selectedCell.current[1].key]}];
     }
     if(copyRows.length > 0 && copyCols.length >0) {
-      copyData.copyRowsToCsv(copyRows, copyCols, withHeaders);
+      copyRowsAs(copyRows, copyCols);
     }
   };
 
@@ -1520,7 +1529,7 @@ export function ResultSet() {
     return ()=>{
       eventBus.deregisterListener(QUERY_TOOL_EVENTS.COPY_DATA, copyDataFunc);
     };
-  }, [selectedRows, selectedColumns, columns, rows, allRowsSelect, queryData]);
+  }, [selectedRows, selectedColumns, columns, rows, allRowsSelect, queryData, queryToolCtx]);
 
   useEffect(()=>{
     eventBus.registerListener(QUERY_TOOL_EVENTS.TRIGGER_DELETE_ROWS, triggerDeleteRows);
@@ -1778,6 +1787,7 @@ export function ResultSet() {
             onSelectedCellChange={setSelectedCell}
             onSelectedRangeChange={setSelectedRange}
             stripedRows={queryToolCtx.preferences?.sqleditor?.striped_rows}
+            fontScale={queryToolCtx.preferences?.sqleditor?.results_grid_font_size}
           />
         </Box>
       </>}

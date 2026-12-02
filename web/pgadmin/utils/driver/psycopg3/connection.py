@@ -413,8 +413,12 @@ class Connection(BaseConnection):
         self.auto_reconnect = auto_reconnect
         self.async_ = async_
         self.__async_cursor = None
+        # The throwaway cursor execute_void() last made the async cursor
+        # in place of a server-side one, if any.
+        self.__transaction_control_cursor = None
         self.__async_query_id = None
         self.__async_query_error = None
+        self.__async_bytea_as_hex = False
         self.__backend_pid = None
         self.execution_aborted = False
         self.row_count = 0
@@ -1536,7 +1540,7 @@ WHERE db.datname = current_database()""")
                 print("EXception==", str(e))
 
     def execute_async(self, query, params=None, formatted_exception_msg=True,
-                      server_cursor=False):
+                      server_cursor=False, bytea_as_hex=False):
         """
         This function executes the given query asynchronously and returns
         result.
@@ -1546,6 +1550,9 @@ WHERE db.datname = current_database()""")
             params: extra parameters to the function
             formatted_exception_msg: if True then function return the
             formatted exception message
+            server_cursor: if True then use a server side cursor
+            bytea_as_hex: if True, and the connection uses the binary
+            placeholder, return bytea values as hex text instead
         """
         self.__async_cursor = None
         self.__async_query_error = None
@@ -1555,6 +1562,14 @@ WHERE db.datname = current_database()""")
 
         if not status:
             return False, str(cur)
+
+        if self.use_binary_placeholder:
+            # Apply the bytea display mode to this cursor, which may predate
+            # the call, and to the connection, so that rows read back later
+            # on it (e.g. after saving changes) are shown the same way.
+            register_binary_typecasters(self.conn, bytea_as_hex)
+            register_binary_typecasters(cur, bytea_as_hex)
+            self.__async_bytea_as_hex = bytea_as_hex
         query_id = str(secrets.choice(range(1, 9999999)))
 
         encoding = self.python_encoding
@@ -1628,7 +1643,20 @@ WHERE db.datname = current_database()""")
         # opposed to one whose ownership passes to self.__async_cursor.
         throwaway = None
 
-        if isinstance(cur, AsyncDictServerCursor):
+        # The cursor cached for the connection lasts only for the request
+        # that created it, so when the toolbar's COMMIT or ROLLBACK arrives
+        # in a request of its own, cur is a fresh plain cursor even though
+        # the async cursor is still the server-side cursor of the query
+        # before it. A transaction-control statement must displace that
+        # cursor too, for the reason given below, and likewise the cursor
+        # an earlier one put in its place, or a ROLLBACK after a COMMIT
+        # would be reported as the COMMIT. #8991
+        if isinstance(cur, AsyncDictServerCursor) or (
+                _is_transaction_control(query) and (
+                    isinstance(self.__async_cursor, AsyncDictServerCursor) or
+                    (self.__async_cursor is not None and
+                     self.__async_cursor is
+                     self.__transaction_control_cursor))):
             # A named/server-side cursor's execute() always runs the query
             # as `DECLARE ... CURSOR FOR <query>`, which cannot express a
             # transaction-control statement such as BEGIN/COMMIT/ROLLBACK.
@@ -1662,6 +1690,7 @@ WHERE db.datname = current_database()""")
                 # poll() reads from it, and release_async_cursor() or the
                 # next query replaces it.
                 self.__async_cursor = cur
+                self.__transaction_control_cursor = cur
                 self.column_info = None
                 self.row_count = 0
             else:
@@ -2136,15 +2165,31 @@ Failed to reset the connection to the server due to following error:
             return False
 
     def _release(self):
-        if self.wasConnected:
-            if self.conn:
-                if self.async_ == 0:
-                    self.conn.close()
-                elif self.async_ == 1:
-                    self._close_async()
-                self.conn = None
-            self.password = None
-            self.wasConnected = False
+        # The cursor of the last asynchronous query holds every row it
+        # fetched, so drop it with the connection; otherwise a Connection
+        # object that outlives its release keeps the whole result set in
+        # memory.
+        cur = self.__async_cursor
+        self.__async_cursor = None
+
+        try:
+            if self.wasConnected:
+                if self.conn:
+                    if self.async_ == 0:
+                        self.conn.close()
+                    elif self.async_ == 1:
+                        self._close_async()
+                    self.conn = None
+                self.password = None
+                self.wasConnected = False
+        finally:
+            if cur is not None and not cur.closed:
+                try:
+                    cur.close_cursor()
+                except Exception as e:
+                    current_app.logger.warning(
+                        'Failed to close the cursor of a released '
+                        'connection: {0}'.format(str(e)))
 
     def _close_async(self):
         async def _close_conn(conn):
@@ -2237,6 +2282,11 @@ Failed to reset the connection to the server due to following error:
         return self.row_count
 
     @property
+    def async_bytea_as_hex(self):
+        """Whether the last async query returned bytea values as hex."""
+        return self.__async_bytea_as_hex
+
+    @property
     def total_rows(self):
         if self.__async_cursor is None:
             return 0
@@ -2300,19 +2350,28 @@ Failed to reset the connection to the server due to following error:
                 if user is None:
                     return False, self.UNAUTHORIZED_REQUEST
 
-                crypt_key_present, crypt_key = get_crypt_key()
-                if not crypt_key_present:
-                    return False, crypt_key
-                try:
-                    password = decrypt(password, crypt_key).decode()
-                except DECRYPT_ERRORS as e:
-                    current_app.logger.warning(
-                        'Ignoring the saved password of the server (#{0}) '
-                        'as it could not be decrypted. Error: {1}'.format(
-                            self.manager.sid, str(e)),
-                        exc_info=True
-                    )
+                if getattr(self.manager, 'pga_user', None) not in (
+                        None, getattr(current_user, 'fs_uniquifier', None)):
+                    # The saved password is encrypted with the key of the
+                    # pgAdmin user the connection belongs to, which is not
+                    # available when another user's request is cleaning up
+                    # idle sessions, so connect without it rather than
+                    # decrypt it with the wrong key.
                     password = None
+                else:
+                    crypt_key_present, crypt_key = get_crypt_key()
+                    if not crypt_key_present:
+                        return False, crypt_key
+                    try:
+                        password = decrypt(password, crypt_key).decode()
+                    except DECRYPT_ERRORS as e:
+                        current_app.logger.warning(
+                            'Ignoring the saved password of the server '
+                            '(#{0}) as it could not be decrypted. '
+                            'Error: {1}'.format(self.manager.sid, str(e)),
+                            exc_info=True
+                        )
+                        password = None
 
             try:
                 pg_conn, _ = self._open_physical_connection(
@@ -2599,6 +2658,25 @@ Failed to reset the connection to the server due to following error:
             else:
                 return query
 
+    @staticmethod
+    def _restore_cursor_position(cur, pos):
+        """
+        Move the cursor back to pos, the index of the next row to fetch.
+        :param cur: cursor object
+        :param pos: position to restore
+        """
+        try:
+            cur.scroll(pos, mode='absolute')
+        except IndexError:
+            # A client-side cursor that has read every row sits one past
+            # the last row, which psycopg will not scroll to, so move to
+            # the last row and read it to leave the cursor exhausted again.
+            # Server-side cursors never raise here.
+            if pos < 1:
+                raise
+            cur.scroll(pos - 1, mode='absolute')
+            cur.fetchone()
+
     def download_binary_data(self, cur, params):
         """
         This function will return the binary data for the given query.
@@ -2622,7 +2700,7 @@ Failed to reset the connection to the server due to following error:
                 row = cur.fetchone()
             finally:
                 # Always restore the cursor position
-                cur.scroll(saved_pos, mode='absolute')
+                self._restore_cursor_position(cur, saved_pos)
 
             if row is None or col_pos >= len(row):
                 return internal_server_error(
@@ -2637,4 +2715,4 @@ Failed to reset the connection to the server due to following error:
         finally:
             # Always restore the original typecasters
             # (works on connection or cursor)
-            register_binary_typecasters(cur)
+            register_binary_typecasters(cur, self.__async_bytea_as_hex)

@@ -15,6 +15,7 @@ import SchemaView from '../../../../static/js/SchemaView';
 import url_for from 'sources/url_for';
 import getApiInstance from '../../../../static/js/api_instance';
 import { isEmptyString } from 'sources/validators';
+import { ownServerGroupId } from './cloud_constants';
 import PropTypes from 'prop-types';
 import gettext from 'sources/gettext';
 
@@ -100,9 +101,12 @@ export function AwsInstanceDetails(props) {
           return url_for('rds.db_instances');
         }
       }),
-      server_groups: ()=>getNodeListById(pgAdmin.Browser.Nodes['server_group'], props.nodeInfo, props.nodeData),
+      // Only the user's own groups: a shared group is not one a server can be
+      // added to.
+      server_groups: ()=>getNodeListById(pgAdmin.Browser.Nodes['server_group'], props.nodeInfo, props.nodeData, {},
+        (sg)=> !sg.is_shared),
     }, {
-      gid: props.nodeInfo['server_group']._id,
+      gid: ownServerGroupId(props.nodeInfo),
       hostIP: props.hostIP,
     });
     setCloudInstanceDetailsInstance(cloudDBInstanceSchema);
@@ -135,10 +139,13 @@ export function AwsDatabaseDetails(props) {
 
   React.useMemo(() => {
     const cloudDBSchema = new DatabaseSchema({
-      server_groups: ()=>getNodeListById(pgAdmin.Browser.Nodes['server_group'], props.nodeInfo, props.nodeData),
+      // Only the user's own groups: a shared group is not one a server can be
+      // added to.
+      server_groups: ()=>getNodeListById(pgAdmin.Browser.Nodes['server_group'], props.nodeInfo, props.nodeData, {},
+        (sg)=> !sg.is_shared),
     },
     {
-      gid: props.nodeInfo['server_group']._id,
+      gid: ownServerGroupId(props.nodeInfo),
     }
     );
     setCloudDBInstance(cloudDBSchema);
@@ -194,7 +201,7 @@ export function validateCloudStep3(cloudDBDetails, nodeInfo) {
     isError = true;
   }
   if (isEmptyString(cloudDBDetails.db_port)) cloudDBDetails.db_port = 5432;
-  if (isEmptyString(cloudDBDetails.gid)) cloudDBDetails.gid = nodeInfo['server_group']._id;
+  if (isEmptyString(cloudDBDetails.gid)) cloudDBDetails.gid = ownServerGroupId(nodeInfo);
   return isError;
 }
 

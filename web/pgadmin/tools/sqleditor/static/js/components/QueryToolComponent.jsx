@@ -24,7 +24,7 @@ import { Box } from '@mui/material';
 import { getDatabaseLabel, getTitle, setQueryToolDockerTitle } from '../sqleditor_title';
 import gettext from 'sources/gettext';
 import NewConnectionDialog from './dialogs/NewConnectionDialog';
-import { evalFunc } from '../../../../../static/js/utils';
+import { evalFunc, registerPageHideHandler } from '../../../../../static/js/utils';
 import { Notifications } from './sections/Notifications';
 import MacrosDialog from './dialogs/MacrosDialog';
 import FilterDialog from './dialogs/FilterDialog';
@@ -92,6 +92,21 @@ function setPanelTitle(docker, panelId, title, qtState, dirty=false) {
     });
     setQueryToolDockerTitle(docker, panelId, true, title, qtState.current_file);
   }
+}
+
+// Choosing a file closes the dialog, and that close is reported as a cancel.
+// Only a real cancel should keep the tab in the close batch.
+export function showSaveFileDialog(show, fileParams, modal, onFile, onCancel) {
+  let fileSelected = false;
+  show(fileParams, (fileName)=>{
+    fileSelected = true;
+    onFile(fileName);
+  }, ()=>{
+    if(fileSelected) {
+      return;
+    }
+    onCancel?.();
+  }, modal);
 }
 
 const FIXED_PREF = {
@@ -592,7 +607,7 @@ export default function QueryToolComponent({params, pgWindow, pgAdmin, selectedN
         .then(()=>{/* Success */})
         .catch((err)=>console.error(err));
     };
-    window.addEventListener('unload', closeConn);
+    const deregisterPageHide = registerPageHideHandler(closeConn);
 
     const pushHistory = (h)=>{
       // Do not store query text if max lenght exceeds.
@@ -612,7 +627,7 @@ export default function QueryToolComponent({params, pgWindow, pgAdmin, selectedN
     eventBus.current.registerListener(QUERY_TOOL_EVENTS.PUSH_HISTORY, pushHistory);
     return ()=>{
       eventBus.current.deregisterListener(QUERY_TOOL_EVENTS.PUSH_HISTORY, pushHistory);
-      window.removeEventListener('unload', closeConn);
+      deregisterPageHide();
     };
   }, [qtState.params.trans_id]);
 
@@ -698,6 +713,7 @@ export default function QueryToolComponent({params, pgWindow, pgAdmin, selectedN
         let fileParams = {
           'supported_types': ['sql', '*'], // file types allowed
           'dialog_type': 'open_file', // open select file dialog
+          'purpose': 'query_tool',
         };
         if(openInNewTab){
           pgAdmin.Tools.FileManager.show(fileParams, (fileName, storage)=>{
@@ -709,7 +725,7 @@ export default function QueryToolComponent({params, pgWindow, pgAdmin, selectedN
           }, null, modal);
         }
       }],
-      [QUERY_TOOL_EVENTS.TRIGGER_SAVE_FILE, (isSaveAs=false)=>{
+      [QUERY_TOOL_EVENTS.TRIGGER_SAVE_FILE, (isSaveAs=false, onCancel)=>{
         if(!isSaveAs && qtState.current_file) {
           eventBus.current.fireEvent(QUERY_TOOL_EVENTS.SAVE_FILE, qtState.current_file);
         } else {
@@ -718,10 +734,20 @@ export default function QueryToolComponent({params, pgWindow, pgAdmin, selectedN
             'dialog_type': 'create_file',
             'dialog_title': 'Save File',
             'btn_primary': 'Save',
+            'purpose': 'query_tool',
           };
-          pgAdmin.Tools.FileManager.show(fileParams, (fileName)=>{
-            eventBus.current.fireEvent(QUERY_TOOL_EVENTS.SAVE_FILE, fileName);
-          }, null, modal);
+          showSaveFileDialog(
+            (...args)=>pgAdmin.Tools.FileManager.show(...args),
+            fileParams,
+            modal,
+            (fileName)=>{
+              eventBus.current.fireEvent(QUERY_TOOL_EVENTS.SAVE_FILE, fileName);
+            },
+            ()=>{
+              onCancel?.();
+              qtPanelDocker.retainTabInCloseQueue?.(qtPanelId);
+            },
+          );
         }
       }],
       [QUERY_TOOL_EVENTS.LOAD_FILE_DONE, fileDone],
@@ -1023,10 +1049,15 @@ export default function QueryToolComponent({params, pgWindow, pgAdmin, selectedN
     eventBus.current.fireEvent(QUERY_TOOL_EVENTS.FOCUS_PANEL, PANELS.QUERY);
   }, []);
 
+  const keepTabInCloseBatch = useCallback(()=>{
+    qtPanelDocker.retainTabInCloseQueue?.(qtPanelId);
+  }, [qtPanelDocker, qtPanelId]);
+
   const queryToolContextValue = React.useMemo(()=>({
     docker: docker.current,
     api: api,
     modal: modal,
+    keepTabInCloseBatch: keepTabInCloseBatch,
     params: qtState.params,
     server_cursor: qtState.server_cursor,
     preferences: qtState.preferences,
@@ -1085,7 +1116,7 @@ export default function QueryToolComponent({params, pgWindow, pgAdmin, selectedN
     updateServerCursor: (state) => {
       setQtStatePartial(state);
     },
-  }), [qtState.params, qtState.preferences, containerRef.current, qtState.editor_disabled, qtState.eol,  qtState.current_file, qtState.server_cursor, docker.current]);
+  }), [qtState.params, qtState.preferences, containerRef.current, qtState.editor_disabled, qtState.eol,  qtState.current_file, qtState.server_cursor, docker.current, keepTabInCloseBatch]);
 
 
   const queryToolConnContextValue = React.useMemo(()=>({
