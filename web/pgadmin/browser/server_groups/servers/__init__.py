@@ -1963,7 +1963,9 @@ class ServerNode(PGChildNodeView):
         saved server makes it, through a manager that is not kept (see
         TemporaryServerManager), and is closed again straight away, so
         nothing is saved. The post connection SQL is not run, as it may
-        change data.
+        change data. A server with a token method is tested with a token,
+        refused where create() would refuse it, and gets the same "Sign in
+        again" response as a connect when only a new sign-in can get one.
         """
         data = request.form if request.form else json.loads(
             request.data
@@ -1986,6 +1988,14 @@ class ServerNode(PGChildNodeView):
         if service_err:
             return forbidden(errmsg=service_err)
 
+        # A missing or blank method means password.
+        auth_method = data.get('auth_method') or AUTH_METHOD_PASSWORD
+        auth_method_err = check_auth_method(auth_method) or \
+            check_kerberos_exclusive(
+                auth_method, data.get('kerberos_conn', False))
+        if auth_method_err:
+            return bad_auth_method_response(auth_method_err)
+
         crypt_key_present, crypt_key = get_crypt_key()
         if not crypt_key_present:
             raise CryptKeyMissing
@@ -2005,6 +2015,13 @@ class ServerNode(PGChildNodeView):
         if params_err:
             return make_json_response(
                 success=0, status=400, errormsg=params_err)
+
+        # Before any token is requested: a server is never tested with a
+        # token that saving it would refuse to send.
+        auth_method_err = check_entra_available(auth_method) or \
+            check_token_ssl(auth_method, connection_params, data.get('host'))
+        if auth_method_err:
+            return bad_auth_method_response(auth_method_err)
 
         server = Server(
             user_id=current_user.id,
@@ -2032,10 +2049,13 @@ class ServerNode(PGChildNodeView):
             kerberos_conn=1 if data.get('kerberos_conn', False) else 0,
             connection_params=connection_params,
             prepare_threshold=data.get('prepare_threshold', None),
+            auth_method=auth_method,
         )
 
+        # A token method sends a token, never a password typed in the
+        # dialog.
         password = None
-        if data.get('password'):
+        if data.get('password') and not is_token_auth_method(auth_method):
             password = encrypt(data['password'], crypt_key)
         tunnel_password = ''
         if data.get('tunnel_password'):
@@ -2058,6 +2078,11 @@ class ServerNode(PGChildNodeView):
         finally:
             conn._release()
             manager.stop_ssh_tunnel()
+
+        # Only a new sign-in can get the token: the dialog offers one, as
+        # the connect dialog does, then tests again.
+        if not status and conn.sign_in_again is True:
+            return sign_in_again_response(server, errmsg)
 
         if not status:
             return make_json_response(
