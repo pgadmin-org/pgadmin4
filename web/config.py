@@ -890,12 +890,7 @@ STARFLEET_AUTH0_APPS = {
     'https://api.pgedge.com': {
         'domain': 'auth.pgedge.com',
         'audience': 'https://api.pgedge.com',
-        'client_id': 'SCexy9LhkGBmBGrBeH2K9jeapuKb6kQb',
-    },
-    'https://devapi.pgedge.com': {
-        'domain': 'devauth.pgedge.com',
-        'audience': 'https://devapi.pgedge.com',
-        'client_id': 'ZHg4rTGZCCZf1DpaWdj2agAm7aDRvCUj',
+        'client_id': 'mJZvmrAOHlPBmepbSngoI86jwYIEVWpF',
     },
 }
 
