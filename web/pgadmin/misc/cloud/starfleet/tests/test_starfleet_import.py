@@ -83,6 +83,7 @@ class TestStarfleetImport(_SkipServerSetUpMixin, BaseTestGenerator):
         try:
             self._test_import_database()
             self._test_reimport_updates()
+            self._test_no_connection()
             self._test_role_mapping()
             self._test_add_my_ip()
             self._test_allowlist_full()
@@ -185,7 +186,8 @@ class TestStarfleetImport(_SkipServerSetUpMixin, BaseTestGenerator):
         result, = self._results(client)
         self.assertEqual(result['outcome'], 'updated')
         server, = self._servers()
-        self.assertEqual(server['name'], 'renamed')
+        # A name the user may have chosen is kept.
+        self.assertEqual(server['name'], 'db one')
         # Found in another group: updated where it is, not moved.
         result, = self._results(client, gid=self.gid2)
         self.assertEqual(result['outcome'], 'updated')
@@ -193,6 +195,22 @@ class TestStarfleetImport(_SkipServerSetUpMixin, BaseTestGenerator):
                             for m in result['messages']))
         server, = self._servers()
         self.assertEqual(server['gid'], self.gid)
+
+    def _test_no_connection(self):
+        self._clean()
+        creating = _detail(1)
+        creating.update(status='creating', connection=None)
+        no_role = _detail(2)
+        del no_role['connection']
+        results = self._results(
+            FakeClient({DB: creating, DB2: no_role}), role='read_only',
+            items=[{'db_id': 'db-1', 'branch_id': None},
+                   {'db_id': 'db-2', 'branch_id': None}])
+        self.assertEqual([r['outcome'] for r in results],
+                         ['error', 'error'])
+        self.assertIn('status is creating', results[0]['messages'][0])
+        self.assertIn('Connect as role', results[1]['messages'][0])
+        self.assertEqual(self._servers(), [])
 
     def _test_role_mapping(self):
         self._clean()
@@ -213,6 +231,8 @@ class TestStarfleetImport(_SkipServerSetUpMixin, BaseTestGenerator):
             (DB, {'ip_allowlist': {'rules': [
                 OFFICE, {'cidr': IP, 'label': 'pgAdmin'}]}})])
         self.assertEqual(results[0]['outcome'], 'added')
+        self.assertTrue(any('takes effect once the database is available'
+                            in m for m in results[0]['messages']))
         # Already admitted: nothing to change.
         client = FakeClient({DB: _detail(1)})
         self._results(client, add_my_ip=True)

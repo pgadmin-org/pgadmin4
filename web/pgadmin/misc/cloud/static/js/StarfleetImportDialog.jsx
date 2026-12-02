@@ -88,7 +88,7 @@ export function StarfleetImportContent({gid, groupItem, onClose}) {
         const data = res.data.data;
         setInventory(data);
         setSelected(Object.fromEntries(
-          data.items.filter((i)=>i.reachable).map((i)=>[rowKey(i), true])));
+          data.items.filter((i)=>i.reachable && i.status == 'available').map((i)=>[rowKey(i), true])));
         setStep(STEP.SELECT);
       })
       .catch((err)=>{

@@ -94,6 +94,17 @@ describe('StarfleetImportContent', ()=>{
     expect(screen.getByText('Not reachable from this address. Recreate the branch with this address allowed.')).toBeInTheDocument();
   });
 
+  it('selects only reachable items that are available', async ()=>{
+    networkMock.onGet(INVENTORY).reply(()=>ok({client_ip: '198.51.100.7', items: [
+      ...ITEMS,
+      {db_id: 'd3', branch_id: null, label: 'gamma', status: 'creating', host: 'd.example.com', port: 5432, reachable: true, can_allowlist: true},
+    ]}));
+    await renderDialog();
+    await signInWithCredentials();
+    expect(screen.getByLabelText(/^alpha \(/)).toBeChecked();
+    expect(screen.getByLabelText(/^gamma \(/)).not.toBeChecked();
+  });
+
   it('disables Add my IP unless a selected item can be allowlisted', async ()=>{
     await renderDialog();
     await signInWithCredentials();

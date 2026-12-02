@@ -136,7 +136,8 @@ servers, right-click a server group in the *Object Explorer* and select
 
 * Select the databases and branches to import. A database that your address
   cannot reach is marked *not reachable*. A branch that your address cannot
-  reach is shown with a message to recreate it.
+  reach is shown with a message to recreate it. Items that your address can
+  reach and whose status is *available* are selected to start with.
 
 * Use the *Connect as* field to choose the role pgAdmin connects with:
   *Admin* (the database administrator, which is not a superuser),
@@ -164,7 +165,8 @@ address, recreate the branch in pgEdge Starfleet with your address allowed.
 
 Importing a database or branch again updates its existing server instead of
 adding a second one. pgAdmin matches servers by host, port and user name, so
-importing with a different *Connect as* role adds a separate server. If the
+importing with a different *Connect as* role adds a separate server. The
+existing server keeps its name, so a name you gave it is not replaced. If the
 existing server is in another server group, it stays there and pgAdmin tells
 you it was updated there. Importing again without *Save password* leaves any
 saved password unchanged.

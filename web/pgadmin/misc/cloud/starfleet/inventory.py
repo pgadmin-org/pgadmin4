@@ -112,8 +112,8 @@ def upsert_server(gid, name, conn):
                         host=conn['host'], port=conn['port'],
                         username=conn['username'], shared=False,
                         save_password=0)
+        server.name = name[:128]
         db.session.add(server)
-    server.name = name[:128]
     server.maintenance_db = conn['database']
     old = dict(server.connection_params or {})
     params = {**old, **CONNECTION_PARAMS}
@@ -143,6 +143,21 @@ def _fetch(client, item, user_type, labels):
                 raise
             return _label(detail), detail
     return '{} › {}'.format(labels[item['db_id']], _label(detail)), detail
+
+
+def _missing_connection(detail):
+    """Why detail has no connection, or None if it has one. The API
+    omits it for an item that is not available, and for a role the
+    database predates."""
+    if detail.get('connection'):
+        return None
+    status = detail.get('status')
+    if status != 'available':
+        return _('pgEdge Starfleet does not give connection details while '
+                 'the status is {0}. Import it again once it is '
+                 'available.').format(sanitize_external_text(status))
+    return _('pgEdge Starfleet did not give connection details for the '
+             'chosen Connect as role, which this database may not have.')
 
 
 def _connection(detail):
@@ -188,7 +203,8 @@ def _admit(client, item, detail, add_my_ip, ip):
             raise
         return [_("Could not add {0} to the database's allowlist: "
                   "{1}").format(ip, sanitize_external_text(str(e)))]
-    return [_("Added {0} to the database's allowlist.").format(ip)]
+    return [_("Added {0} to the database's allowlist. It takes effect "
+              "once the database is available again.").format(ip)]
 
 
 def import_items(client, gid, role, items, save_password, add_my_ip,
@@ -207,6 +223,10 @@ def import_items(client, gid, role, items, save_password, add_my_ip,
         try:
             result['label'], detail = _fetch(client, item, user_type,
                                              labels)
+            missing = _missing_connection(detail)
+            if missing:
+                result['messages'].append(missing)
+                continue
             conn = _connection(detail)
             messages = _admit(client, item, detail, add_my_ip, client_ip)
         except StarfleetError as e:
