@@ -13,6 +13,7 @@ import BaseUISchema from 'sources/SchemaView/base_schema.ui';
 import pgAdmin from 'sources/pgadmin';
 import url_for from 'sources/url_for';
 import getApiInstance from 'sources/api_instance';
+import { openSignInAgain } from 'sources/helpers/signInAgain';
 import NetworkCheckIcon from '@mui/icons-material/NetworkCheck';
 import {default as supportedServers} from 'pgadmin.server.supported_servers';
 import current_user from 'pgadmin.user_management.current_user';
@@ -386,12 +387,36 @@ export default class ServerSchema extends BaseUISchema {
       notifier.success(res.info);
     }).catch((err)=>{
       finish();
+      const result = err?.response?.data?.result;
+      if(result?.sign_in_again) {
+        this.offerSignInAgain(schemaState, result.errmsg);
+        return;
+      }
       notifier.pgNotifier('error', err, gettext('Connection failed'), (msg)=>{
         if(msg == 'CRYPTKEY_SET') {
           this.testConnection(schemaState);
         }
       });
     });
+  }
+
+  // A token method's identity provider needs the user to sign in again
+  // before it gives a token. Ask first: the pop-up has to be opened from a
+  // click, or the browser blocks it. Once the sign-in is done, test again.
+  offerSignInAgain(schemaState, errmsg) {
+    const notifier = pgAdmin.Browser.notifier;
+    notifier.confirm(
+      gettext('Sign in again'),
+      gettext('You need to sign in again to test this connection.') +
+        (errmsg ? '\n\n' + errmsg : ''),
+      ()=>{
+        if(!openSignInAgain(()=>this.testConnection(schemaState))) {
+          notifier.error(gettext('The sign-in window was blocked. Allow pop-ups for pgAdmin and try again.'));
+        }
+      },
+      ()=>{/* Cancelled: nothing was tested. */},
+      gettext('Sign in again'), gettext('Cancel'),
+    );
   }
 
   get baseFields() {

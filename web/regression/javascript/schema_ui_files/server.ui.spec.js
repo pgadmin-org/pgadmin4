@@ -548,5 +548,67 @@ describe('ServerSchema', ()=>{
       expect(pgAdmin.Browser.notifier.pgNotifier.mock.calls[0][0]).toBe('error');
       expect(pgAdmin.Browser.notifier.success).not.toHaveBeenCalled();
     });
+
+    describe('when the token method needs a new sign-in', ()=>{
+      const signInAgain = {success: 0, result: {
+        sid: null, sign_in_again: true, errmsg: 'Multi-factor authentication is required.',
+      }};
+      const schemaState = {
+        errors: {}, setMessage: jest.fn(),
+        changes: ()=>({gid: 1, name: 'test', host: 'db.example.com', auth_method: 'entra'}),
+      };
+      let openSpy;
+
+      beforeEach(()=>{
+        pgAdmin.Browser.notifier.confirm = jest.fn();
+        openSpy = jest.spyOn(window, 'open');
+      });
+
+      afterEach(()=>{
+        openSpy.mockRestore();
+      });
+
+      it('offers to sign in again instead of reporting a failure', async ()=>{
+        networkMock.onPost(url).reply(428, signInAgain);
+
+        await createSchema().testConnection(schemaState);
+
+        expect(pgAdmin.Browser.notifier.confirm).toHaveBeenCalled();
+        expect(pgAdmin.Browser.notifier.confirm.mock.calls[0][1]).toContain(
+          'Multi-factor authentication is required.');
+        expect(pgAdmin.Browser.notifier.pgNotifier).not.toHaveBeenCalled();
+        // Nothing is opened until the user agrees.
+        expect(openSpy).not.toHaveBeenCalled();
+      });
+
+      it('opens the sign-in pop-up when agreed, then tests again', async ()=>{
+        networkMock.onPost(url).replyOnce(428, signInAgain)
+          .onPost(url).replyOnce(200, {success: 1, info: 'Connection successful.'});
+        openSpy.mockReturnValue({closed: false, close: jest.fn(),
+          location: {pathname: '/oauth2/renewed'}});
+
+        await createSchema().testConnection(schemaState);
+        pgAdmin.Browser.notifier.confirm.mock.calls[0][2]();
+
+        expect(openSpy).toHaveBeenCalledWith(
+          expect.stringContaining('renew'), 'pgadmin_sign_in_again', expect.any(String));
+        await waitFor(()=>{
+          expect(pgAdmin.Browser.notifier.success).toHaveBeenCalledWith('Connection successful.');
+        });
+        expect(networkMock.history.post.length).toBe(2);
+      });
+
+      it('says so when the pop-up is blocked', async ()=>{
+        networkMock.onPost(url).reply(428, signInAgain);
+        openSpy.mockReturnValue(null);
+
+        await createSchema().testConnection(schemaState);
+        pgAdmin.Browser.notifier.confirm.mock.calls[0][2]();
+
+        expect(pgAdmin.Browser.notifier.error).toHaveBeenCalledWith(
+          expect.stringContaining('blocked'));
+        expect(networkMock.history.post.length).toBe(1);
+      });
+    });
   });
 });

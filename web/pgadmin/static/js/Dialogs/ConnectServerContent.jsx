@@ -13,7 +13,7 @@ import { Box } from '@mui/material';
 import { DefaultButton, PrimaryButton } from '../components/Buttons';
 import CloseIcon from '@mui/icons-material/CloseRounded';
 import CheckRoundedIcon from '@mui/icons-material/CheckRounded';
-import url_for from 'sources/url_for';
+import { openSignInAgain } from '../helpers/signInAgain';
 import PropTypes from 'prop-types';
 import { FormFooterMessage, InputCheckbox, InputText, MESSAGE_TYPE } from '../components/FormComponents';
 import { ModalContent, ModalFooter } from '../../../static/js/components/ModalContent';
@@ -40,37 +40,21 @@ export default function ConnectServerContent({closeModal, data, onOK, setHeight,
   // same OAuth2 provider; once it is done the connection is retried.
   const [signInStatus, setSignInStatus] = useState('');
   const [signingIn, setSigningIn] = useState(false);
-  const signInTimer = useRef(null);
+  const stopSignIn = useRef(null);
 
-  useEffect(()=>()=>clearInterval(signInTimer.current), []);
+  useEffect(()=>()=>stopSignIn.current?.(), []);
 
   const onSignInAgain = () => {
-    const popup = window.open(url_for('oauth2.renew'), 'pgadmin_sign_in_again',
-      'width=550,height=650,resizable=yes,scrollbars=yes');
-    if(!popup) {
+    stopSignIn.current = openSignInAgain(()=>{
+      onOK?.(new FormData());
+      closeModal();
+    });
+    if(!stopSignIn.current) {
       setSignInStatus(gettext('The sign-in window was blocked. Allow pop-ups for pgAdmin and try again.'));
       return;
     }
     setSigningIn(true);
     setSignInStatus(gettext('Waiting for the sign-in to finish...'));
-
-    // The pop-up ends on a page of pgAdmin once the login is renewed. While
-    // it is at the identity provider its location is of another origin, and
-    // cannot be read.
-    const isRenewed = () => {
-      try {
-        return popup.location.pathname.endsWith('/oauth2/renewed');
-      } catch {
-        return false;
-      }
-    };
-    signInTimer.current = setInterval(()=>{
-      if(!popup.closed && !isRenewed()) return;
-      clearInterval(signInTimer.current);
-      if(!popup.closed) popup.close();
-      onOK?.(new FormData());
-      closeModal();
-    }, 500);
   };
 
   const onTextChange = (e, id) => {
