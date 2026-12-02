@@ -2158,6 +2158,14 @@ class TestLibpqSelection(
                         'libpq 17'):
                     pg_oauth2._check_oauth_libpq_version(version)
 
+    def case_an_old_libpq_version_is_named_as_released(self):
+        for version, name in ((170006, '17.6'), (100023, '10.23'),
+                              (90624, '9.6.24')):
+            with self.subTest(version=version):
+                self.assertTrue(
+                    pg_oauth2.oauth_libpq_version_problem(version).endswith(
+                        'pgAdmin is using libpq {0}'.format(name)))
+
 
 class TestProtectedConnection(
         _OAuthUnitTestMixin, BaseTestGenerator):

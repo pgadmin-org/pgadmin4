@@ -130,7 +130,11 @@ OAUTH_MIN_LIBPQ = 180000
 
 
 def _format_libpq_version(version: int) -> str:
-    """Return a libpq version number, such as 170006, as "17.6"."""
+    """Return a libpq version number as released: 170006 as "17.6", and
+    one from before version 10, such as 90624, as "9.6.24"."""
+    if version < 100000:
+        return "{0}.{1}.{2}".format(
+            version // 10000, version // 100 % 100, version % 100)
     return "{0}.{1}".format(version // 10000, version % 10000)
 
 

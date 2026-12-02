@@ -25,6 +25,8 @@ REQUIRE = {'name': 'sslmode', 'value': 'require'}
 CONNECT = 'pgadmin.utils.driver.psycopg3.connection.Connection.connect'
 TOKEN_CONNECTION = 'pgadmin.utils.token_auth.token_connection'
 LIBPQ_VERSION = 'pgadmin.utils.pg_oauth2.loaded_libpq_version'
+LIBPQ_18 = 180000
+LIBPQ_17 = 170006
 
 
 class ServerTestConnectionAuthMethodTestCase(BaseTestGenerator):
@@ -43,10 +45,10 @@ class ServerTestConnectionAuthMethodTestCase(BaseTestGenerator):
          dict(auth_method='no-such-method', expected=400,
               message='no-such-method')),
         ('Test an oauth_exchange server on libpq 17',
-         dict(auth_method='oauth_exchange', libpq_version=170006,
+         dict(auth_method='oauth_exchange', libpq_version=LIBPQ_17,
               expected=400, message='needs libpq 18 or later')),
         ('Test a password server on libpq 17',
-         dict(auth_method='password', libpq_version=170006, expected=200,
+         dict(auth_method='password', libpq_version=LIBPQ_17, expected=200,
               connects=True)),
         ('Test an oauth_direct server with sslmode verify-full',
          dict(auth_method='oauth_direct', expected=200, connects=True)),
@@ -63,7 +65,7 @@ class ServerTestConnectionAuthMethodTestCase(BaseTestGenerator):
     message = None
     connects = False
     sign_in_again = False
-    libpq_version = 180000
+    libpq_version = LIBPQ_18
 
     def setUp(self):
         # The connection is mocked, so no PostgreSQL server is needed.

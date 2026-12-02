@@ -85,6 +85,7 @@ class PasswordDelivery:
     utility_password = True
 
     def check_available(self):
+        """Always None: a password works with any libpq."""
         return None
 
     def prepare(self):
@@ -140,7 +141,8 @@ def register_token_auth_method(name, provider, delivery, check=None):
 
     provider is a callable taking the server's connection parameters and
     returning an access token (or raising OAuthTokenError). delivery is an
-    object like OAuthBearerDelivery or PasswordDelivery. check is optional;
+    object like OAuthBearerDelivery or PasswordDelivery, with the same
+    methods, check_available() among them. check is optional;
     see TokenAuthMethod.
     """
     _REGISTRY[name] = TokenAuthMethod(provider, delivery, check)
@@ -160,11 +162,9 @@ def get_token_auth_method(name):
 def check_token_delivery_available(auth_method):
     """Return an error message when the token delivery of auth_method
     cannot be used in this pgAdmin, such as the OAUTHBEARER delivery with a
-    libpq older than 18, else None. A delivery without check_available()
-    is always available."""
+    libpq older than 18, else None."""
     method = _REGISTRY.get(auth_method)
-    check = getattr(method and method.delivery, 'check_available', None)
-    problem = check() if check else None
+    problem = method and method.delivery.check_available()
     if not problem:
         return None
     return gettext(
