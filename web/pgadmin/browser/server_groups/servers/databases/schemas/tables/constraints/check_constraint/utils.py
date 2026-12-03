@@ -105,13 +105,35 @@ def _check_delete_constraint(constraint, data, template_path, conn, sql):
 
 
 @get_template_path
-def get_check_constraint_sql(conn, tid, data, template_path=None):
+def get_check_constraint_delete_sql(conn, data, template_path=None):
+    """
+    This function will return drop sql for deleted check constraints.
+    :param conn: Connection Object
+    :param data: Data
+    :param template_path: Template Path
+    :return:
+    """
+    sql = []
+    if 'check_constraint' in data:
+        _check_delete_constraint(
+            data['check_constraint'], data, template_path, conn, sql)
+
+    if len(sql) > 0:
+        return '\n\n'.join(sql)
+    else:
+        return None
+
+
+@get_template_path
+def get_check_constraint_sql(conn, tid, data, template_path=None,
+                             include_deleted=True):
     """
     This function will return sql for check constraints.
     :param conn: Connection Object
     :param tid: Table ID
     :param data: Data
     :param template_path: Template Path
+    :param include_deleted: Whether to include DROP CONSTRAINT statements
     :return:
     """
 
@@ -121,7 +143,9 @@ def get_check_constraint_sql(conn, tid, data, template_path=None):
     if 'check_constraint' in data:
         constraint = data['check_constraint']
         # If constraint(s) is/are deleted
-        _check_delete_constraint(constraint, data, template_path, conn, sql)
+        if include_deleted:
+            _check_delete_constraint(
+                constraint, data, template_path, conn, sql)
 
         if 'changed' in constraint:
             for c in constraint['changed']:

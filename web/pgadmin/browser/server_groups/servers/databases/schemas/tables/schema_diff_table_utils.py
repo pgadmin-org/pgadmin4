@@ -409,7 +409,7 @@ class SchemaDiffTableCompare(SchemaDiffObjectCompare):
                                     tar_val = ref_schema(tmp_tar)
                                 if src_val != tar_val:
                                     added.append(source)
-                                    deleted.append(tmp_updated)
+                                    deleted.append(copy.deepcopy(tmp))
                                     tmp_updated = None
                                     break
                             # A foreign key's columns cannot be altered, so
@@ -420,7 +420,7 @@ class SchemaDiffTableCompare(SchemaDiffObjectCompare):
                             if tmp_updated and constraint == 'foreign_key' \
                                     and pairs(tmp_updated) != pairs(tmp_tar):
                                 added.append(source)
-                                deleted.append(tmp_updated)
+                                deleted.append(copy.deepcopy(tmp))
                                 tmp_updated = None
                             if tmp_updated:
                                 if 'oid' in tmp:

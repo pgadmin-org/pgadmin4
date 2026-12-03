@@ -1576,22 +1576,39 @@ class BaseTableView(PGChildNodeView, BasePartitionTable, VacuumSettings):
             sql += '\n' + partitions_sql.strip('\n')
         return sql
 
+    def _check_for_constraint_drops(self, data, sql):
+        """
+        Emit DROP CONSTRAINT statements before column changes so existing
+        constraints (e.g. a primary key) do not block column alterations such
+        as DROP NOT NULL or data type changes.
+        """
+        for drop_sql in (
+            fkey_utils.get_foreign_key_delete_sql(self.conn, data),
+            idxcons_utils.get_index_constraint_delete_sql(self.conn, data),
+            check_utils.get_check_constraint_delete_sql(self.conn, data),
+            exclusion_utils.get_exclusion_constraint_delete_sql(
+                self.conn, data),
+        ):
+            if drop_sql is not None:
+                sql += '\n' + drop_sql
+        return sql
+
     def _check_for_constraints(self, index_constraint_sql, data, did,
-                               tid, sql):
+                               tid, sql, include_deleted=True):
         # If we have index constraint sql then ad it in main sql
         if index_constraint_sql is not None:
             sql += '\n' + index_constraint_sql
 
         # Check if foreign key(s) is/are added/changed/deleted
         foreign_key_sql = fkey_utils.get_foreign_key_sql(
-            self.conn, tid, data)
+            self.conn, tid, data, include_deleted=include_deleted)
         # If we have foreign key sql then ad it in main sql
         if foreign_key_sql is not None:
             sql += '\n' + foreign_key_sql
 
         # Check if check constraint(s) is/are added/changed/deleted
         check_constraint_sql = check_utils.get_check_constraint_sql(
-            self.conn, tid, data)
+            self.conn, tid, data, include_deleted=include_deleted)
         # If we have check constraint sql then ad it in main sql
         if check_constraint_sql is not None:
             sql += '\n' + check_constraint_sql
@@ -1599,7 +1616,7 @@ class BaseTableView(PGChildNodeView, BasePartitionTable, VacuumSettings):
         # Check if exclusion constraint(s) is/are added/changed/deleted
         exclusion_constraint_sql = \
             exclusion_utils.get_exclusion_constraint_sql(
-                self.conn, did, tid, data)
+                self.conn, did, tid, data, include_deleted=include_deleted)
         # If we have check constraint sql then ad it in main sql
         if exclusion_constraint_sql is not None:
             sql += '\n' + exclusion_constraint_sql
@@ -1692,6 +1709,16 @@ class BaseTableView(PGChildNodeView, BasePartitionTable, VacuumSettings):
             # Removes training new lines
             sql = sql.strip('\n') + self.double_newline
 
+            data['columns_to_be_dropped'] = []
+            if 'columns' in data and 'deleted' in data['columns']:
+                data['columns_to_be_dropped'] = list(map(
+                    lambda d: d['name'], data['columns']['deleted']))
+
+            # Drop removed/recreated constraints before altering or dropping
+            # columns so constraints (e.g. a primary key) do not block column
+            # changes such as DROP NOT NULL or data type changes.
+            sql = self._check_for_constraint_drops(data, sql)
+
             # Parse/Format columns & create sql
             if 'columns' in data:
                 # Parse the data coming from client
@@ -1714,23 +1741,21 @@ class BaseTableView(PGChildNodeView, BasePartitionTable, VacuumSettings):
                                                         column_sql)
 
                 # Combine all the SQL together
-                sql += column_sql.strip('\n')
+                column_sql = column_sql.strip('\n')
+                if column_sql:
+                    sql += self.double_newline + column_sql
 
             # Check for partitions
             sql = self._check_for_partitions_in_sql(data, old_data, sql)
 
-            data['columns_to_be_dropped'] = []
-            if 'columns' in data and 'deleted' in data['columns']:
-                data['columns_to_be_dropped'] = list(map(
-                    lambda d: d['name'], data['columns']['deleted']))
-
             # Check if index constraints are added/changed/deleted
             index_constraint_sql = \
                 idxcons_utils.get_index_constraint_sql(
-                    self.conn, did, tid, data)
+                    self.conn, did, tid, data, include_deleted=False)
 
-            sql = self._check_for_constraints(index_constraint_sql, data, did,
-                                              tid, sql)
+            sql = self._check_for_constraints(
+                index_constraint_sql, data, did, tid, sql,
+                include_deleted=False)
         else:
             error, _ = BaseTableView._check_for_create_sql(data)
             if error:

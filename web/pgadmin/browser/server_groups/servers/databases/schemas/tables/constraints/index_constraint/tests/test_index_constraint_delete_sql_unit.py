@@ -185,3 +185,75 @@ class TestIndexConstraintDropAndAddSqlUnit(BaseTestGenerator):
         self.assertIn(drop_stmt, result)
         self.assertIn(add_stmt, result)
         self.assertLess(result.index(drop_stmt), result.index(add_stmt))
+
+
+class TestIndexConstraintDeleteOnlyAndExcludeDeletedUnit(BaseTestGenerator):
+    """Unit tests for get_index_constraint_delete_sql() and
+    get_index_constraint_sql(..., include_deleted=False)."""
+
+    scenarios = [
+        ('Delete-only helper emits DROP CONSTRAINT when key columns stay',
+         dict(
+             dropped_cols=['other_col'],
+             expect_delete_only=True,
+         )),
+        ('Delete-only helper skips DROP CONSTRAINT when key column is '
+         'dropped',
+         dict(
+             dropped_cols=['a'],
+             expect_delete_only=False,
+         )),
+    ]
+
+    def runTest(self):
+        data = {
+            'schema': 'public',
+            'name': 'tbl',
+            'columns_to_be_dropped': list(self.dropped_cols),
+            'primary_key': {
+                'deleted': [{
+                    'name': 'tbl_pk',
+                    'columns': [{'column': 'a'}],
+                    'include': [],
+                }],
+                'added': [{
+                    'name': 'tbl_pk',
+                    'columns': [{'column': 'b'}],
+                    'include': [],
+                }],
+            },
+        }
+        conn = MagicMock()
+        conn.manager.version = 170000
+
+        def fake_render(template, **kwargs):
+            c = kwargs['data']
+            if template.endswith('delete.sql'):
+                return 'ALTER TABLE {0}.{1} DROP CONSTRAINT {2};'.format(
+                    c['schema'], c['table'], c['name']
+                )
+            return 'ALTER TABLE {0}.{1} ADD CONSTRAINT {2} {3};'.format(
+                c['schema'], c['table'], c['name'], kwargs['constraint_name']
+            )
+
+        with patch.object(idxcons_utils, 'render_template',
+                          side_effect=fake_render):
+            delete_only_sql = idxcons_utils.get_index_constraint_delete_sql(
+                conn, data
+            )
+            add_only_sql = idxcons_utils.get_index_constraint_sql(
+                conn, 1, 2, data, include_deleted=False
+            )
+
+        if self.expect_delete_only:
+            self.assertEqual(
+                delete_only_sql,
+                'ALTER TABLE public.tbl DROP CONSTRAINT tbl_pk;',
+            )
+        else:
+            self.assertIsNone(delete_only_sql)
+
+        self.assertEqual(
+            add_only_sql,
+            'ALTER TABLE public.tbl ADD CONSTRAINT tbl_pk PRIMARY KEY;',
+        )

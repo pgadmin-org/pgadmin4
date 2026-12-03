@@ -158,7 +158,28 @@ def _get_delete_constraint(data, constraint, sql, template_path, conn):
 
 
 @get_template_path
-def get_exclusion_constraint_sql(conn, did, tid, data, template_path=None):
+def get_exclusion_constraint_delete_sql(conn, data, template_path=None):
+    """
+    This function will return drop sql for deleted exclusion constraints.
+    :param conn: Connection Object
+    :param data: Data
+    :param template_path: Template Path
+    :return:
+    """
+    sql = []
+    if 'exclude_constraint' in data:
+        _get_delete_constraint(
+            data, data['exclude_constraint'], sql, template_path, conn)
+
+    if len(sql) > 0:
+        return '\n\n'.join(sql)
+    else:
+        return None
+
+
+@get_template_path
+def get_exclusion_constraint_sql(conn, did, tid, data, template_path=None,
+                                 include_deleted=True):
     """
     This function will return sql for exclusion constraints.
     :param conn: Connection Object
@@ -166,6 +187,7 @@ def get_exclusion_constraint_sql(conn, did, tid, data, template_path=None):
     :param tid: Table ID
     :param data: Data
     :param template_path: Template Path
+    :param include_deleted: Whether to include DROP CONSTRAINT statements
     :return:
     """
 
@@ -175,7 +197,9 @@ def get_exclusion_constraint_sql(conn, did, tid, data, template_path=None):
     if 'exclude_constraint' in data:
         constraint = data['exclude_constraint']
         # If constraint(s) is/are deleted
-        _get_delete_constraint(data, constraint, sql, template_path, conn)
+        if include_deleted:
+            _get_delete_constraint(
+                data, constraint, sql, template_path, conn)
 
         if 'changed' in constraint:
             for c in constraint['changed']:

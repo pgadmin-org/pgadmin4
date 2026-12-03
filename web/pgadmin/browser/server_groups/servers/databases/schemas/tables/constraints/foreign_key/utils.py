@@ -201,13 +201,35 @@ def _get_sql_for_delete_fk_constraint(data, constraint, sql, template_path,
 
 
 @get_template_path
-def get_foreign_key_sql(conn, tid, data, template_path=None):
+def get_foreign_key_delete_sql(conn, data, template_path=None):
+    """
+    This function will return drop sql for deleted foreign keys.
+    :param conn: Connection Object
+    :param data: Data
+    :param template_path: Template Path
+    :return:
+    """
+    sql = []
+    if 'foreign_key' in data:
+        _get_sql_for_delete_fk_constraint(
+            data, data['foreign_key'], sql, template_path, conn)
+
+    if len(sql) > 0:
+        return '\n\n'.join(sql)
+    else:
+        return None
+
+
+@get_template_path
+def get_foreign_key_sql(conn, tid, data, template_path=None,
+                        include_deleted=True):
     """
     This function will return sql for foreign keys.
     :param conn: Connection Object
     :param tid: Table ID
     :param data: Data
     :param template_path: Template Path
+    :param include_deleted: Whether to include DROP CONSTRAINT statements
     :return:
     """
 
@@ -217,8 +239,9 @@ def get_foreign_key_sql(conn, tid, data, template_path=None):
     if 'foreign_key' in data:
         constraint = data['foreign_key']
         # If constraint(s) is/are deleted
-        _get_sql_for_delete_fk_constraint(data, constraint, sql, template_path,
-                                          conn)
+        if include_deleted:
+            _get_sql_for_delete_fk_constraint(
+                data, constraint, sql, template_path, conn)
 
         if 'changed' in constraint:
             for c in constraint['changed']:

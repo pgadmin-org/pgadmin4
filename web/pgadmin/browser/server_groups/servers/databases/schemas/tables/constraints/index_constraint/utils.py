@@ -184,7 +184,34 @@ def _get_sql_to_add_constraints(did, tid, ctype, data, constraint,
 
 
 @get_template_path
-def get_index_constraint_sql(conn, did, tid, data, template_path=None):
+def get_index_constraint_delete_sql(conn, data, template_path=None):
+    """
+    This function will return drop sql for deleted index constraints.
+    :param conn: Connection Object
+    :param data: Data
+    :param template_path: Template Path
+    :return:
+    """
+    sql = []
+    index_constraints = {
+        'p': 'primary_key', 'u': 'unique_constraint'
+    }
+
+    for ctype in index_constraints.keys():
+        if index_constraints[ctype] in data:
+            constraint = data[index_constraints[ctype]]
+            _get_sql_to_delete_constraints(data, constraint, sql,
+                                           template_path, conn)
+
+    if len(sql) > 0:
+        return '\n\n'.join(sql)
+    else:
+        return None
+
+
+@get_template_path
+def get_index_constraint_sql(conn, did, tid, data, template_path=None,
+                             include_deleted=True):
     """
     This function will return sql for index constraints.
     :param conn: Connection Object
@@ -192,6 +219,7 @@ def get_index_constraint_sql(conn, did, tid, data, template_path=None):
     :param tid: Table ID
     :param data: Data
     :param template_path: Template Path
+    :param include_deleted: Whether to include DROP CONSTRAINT statements
     :return:
     """
     sql = []
@@ -206,8 +234,9 @@ def get_index_constraint_sql(conn, did, tid, data, template_path=None):
         if index_constraints[ctype] in data:
             constraint = data[index_constraints[ctype]]
             # If constraint(s) is/are deleted
-            _get_sql_to_delete_constraints(data, constraint, sql,
-                                           template_path, conn)
+            if include_deleted:
+                _get_sql_to_delete_constraints(data, constraint, sql,
+                                               template_path, conn)
             # Get SQL for change constraints.
             _get_sql_to_change_constraints(did, tid, ctype, data, constraint,
                                            sql, conn)
