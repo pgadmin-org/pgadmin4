@@ -247,6 +247,7 @@ jobs:
                   ubuntu-2204) echo jammy ;;
                   ubuntu-2404) echo noble ;;
                   ubuntu-2604) echo resolute ;;
+                  ubuntu-2610) echo stonking ;;
                   *) echo "Unknown Debian build name: $1" >&2; exit 1 ;;
               esac
           }

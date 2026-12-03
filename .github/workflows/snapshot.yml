@@ -252,6 +252,7 @@ jobs:
                   ubuntu-2204) echo jammy ;;
                   ubuntu-2404) echo noble ;;
                   ubuntu-2604) echo resolute ;;
+                  ubuntu-2610) echo stonking ;;
                   *) echo "Unknown Debian build name: $1" >&2; exit 1 ;;
               esac
           }
@@ -518,11 +519,11 @@ jobs:
                       echo "  not yet: ${name}"; return 1; }
               done
 
-              for name in bookworm trixie jammy noble resolute; do
+              for name in bookworm trixie jammy noble resolute stonking; do
                   fetch "apt/${name}/dists/pgadmin4/InRelease" >/dev/null || {
                       echo "  not yet: apt/${name}"; return 1; }
               done
-              for name in redhat/rhel-9 redhat/rhel-10 fedora/fedora-43 fedora/fedora-44; do
+              for name in redhat/rhel-9 redhat/rhel-10 fedora/fedora-44 fedora/fedora-45; do
                   fetch "yum/${name}-x86_64/repodata/repomd.xml.asc" >/dev/null || {
                       echo "  not yet: yum/${name}"; return 1; }
               done

@@ -39,8 +39,8 @@
 #
 #   3. EVERY ARGUMENT IS VALIDATED BEFORE USE, against a pattern that describes
 #      the narrow shape the argument genuinely has, and in several cases
-#      against an explicit allowlist as well. Validation is positive: we say
-#      what is allowed, never what is forbidden.
+#      against an explicit allowlist or the filesystem as well. Validation
+#      is positive: we say what is allowed, never what is forbidden.
 #
 #   4. NO ARGUMENT MAY ESCAPE ITS DIRECTORY. The character gate in
 #      parse_request() rejects the whole request if it contains a path
@@ -127,30 +127,34 @@ GNUPGHOME = os.path.expanduser("~/.gnupg")
 # the client asks for a directory, not for a list of names to create.
 RELEASE_CONTENT_DIRS = ("docs", "macos", "pip", "source", "windows")
 
-# Which repositories we publish, as a table rather than as anything the client
-# can name. Both lists are the ones the build matrices actually produce, which
-# is not the same as the set the repositories support: RHEL 8 repositories
-# exist and still serve their last packages, but nothing is built for them, so
-# a request to index one has no legitimate caller and is refused. Rebuilding
-# such a tree by hand remains possible by running rebuild-yum-repo.sh directly.
-APT_CODENAMES = (
-    "bookworm", "trixie",                       # Debian
-    "jammy", "noble", "resolute",               # Ubuntu
-)
+# Which repositories we publish is decided by the trees that exist, not by a
+# table here, so that adding or retiring a distribution release is a change to
+# the build matrices alone and does not need this wrapper reinstalled. What
+# this file does decide is the shape a platform name may take, which is what
+# keeps a name taken from the filesystem or from a request inside its
+# directory:
+#
+#   * an apt tree is apt/<codename>, the codename being lower-case ASCII
+#     letters only;
+#   * a yum tree is yum/<family>/<name>-<version>-<arch>, where the family
+#     fixes the name (redhat is always rhel), the version is a plain number,
+#     and the architecture is one we publish. Adding aarch64 therefore remains
+#     a reviewed change to YUM_ARCHES rather than something an upload can
+#     decide.
+#
+# Nothing is lost by not naming the releases. The runner's upload key can
+# already put any package it likes into a tree we index and sign, so a table of
+# release names never stood between it and a signed package; and a tree whose
+# name the upload chose can only land under apt/ or yum/<family>/, in a
+# directory of its own. Retired trees, such as RHEL 8, stay on the download
+# server until removed by hand, and rebuild-yum will now index one if asked,
+# which regenerates the same metadata over the same packages.
+APT_CODENAME_RE = re.compile(r"\A[a-z]{3,20}\Z", re.ASCII)
+YUM_NAMES = {"redhat": "rhel", "fedora": "fedora"}
+YUM_VERSION_RE = re.compile(r"\A[1-9][0-9]{0,2}\Z", re.ASCII)
+YUM_ARCHES = ("x86_64",)
+YUM_TREE_RE = re.compile(r"\A([a-z]+)-([0-9]+)-([a-z0-9_]+)\Z", re.ASCII)
 
-# (family, name, version, arch) for rebuild-yum-repo.sh. Validated as a whole
-# rather than field by field, so that a valid family cannot be paired with
-# somebody else's version number, and so that adding aarch64 is a reviewed
-# change to this table rather than a new argument the client gets to supply.
-YUM_TARGETS = (
-    ("redhat", "rhel", "9", "x86_64"),
-    ("redhat", "rhel", "10", "x86_64"),
-    ("fedora", "fedora", "43", "x86_64"),
-    ("fedora", "fedora", "44", "x86_64"),
-)
-
-# The package trees inside a staging directory, derived from the tables above
-# so that the two cannot disagree.
 APT_COMPONENT = "main"
 
 # What packages-fetch must not bring across from staging, because the live
@@ -158,8 +162,6 @@ APT_COMPONENT = "main"
 # rebuild verbs regenerate both from whatever is on disk afterwards.
 APT_INDEX_FILES = ("Packages", "Packages.*")
 YUM_INDEX_FILES = ("repodata",)
-YUM_TREES = tuple("yum/%s/%s-%s-%s" % (family, name, version, arch)
-                  for family, name, version, arch in YUM_TARGETS)
 
 # sync-ftp-to-s3.py takes the CloudFront distribution to invalidate. It is not
 # a secret, being an identifier rather than a credential, but it is a piece of
@@ -396,11 +398,26 @@ def v_version(value, raw):
     return value
 
 
+def is_apt_codename(value):
+    return bool(APT_CODENAME_RE.match(value))
+
+
+def is_yum_target(family, name, version, arch):
+    """Whether (family, name, version, arch) is a yum tree we could publish.
+
+    Checked as a whole rather than field by field, so that a valid family
+    cannot be paired with the other family's name.
+    """
+    if YUM_NAMES.get(family) != name or arch not in YUM_ARCHES:
+        return False
+    return bool(YUM_VERSION_RE.match(version))
+
+
 def v_codename(value, raw):
-    """A Debian or Ubuntu release codename, from the allowlist."""
+    """A Debian or Ubuntu release codename, by shape."""
     assert_component(value, raw)
-    if value not in APT_CODENAMES:
-        reject(EX_NOPERM, "codename-not-allowlisted", raw)
+    if not is_apt_codename(value):
+        reject(EX_NOPERM, "codename-not-allowed", raw)
     return value
 
 
@@ -452,7 +469,7 @@ def run(argv, cwd=None, stdout_path=None, capture=False):
     Python, rather than reaching for a shell to do it for us.
 
     capture returns the child's standard output as text instead of letting it
-    through to the client, for the one caller that has to read what rsync said
+    through to the client, for the callers that have to read what rsync said
     rather than merely pass it on. The text is a child's output rather than a
     client's input, but it can still carry names an upload chose, so it goes
     through sanitise_for_log() before it is printed or logged.
@@ -509,6 +526,51 @@ def makedirs(path):
         os.makedirs(path, mode=0o755, exist_ok=True)
     else:
         print("would create: %s" % path)
+
+
+def require_published(path, reason, raw):
+    """Refuse a request for a tree that does not exist as a real directory.
+
+    The rebuild verbs index a tree that packages-fetch has already brought
+    across, so a tree that is missing means a request with no legitimate
+    caller. A symbolic link is refused too: the EL compatibility links are
+    created by the index script and are never a tree in their own right.
+    """
+    if DRY_RUN:
+        return
+    if os.path.islink(path) or not os.path.isdir(path):
+        reject(EX_NOPERM, reason, raw)
+
+
+def real_subdirs(path):
+    """The real directories directly inside path, by name, sorted.
+
+    Symbolic links are skipped, which leaves out the EL compatibility links
+    (rhel-9Server-x86_64 and the like) without needing to recognise them.
+    """
+    if os.path.islink(path) or not os.path.isdir(path):
+        return []
+    return sorted(entry.name for entry in os.scandir(path)
+                  if entry.is_dir(follow_symlinks=False))
+
+
+def apt_trees(root):
+    """The codenames of the apt trees inside root, ignoring anything that is
+    not shaped like one."""
+    return [codename for codename in real_subdirs(under(root, "apt"))
+            if is_apt_codename(codename)]
+
+
+def yum_trees(root):
+    """(family, name, version, arch) for each yum tree inside root, ignoring
+    anything that is not shaped like one."""
+    found = []
+    for family in sorted(YUM_NAMES):
+        for entry in real_subdirs(under(root, "yum", family)):
+            match = YUM_TREE_RE.match(entry)
+            if match and is_yum_target(family, *match.groups()):
+                found.append((family,) + match.groups())
+    return found
 
 
 def require_dir(path, reason):
@@ -677,6 +739,34 @@ def sign_packages(root):
                  "--armour", "--detach-sign", "--output", signature, target])
 
 
+def pull_ssh_command():
+    """The -e string for rsync to the staging server; constants only."""
+    return ("%s -i %s -o BatchMode=yes -o StrictHostKeyChecking=yes"
+            % (BIN_SSH, PULL_KEY))
+
+
+def list_staging_dirs(datestamp, src_subpath):
+    """The real directories directly inside one directory of a staging build.
+
+    Asked of rsync rather than of a filesystem, because the staging build is on
+    the other server, over the same read-only, rrsync-confined key that
+    pull_from_staging() uses. A line of --list-only output is the mode, size,
+    date, time and name, and only directories ('d', so never a symbolic link)
+    are kept. The names are the upload's choice, so each caller checks them
+    against the shape of a tree before using one.
+    """
+    remote = "%s@%s:%s/%s/" % (PULL_USER, pull_host(), datestamp, src_subpath)
+    argv = [BIN_RSYNC, "--list-only", "--no-specials", "--no-devices",
+            "-e", pull_ssh_command(), remote]
+    names = []
+    for line in run(argv, capture=True).splitlines():
+        fields = line.split(None, 4)
+        if len(fields) == 5 and fields[0].startswith("d") \
+                and fields[4] not in (".", ".."):
+            names.append(fields[4])
+    return sorted(names)
+
+
 def pull_from_staging(datestamp, src_subpath, dest, excludes=()):
     """Copy one subdirectory of a staging build to the download server.
 
@@ -700,8 +790,7 @@ def pull_from_staging(datestamp, src_subpath, dest, excludes=()):
     know which one is live.
     """
     remote = "%s@%s:%s/%s/" % (PULL_USER, pull_host(), datestamp, src_subpath)
-    ssh_cmd = ("%s -i %s -o BatchMode=yes -o StrictHostKeyChecking=yes"
-               % (BIN_SSH, PULL_KEY))
+    ssh_cmd = pull_ssh_command()
     makedirs(dest)
     argv = [BIN_RSYNC,
             "-rlt",             # no -p, no -o, no -g: local ownership wins
@@ -814,16 +903,10 @@ def index_tree(root, url, kind):
     server, which differ in where they live and in nothing else.
     """
     if kind == "apt":
-        for codename in APT_CODENAMES:
-            if not DRY_RUN and not os.path.isdir(under(root, "apt", codename)):
-                continue
+        for codename in apt_trees(root):
             index_apt(root, codename)
     else:
-        for family, name, version, arch in YUM_TARGETS:
-            tree = under(root, "yum", family,
-                         "%s-%s-%s" % (name, version, arch))
-            if not DRY_RUN and not os.path.isdir(tree):
-                continue
+        for family, name, version, arch in yum_trees(root):
             index_yum(root, family, name, version, arch)
     write_readme(root, kind, url, history=False)
 
@@ -841,7 +924,9 @@ def staging_url(datestamp):
 def cmd_stage_create(args, raw):
     """stage-create <DATESTAMP>
 
-    Create a staging directory and its fixed set of subdirectories. Idempotent,
+    Create a staging directory and its apt and yum subdirectories; the upload
+    brings the per-release trees beneath them, and the index verbs find them
+    there. Idempotent,
     because a workflow that is retried after a network failure should not need
     a human to tidy up first, and because creating a directory that already
     exists destroys nothing.
@@ -849,11 +934,8 @@ def cmd_stage_create(args, raw):
     datestamp = v_datestamp(args[0], raw)
     root = under(STAGING_ROOT, datestamp)
     makedirs(root)
-    for codename in APT_CODENAMES:
-        makedirs(under(root, "apt", codename, "dists", "pgadmin4",
-                       APT_COMPONENT))
-    for tree in YUM_TREES:
-        makedirs(under(root, *tree.split("/")))
+    makedirs(under(root, "apt"))
+    makedirs(under(root, "yum"))
     print("created %s" % root)
 
 
@@ -1155,7 +1237,10 @@ def cmd_packages_fetch(args, raw):
     """packages-fetch <DATESTAMP>
 
     Copy the built packages from a staging build into the live apt and yum
-    trees, ready for the rebuild verbs to index them.
+    trees, ready for the rebuild verbs to index them. The trees copied are the
+    ones the staging build has, and each is printed as a "tree" line in the
+    form the rebuild verbs take, so that the promotion workflow rebuilds
+    exactly those without carrying a list of its own.
 
     There is no shared apt pool: each distribution release has its own tree,
     with the packages sitting directly in binary-<arch>, which is the layout
@@ -1175,17 +1260,30 @@ def cmd_packages_fetch(args, raw):
     """
     datestamp = v_datestamp(args[0], raw)
     skipped = []
-    for codename in APT_CODENAMES:
+    trees = []
+    for codename in list_staging_dirs(datestamp, "apt"):
+        if not is_apt_codename(codename):
+            continue
         relative = "apt/%s/dists/pgadmin4/%s" % (codename, APT_COMPONENT)
         skipped += pull_from_staging(
             datestamp, relative,
             under(FTP_ROOT, "apt", codename, "dists",
                   "pgadmin4", APT_COMPONENT),
             excludes=APT_INDEX_FILES)
-    for relative in YUM_TREES:
-        skipped += pull_from_staging(datestamp, relative,
-                                     under(FTP_ROOT, *relative.split("/")),
-                                     excludes=YUM_INDEX_FILES)
+        trees.append("apt %s" % codename)
+    families = list_staging_dirs(datestamp, "yum")
+    for family in sorted(YUM_NAMES):
+        if family not in families:
+            continue
+        for entry in list_staging_dirs(datestamp, "yum/%s" % family):
+            match = YUM_TREE_RE.match(entry)
+            if not match or not is_yum_target(family, *match.groups()):
+                continue
+            skipped += pull_from_staging(
+                datestamp, "yum/%s/%s" % (family, entry),
+                under(FTP_ROOT, "yum", family, entry),
+                excludes=YUM_INDEX_FILES)
+            trees.append("yum %s %s %s %s" % ((family,) + match.groups()))
 
     # Not fatal, because the rest of the promotion is still worth finishing and
     # nothing has been damaged, but loud, because this is how a maintainer
@@ -1199,6 +1297,13 @@ def cmd_packages_fetch(args, raw):
         sys.stderr.write("pga-publish: a live package is never replaced. If "
                          "this is a real promotion, two builds have produced "
                          "the same filename and the live one wins.\n")
+    if not trees and not DRY_RUN:
+        # A build with no tree we recognise has nothing to promote, and
+        # carrying on would rebuild nothing and report success.
+        sys.stderr.write("pga-publish: %s has no package trees\n" % datestamp)
+        sys.exit(EX_FAIL)
+    for tree in trees:
+        print("tree %s" % tree)
     print("fetched packages from %s" % datestamp)
 
 
@@ -1345,6 +1450,8 @@ def cmd_rebuild_apt(args, raw):
     script signs as part of indexing, so there is nothing to do afterwards.
     """
     codename = v_codename(args[0], raw)
+    require_published(under(FTP_ROOT, "apt", codename),
+                      "codename-not-published", raw)
     index_apt(FTP_ROOT, codename)
     print("rebuilt apt %s" % codename)
 
@@ -1353,16 +1460,19 @@ def cmd_rebuild_yum(args, raw):
     """rebuild-yum <FAMILY> <NAME> <VERSION> <ARCH>
 
     Index and sign the production yum tree for one target. The four arguments
-    are validated as a whole against the allowlist rather than field by field,
-    so a valid family cannot be paired with a version belonging to another
-    family, nor with an architecture we do not publish.
+    are validated as a whole rather than field by field, so a valid family
+    cannot be paired with the other family's name, nor with an architecture we
+    do not publish, and the tree must already exist.
     """
     family = v_name(args[0], raw)
     name = v_name(args[1], raw)
     elversion = v_name(args[2], raw)
     arch = v_name(args[3], raw)
-    if (family, name, elversion, arch) not in YUM_TARGETS:
-        reject(EX_NOPERM, "yum-target-not-allowlisted", raw)
+    if not is_yum_target(family, name, elversion, arch):
+        reject(EX_NOPERM, "yum-target-not-allowed", raw)
+    require_published(under(FTP_ROOT, "yum", family,
+                            "%s-%s-%s" % (name, elversion, arch)),
+                      "yum-target-not-published", raw)
     index_yum(FTP_ROOT, family, name, elversion, arch)
     print("rebuilt yum %s %s %s %s" % (family, name, elversion, arch))
 
