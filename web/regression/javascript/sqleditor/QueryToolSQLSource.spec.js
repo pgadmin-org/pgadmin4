@@ -24,7 +24,7 @@ jest.mock('../../../pgadmin/tools/sqleditor/static/js/components/sections/GraphV
   GraphVisualiser: () => null,
 }));
 
-import { getSQLScriptSource } from '../../../pgadmin/tools/sqleditor/static/js/components/QueryToolComponent.jsx';
+import { getSQLScriptSource, shouldLoadQueryUrlOnRestore } from '../../../pgadmin/tools/sqleditor/static/js/components/QueryToolComponent.jsx';
 
 describe('getSQLScriptSource', () => {
   it.each([
@@ -36,5 +36,18 @@ describe('getSQLScriptSource', () => {
     [{}, 'none'],
   ])('selects the SQL source for %j', (params, expected) => {
     expect(getSQLScriptSource(params)).toBe(expected);
+  });
+});
+
+describe('shouldLoadQueryUrlOnRestore', () => {
+  it.each([
+    [{is_query_tool: true, query_url: '/browser/table/sql/...'}, true],
+    [{is_query_tool: 'true', query_url: '/browser/table/sql/...'}, true],
+    [{is_query_tool: true, query_url: ''}, false],
+    [{is_query_tool: false, query_url: '/browser/table/sql/...'}, false],
+    [{}, false],
+    [null, false],
+  ])('decides the query_url fallback for %j', (params, expected) => {
+    expect(shouldLoadQueryUrlOnRestore(params)).toBe(expected);
   });
 });

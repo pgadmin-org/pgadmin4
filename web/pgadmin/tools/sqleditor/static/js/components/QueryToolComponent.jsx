@@ -137,6 +137,14 @@ export function getSQLScriptSource(params) {
   return 'none';
 }
 
+// A restored tab can come back with no saved content, for instance when the
+// application state was never saved. If the tab was opened from a script, it
+// still knows its query_url, and should fall back to that so the restored
+// editor keeps the SQL it showed before instead of coming back empty.
+export function shouldLoadQueryUrlOnRestore(params) {
+  return Boolean(params?.is_query_tool && params?.query_url);
+}
+
 // The body of the request that initialises the transaction. A Query Tool
 // sends the execute options currently chosen on the toolbar, so that they
 // are kept rather than reset to the preferences when the transaction is
@@ -401,6 +409,13 @@ export default function QueryToolComponent({params, pgWindow, pgAdmin, selectedN
         eventBus.current.fireEvent(QUERY_TOOL_EVENTS.EDITOR_SET_SQL, toolContent.data);
         if(toolContent?.fileName)eventBus.current.fireEvent(QUERY_TOOL_EVENTS.LOAD_FILE_DONE, toolContent.fileName, true);
       }
+    } else if (shouldLoadQueryUrlOnRestore(qtState.params)) {
+      // No saved content for this tab. Fall back to the query_url it was
+      // opened with, so the restored tab keeps the script it showed before.
+      // A failure here reaches the caller's catch in getSQLScript, which
+      // reports the error and still enables the editor.
+      const res = await api.get(qtState.params.query_url);
+      eventBus.current.fireEvent(QUERY_TOOL_EVENTS.EDITOR_SET_SQL, res.data);
     }
     setQtStatePartial(prev => ({
       ...prev,
