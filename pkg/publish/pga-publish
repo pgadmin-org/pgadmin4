@@ -153,6 +153,11 @@ APT_CODENAME_RE = re.compile(r"\A[a-z]{3,20}\Z", re.ASCII)
 YUM_NAMES = {"redhat": "rhel", "fedora": "fedora"}
 YUM_VERSION_RE = re.compile(r"\A[1-9][0-9]{0,2}\Z", re.ASCII)
 YUM_ARCHES = ("x86_64",)
+# One directory line of rsync --list-only: mode, size (digit-grouped, and
+# padded on the left), date, time, then the name after a single space.
+LIST_ONLY_DIR_RE = re.compile(
+    r"\Ad[rwxsStT-]{9} +[0-9,.]+ [0-9]{4}/[0-9]{2}/[0-9]{2} "
+    r"[0-9]{2}:[0-9]{2}:[0-9]{2} (.*)\Z", re.ASCII)
 YUM_TREE_RE = re.compile(r"\A([a-z]+)-([0-9]+)-([a-z0-9_]+)\Z", re.ASCII)
 
 APT_COMPONENT = "main"
@@ -751,19 +756,22 @@ def list_staging_dirs(datestamp, src_subpath):
     Asked of rsync rather than of a filesystem, because the staging build is on
     the other server, over the same read-only, rrsync-confined key that
     pull_from_staging() uses. A line of --list-only output is the mode, size,
-    date, time and name, and only directories ('d', so never a symbolic link)
-    are kept. The names are the upload's choice, so each caller checks them
-    against the shape of a tree before using one.
+    date, time and name, each followed by exactly one space, and only
+    directories ('d', so never a symbolic link) are kept. The name is the rest
+    of the line after that one space, taken whole rather than split on
+    whitespace, so a name with a leading space is kept as it is and then fails
+    the shape check instead of being read as a different name. The names are
+    the upload's choice, so each caller checks them against the shape of a
+    tree before using one.
     """
     remote = "%s@%s:%s/%s/" % (PULL_USER, pull_host(), datestamp, src_subpath)
     argv = [BIN_RSYNC, "--list-only", "--no-specials", "--no-devices",
             "-e", pull_ssh_command(), remote]
     names = []
     for line in run(argv, capture=True).splitlines():
-        fields = line.split(None, 4)
-        if len(fields) == 5 and fields[0].startswith("d") \
-                and fields[4] not in (".", ".."):
-            names.append(fields[4])
+        match = LIST_ONLY_DIR_RE.match(line)
+        if match and match.group(1) not in (".", ".."):
+            names.append(match.group(1))
     return sorted(names)
 
 
