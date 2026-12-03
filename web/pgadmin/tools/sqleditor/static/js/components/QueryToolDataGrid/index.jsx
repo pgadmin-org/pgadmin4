@@ -294,10 +294,12 @@ function initialiseColumns(columns, rows, totalRowCount, columnWidthBy, maxColum
   ];
   const canvas = document.createElement('canvas');
   const canvasContext = canvas.getContext('2d');
-  canvasContext.font = `${fontSize}px Roboto`;
+  const bodyStyle = window.getComputedStyle(document.body);
+  canvasContext.font = `${fontSize}px ${bodyStyle.fontFamily || 'Roboto'}`;
+  const measureText = getTextMeasurer(canvasContext, parseFloat(bodyStyle.letterSpacing));
 
   for(const col of retColumns) {
-    col.width = getColumnWidth(col, rows, canvasContext, columnWidthBy, maxColumnDataDisplayLength);
+    col.width = getColumnWidth(col, rows, measureText, columnWidthBy, maxColumnDataDisplayLength);
     col.resizable = true;
     col.editorOptions = {
       commitOnOutsideClick: false,
@@ -305,7 +307,7 @@ function initialiseColumns(columns, rows, totalRowCount, columnWidthBy, maxColum
     setEditorFormatter(col);
   }
 
-  let rowNumWidth = canvasContext.measureText((totalRowCount||'').toString()).width;
+  let rowNumWidth = measureText((totalRowCount||'').toString());
   /* padding 8 on both sides*/
   rowNumWidth += 16;
   let rowNumCol = {
@@ -382,8 +384,19 @@ function formatColumns(columns, dataChangeStore, selectedColumns, onColumnSelect
   return retColumns;
 }
 
-function getColumnWidth(column, rows, canvasContext, columnWidthBy, maxColumnDataDisplayLength) {
-  const dataWidthReducer = (longest, nextRow) => {
+/* Return a function giving the width in whole pixels that the grid takes to
+ * render a piece of text. The grid inherits the page's letter spacing (the
+ * theme gives the body 0.01071em), which canvas measureText leaves out, so it
+ * is added for each character. Without it, columns sized by their data came
+ * out a few pixels too narrow and clipped the end of the widest value.
+ */
+export function getTextMeasurer(canvasContext, letterSpacing) {
+  const spacing = Number.isFinite(letterSpacing) ? letterSpacing : 0;
+  return (text) => Math.ceil(canvasContext.measureText(text).width + [...text].length * spacing);
+}
+
+export function getColumnWidth(column, rows, measureText, columnWidthBy, maxColumnDataDisplayLength) {
+  const dataWidthReducer = (widest, nextRow) => {
     let value = nextRow[column.key];
     if(_.isNull(value) || _.isUndefined(value)) {
       value = '';
@@ -393,11 +406,12 @@ function getColumnWidth(column, rows, canvasContext, columnWidthBy, maxColumnDat
     if (value.length > maxColumnDataDisplayLength) {
       value = `${value.substring(0, maxColumnDataDisplayLength)}`;
     }
-    return longest.length > value.length ? longest : value;
+    // Characters differ in width, so the longest value is not always the widest.
+    return Math.max(widest, measureText(value));
   };
 
   let columnHeaderLen = column.display_name.length > column.display_type.length ?
-    canvasContext.measureText(column.display_name).width : canvasContext.measureText(column.display_type).width;
+    measureText(column.display_name) : measureText(column.display_type);
   /* padding 12,  margin 4, icon-width 15, */
   columnHeaderLen += 15 + 12 + 4;
   if(column.column_type_internal == 'geometry' || column.column_type_internal == 'geography') {
@@ -406,7 +420,7 @@ function getColumnWidth(column, rows, canvasContext, columnWidthBy, maxColumnDat
   let width = columnHeaderLen;
   if(typeof(columnWidthBy) == 'number') {
     /* padding 16, border 1px */
-    width = 16 + canvasContext.measureText(rows.reduce(dataWidthReducer, '')).width + 1;
+    width = 16 + rows.reduce(dataWidthReducer, 0) + 1;
     if(width > columnWidthBy && columnWidthBy > 0) {
       width = columnWidthBy;
     }
