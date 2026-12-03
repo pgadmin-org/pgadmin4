@@ -89,16 +89,10 @@ the new matrix leg proves it.
 
 ### The first release that carries it
 
-`rebuild-readme` builds the production README's history from the archive
-bucket, and exits with `<platform> is published but absent from the archive`
-when a platform in the live tree has never been copied there. Promotion runs
-`rebuild-readme` in "Publish the packages", before `sync-s3` copies the
-release to the archive in "Update the website", so the first promotion after
-adding a platform fails at that point, with the packages already live but the
-website not updated. Until that ordering is changed, expect it: run
-`pga-publish sync-s3` by hand on the download server, then rerun
-`pga-publish rebuild-readme` for the affected kind and finish the website
-steps.
+Nothing extra is needed. `rebuild-readme` runs during promotion, before
+`sync-s3` copies the release to the archive bucket, so it takes each
+platform's history from the archive and the live tree together, and a new
+platform is listed with the release that first carried it.
 
 ### Elsewhere
 
