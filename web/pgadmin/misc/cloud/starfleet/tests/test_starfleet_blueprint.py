@@ -85,6 +85,7 @@ class TestStarfleetBlueprint(_SkipServerSetUpMixin, BaseTestGenerator):
         self._test_select_tenant()
         self._test_user_session_client()
         self._test_clear_revokes()
+        self._test_clear_session_route()
         self._test_deploy_user()
         self._test_deploy_user_start_fails()
         self._test_deploy_user_not_signed_in()
@@ -273,6 +274,7 @@ class TestStarfleetBlueprint(_SkipServerSetUpMixin, BaseTestGenerator):
     # User sign-in with the device authorization grant.
 
     def _test_signin_options(self):
+        from flask import session
         from pgadmin.misc.cloud import starfleet as sf
         for apps, expected in ((AUTH0_APPS, True), ({}, False),
                                ({API_URL: {'domain': 'auth.example.com'}},
@@ -283,7 +285,17 @@ class TestStarfleetBlueprint(_SkipServerSetUpMixin, BaseTestGenerator):
                     patch.object(sf.config, 'STARFLEET_AUTH0_APPS', apps,
                                  create=True):
                 body = json.loads(sf.signin_options.__wrapped__().data)
-            self.assertEqual(body['data'], {'user_signin': expected})
+            self.assertEqual(body['data']['user_signin'], expected)
+        # The import dialog uses this to offer Save password.
+        for in_session, in_config, expected in ((True, True, True),
+                                                (False, True, False),
+                                                (True, False, False)):
+            with self.app.test_request_context('/'), \
+                    patch.object(sf.config, 'ALLOW_SAVE_PASSWORD',
+                                 in_config, create=True):
+                session['allow_save_password'] = in_session
+                body = json.loads(sf.signin_options.__wrapped__().data)
+            self.assertEqual(body['data']['allow_save_password'], expected)
 
     def _test_signin_unavailable(self):
         from pgadmin.misc.cloud import starfleet as sf
@@ -485,6 +497,21 @@ class TestStarfleetBlueprint(_SkipServerSetUpMixin, BaseTestGenerator):
                                        'tenant_id': 'T-1'}
             client = sf.get_session_client()
         self.assertEqual((client.token, client.tenant_id), ('a1', 'T-1'))
+
+    def _test_clear_session_route(self):
+        from flask import session
+        from pgadmin.misc.cloud import starfleet as sf
+        auth0 = MagicMock()
+        with self.app.test_request_context('/', method='POST'), \
+                self._signin(auth0):
+            session[sf.SESSION_KEY] = {'auth': 'user', 'access_token': 'a1',
+                                       'refresh_token': 'r1'}
+            session['aws'] = {'kept': True}
+            resp = sf.clear_session.__wrapped__()
+            self.assertNotIn(sf.SESSION_KEY, session)
+            self.assertEqual(session['aws'], {'kept': True})
+        self.assertEqual(resp.status_code, 200)
+        auth0.revoke.assert_called_once_with('r1')
 
     def _test_clear_revokes(self):
         from flask import session
