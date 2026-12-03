@@ -30,6 +30,7 @@ import { Box } from '@mui/material';
 import EventBus from '../../../../../../static/js/helpers/EventBus';
 import { ERD_EVENTS } from '../ERDConstants';
 import getApiInstance, { callFetch, parseApiError } from '../../../../../../static/js/api_instance';
+import { registerPageHideHandler } from '../../../../../../static/js/utils';
 import { openSocket, socketApiGet } from '../../../../../../static/js/socket_instance';
 import { LAYOUT_EVENTS } from '../../../../../../static/js/helpers/Layout';
 import usePreferences from '../../../../../../preferences/static/js/store';
@@ -339,6 +340,10 @@ export default class ERDTool extends React.Component {
     this.context.alert(gettext('Error'), parseApiError(err));
   }
 
+  componentWillUnmount() {
+    this.deregisterPageHide?.();
+  }
+
   async componentDidMount() {
     this.setLoading(gettext('Preparing...'));
     this.registerEvents();
@@ -374,7 +379,7 @@ export default class ERDTool extends React.Component {
       }
     });
 
-    window.addEventListener('unload', ()=>{
+    this.deregisterPageHide = registerPageHideHandler(()=>{
       /* Using fetch with keepalive as the browser may
       cancel the axios request on tab close. keepalive will
       make sure the request is completed */
@@ -448,7 +453,10 @@ export default class ERDTool extends React.Component {
             bodyObj.onSaveDiagram(false, true);
           }}
         />
-      ), {id: 'id-erd-close-confirmation'});
+      ), {
+        id: 'id-erd-close-confirmation',
+        onClose: ()=>this.props.panelDocker.retainTabInCloseQueue?.(this.props.panelId),
+      });
       return false;
     } else {
       this.forceClose();
@@ -710,6 +718,7 @@ export default class ERDTool extends React.Component {
     const params = {
       'supported_types': ['*','pgerd'], // file types allowed
       'dialog_type': 'select_file', // open select file dialog
+      'purpose': 'erd',
     };
     this.props.pgAdmin.Tools.FileManager.show(params, this.openFile.bind(this), null, this.context);
   }
@@ -745,8 +754,20 @@ export default class ERDTool extends React.Component {
         'dialog_type': 'create_file',
         'dialog_title': 'Save File',
         'btn_primary': 'Save',
+        'purpose': 'erd',
       };
-      this.props.pgAdmin.Tools.FileManager.show(params, this.saveFile.bind(this), null, this.context);
+      let fileSelected = false;
+      this.props.pgAdmin.Tools.FileManager.show(params, (fileName)=>{
+        fileSelected = true;
+        this.saveFile(fileName);
+      }, ()=>{
+        if(fileSelected) return;
+        this.closeOnSave = false;
+        this.props.panelDocker.retainTabInCloseQueue?.(this.props.panelId);
+      }, this.context);
+    } else if (closeOnSave) {
+      this.closeOnSave = false;
+      this.props.panelDocker.retainTabInCloseQueue?.(this.props.panelId);
     }
   }
 
@@ -771,6 +792,10 @@ export default class ERDTool extends React.Component {
     }).catch((err)=>{
       this.setLoading(null);
       this.handleAxiosCatch(err);
+      if(this.closeOnSave) {
+        this.closeOnSave = false;
+        this.props.panelDocker.retainTabInCloseQueue?.(this.props.panelId);
+      }
     });
   }
 

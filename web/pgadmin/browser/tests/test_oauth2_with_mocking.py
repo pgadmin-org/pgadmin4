@@ -7,10 +7,13 @@
 #
 ##########################################################################
 
+import threading
+
 import config as app_config
 from pgAdmin4 import app
 from pgadmin.utils.route import BaseTestGenerator
 from regression.python_test_utils import test_utils as utils
+from regression.python_test_utils.user_utils import add_user
 from pgadmin.authenticate.registry import AuthSourceRegistry
 from unittest.mock import patch, MagicMock, mock_open
 from pgadmin.utils.constants import OAUTH2, INTERNAL
@@ -174,6 +177,76 @@ class Oauth2LoginMockTestCase(BaseTestGenerator):
             profile={},
             id_token_claims=None,
         )),
+        ('OIDC Role Claim Gives Mapped Role', dict(
+            oauth2_provider='oidc-role-claim',
+            kind='login_success',
+            profile={'email': 'role-admin@example.com'},
+            id_token_claims={'groups': ['other', 'pgadmin-admins']},
+            expected_role='Administrator',
+        )),
+        ('OIDC Role Claim Single String', dict(
+            oauth2_provider='oidc-role-claim',
+            kind='login_success',
+            profile={'email': 'role-string@example.com'},
+            id_token_claims={'groups': 'pgadmin-admins'},
+            expected_role='Administrator',
+        )),
+        ('OIDC Role Claim Without Match Gives User Role', dict(
+            oauth2_provider='oidc-role-claim',
+            kind='login_success',
+            profile={'email': 'role-user@example.com'},
+            id_token_claims={'groups': ['other']},
+            expected_role='User',
+        )),
+        ('OIDC Role Claim First Mapping Entry Wins', dict(
+            oauth2_provider='oidc-role-claim',
+            kind='login_success',
+            profile={'email': 'role-order@example.com'},
+            id_token_claims={'groups': ['pgadmin-users', 'pgadmin-admins']},
+            expected_role='Administrator',
+        )),
+        ('OIDC Role Claim From Userinfo', dict(
+            oauth2_provider='oidc-role-claim',
+            kind='login_success',
+            profile={'email': 'role-userinfo@example.com',
+                     'groups': ['pgadmin-admins']},
+            id_token_claims={'sub': 'abc'},
+            expected_role='Administrator',
+        )),
+        ('OIDC Role Claim Unknown Role Keeps Role', dict(
+            oauth2_provider='oidc-role-claim-unknown-role',
+            kind='login_success',
+            profile={'email': 'role-unknown@example.com'},
+            id_token_claims={'groups': ['pgadmin-admins']},
+            preexisting_admin=True,
+            expected_role='Administrator',
+        )),
+        ('OIDC Role Claim Non-String Role Keeps Role', dict(
+            oauth2_provider='oidc-role-claim-invalid-role',
+            kind='login_success',
+            profile={'email': 'role-invalid@example.com'},
+            id_token_claims={'groups': ['pgadmin-admins']},
+            preexisting_admin=True,
+            expected_role='Administrator',
+        )),
+        ('OIDC Role Claim Does Not Let Unauthorised Users In', dict(
+            oauth2_provider='oidc-role-claim-additional-claims',
+            kind='role_claim_rejected_login',
+            profile={'email': 'role-rejected@example.com'},
+            id_token_claims={'groups': ['other']},
+        )),
+        ('OIDC Role Claim Removed At Next Login', dict(
+            oauth2_provider='oidc-role-claim',
+            kind='role_claim_removed',
+            profile={'email': 'role-removed@example.com'},
+            id_token_claims=None,
+        )),
+        ('OIDC get_user_profile Fetches Userinfo For Role Claim', dict(
+            oauth2_provider='oidc-role-claim',
+            kind='oidc_get_user_profile_role_claim',
+            profile={},
+            id_token_claims=None,
+        )),
         ('OIDC get_user_profile Skips Userinfo', dict(
             oauth2_provider='oidc-basic',
             kind='oidc_get_user_profile_skip',
@@ -202,6 +275,19 @@ class Oauth2LoginMockTestCase(BaseTestGenerator):
         ('OAuth2 Failed Callback Clears Stored Logout URL', dict(
             oauth2_provider='github',
             kind='callback_login_failure_clears_logout_url',
+            profile={},
+            id_token_claims=None,
+        )),
+        ('Concurrent OAuth2 Callbacks Keep Their Own Provider', dict(
+            oauth2_provider='github',
+            other_provider='oidc-basic',
+            kind='concurrent_callbacks',
+            profile={},
+            id_token_claims=None,
+        )),
+        ('OAuth2 Button While Logged In Keeps Auth Source', dict(
+            oauth2_provider='github',
+            kind='oauth2_button_while_logged_in',
             profile={},
             id_token_claims=None,
         )),
@@ -393,6 +479,78 @@ class Oauth2LoginMockTestCase(BaseTestGenerator):
                     'groups': ['group-a']
                 },
                 'OAUTH2_SERVER_GROUP_CLAIM': 'pgadmin_server_groups',
+            },
+            {
+                'OAUTH2_NAME': 'oidc-role-claim',
+                'OAUTH2_DISPLAY_NAME': 'OIDC Role Claim',
+                'OAUTH2_CLIENT_ID': 'testclientid',
+                'OAUTH2_CLIENT_SECRET': 'testclientsec',
+                'OAUTH2_TOKEN_URL': 'https://oidc.example/token',
+                'OAUTH2_AUTHORIZATION_URL': 'https://oidc.example/auth',
+                'OAUTH2_API_BASE_URL': 'https://oidc.example/',
+                'OAUTH2_USERINFO_ENDPOINT': 'userinfo',
+                'OAUTH2_SCOPE': 'openid email profile',
+                'OAUTH2_SERVER_METADATA_URL':
+                    'https://oidc.example/.well-known/openid-configuration',
+                'OAUTH2_ROLE_CLAIM': 'groups',
+                'OAUTH2_ROLE_CLAIM_MAPPING': {
+                    'pgadmin-admins': 'Administrator',
+                    'pgadmin-users': 'User'
+                },
+            },
+            {
+                'OAUTH2_NAME': 'oidc-role-claim-unknown-role',
+                'OAUTH2_DISPLAY_NAME': 'OIDC Role Claim Unknown Role',
+                'OAUTH2_CLIENT_ID': 'testclientid',
+                'OAUTH2_CLIENT_SECRET': 'testclientsec',
+                'OAUTH2_TOKEN_URL': 'https://oidc.example/token',
+                'OAUTH2_AUTHORIZATION_URL': 'https://oidc.example/auth',
+                'OAUTH2_API_BASE_URL': 'https://oidc.example/',
+                'OAUTH2_USERINFO_ENDPOINT': 'userinfo',
+                'OAUTH2_SCOPE': 'openid email profile',
+                'OAUTH2_SERVER_METADATA_URL':
+                    'https://oidc.example/.well-known/openid-configuration',
+                'OAUTH2_ROLE_CLAIM': 'groups',
+                'OAUTH2_ROLE_CLAIM_MAPPING': {
+                    'pgadmin-admins': 'No Such Role'
+                },
+            },
+            {
+                'OAUTH2_NAME': 'oidc-role-claim-invalid-role',
+                'OAUTH2_DISPLAY_NAME': 'OIDC Role Claim Invalid Role',
+                'OAUTH2_CLIENT_ID': 'testclientid',
+                'OAUTH2_CLIENT_SECRET': 'testclientsec',
+                'OAUTH2_TOKEN_URL': 'https://oidc.example/token',
+                'OAUTH2_AUTHORIZATION_URL': 'https://oidc.example/auth',
+                'OAUTH2_API_BASE_URL': 'https://oidc.example/',
+                'OAUTH2_USERINFO_ENDPOINT': 'userinfo',
+                'OAUTH2_SCOPE': 'openid email profile',
+                'OAUTH2_SERVER_METADATA_URL':
+                    'https://oidc.example/.well-known/openid-configuration',
+                'OAUTH2_ROLE_CLAIM': 'groups',
+                'OAUTH2_ROLE_CLAIM_MAPPING': {
+                    'pgadmin-admins': ['Administrator']
+                },
+            },
+            {
+                'OAUTH2_NAME': 'oidc-role-claim-additional-claims',
+                'OAUTH2_DISPLAY_NAME': 'OIDC Role Claim With Claims',
+                'OAUTH2_CLIENT_ID': 'testclientid',
+                'OAUTH2_CLIENT_SECRET': 'testclientsec',
+                'OAUTH2_TOKEN_URL': 'https://oidc.example/token',
+                'OAUTH2_AUTHORIZATION_URL': 'https://oidc.example/auth',
+                'OAUTH2_API_BASE_URL': 'https://oidc.example/',
+                'OAUTH2_USERINFO_ENDPOINT': 'userinfo',
+                'OAUTH2_SCOPE': 'openid email profile',
+                'OAUTH2_SERVER_METADATA_URL':
+                    'https://oidc.example/.well-known/openid-configuration',
+                'OAUTH2_ADDITIONAL_CLAIMS': {
+                    'groups': ['pgadmin-admins', 'pgadmin-users']
+                },
+                'OAUTH2_ROLE_CLAIM': 'groups',
+                'OAUTH2_ROLE_CLAIM_MAPPING': {
+                    'pgadmin-admins': 'Administrator'
+                },
             }
         ]
 
@@ -422,9 +580,25 @@ class Oauth2LoginMockTestCase(BaseTestGenerator):
         elif self.kind == 'workload_identity_missing_token_file':
             self._test_workload_identity_missing_token_file_fails_fast()
         elif self.kind == 'login_success':
+            if getattr(self, 'preexisting_admin', False):
+                add_user(self, self.profile['email'], OAUTH2,
+                         role_name='Administrator')
             self._test_oauth2_login_success(
                 self.oauth2_provider, self.profile, self.id_token_claims,
-                getattr(self, 'expected_server_groups', None)
+                getattr(self, 'expected_server_groups', None),
+                getattr(self, 'expected_role', None)
+            )
+        elif self.kind == 'role_claim_rejected_login':
+            self._test_oauth2_role_claim_rejected_login(
+                self.oauth2_provider, self.profile, self.id_token_claims
+            )
+        elif self.kind == 'role_claim_removed':
+            self._test_oauth2_role_claim_removed(
+                self.oauth2_provider, self.profile
+            )
+        elif self.kind == 'oidc_get_user_profile_role_claim':
+            self._test_oidc_get_user_profile_role_claim_userinfo(
+                self.oauth2_provider
             )
         elif self.kind == 'login_failure':
             self._test_oauth2_login_failure(
@@ -449,6 +623,11 @@ class Oauth2LoginMockTestCase(BaseTestGenerator):
         elif self.kind == 'callback_login_failure_clears_logout_url':
             self._test_oauth2_callback_failure_clears_logout_url(
                 self.oauth2_provider)
+        elif self.kind == 'oauth2_button_while_logged_in':
+            self._test_oauth2_button_while_logged_in(self.oauth2_provider)
+        elif self.kind == 'concurrent_callbacks':
+            self._test_concurrent_callbacks_keep_own_provider(
+                self.oauth2_provider, self.other_provider)
         elif self.kind == 'openid_without_metadata_url':
             self._test_openid_scope_without_metadata_url_fails_fast()
         else:
@@ -507,9 +686,39 @@ class Oauth2LoginMockTestCase(BaseTestGenerator):
                     str(e)
                 )
 
+    def _assert_oauth2_user_role(self, username, expected_role):
+        """Check that the OAuth2 user has exactly the expected role."""
+        from pgadmin.model import User
+        with self.app.app_context():
+            user = User.query.filter_by(
+                username=username, auth_source=OAUTH2).first()
+            self.assertIsNotNone(user)
+            self.assertEqual([r.name for r in user.roles], [expected_role])
+
+    def _test_oauth2_role_claim_rejected_login(
+            self, provider, profile, id_token_claims):
+        """The role claim does not decide who may log in: a user rejected
+        by OAUTH2_ADDITIONAL_CLAIMS is not created with the default role."""
+        from pgadmin.model import User
+        self._test_oauth2_login_failure(provider, profile, id_token_claims)
+        with self.app.app_context():
+            self.assertIsNone(User.query.filter_by(
+                username=profile['email'], auth_source=OAUTH2).first())
+
+    def _test_oauth2_role_claim_removed(self, provider, profile):
+        """A user who loses the claim value loses the role at next login."""
+        self._test_oauth2_login_success(
+            provider, profile, {'groups': ['pgadmin-admins']},
+            expected_role='Administrator'
+        )
+        self.tester.logout()
+        self._test_oauth2_login_success(
+            provider, profile, {'groups': []}, expected_role='User'
+        )
+
     def _test_oauth2_login_success(
             self, provider, profile, id_token_claims=None,
-            expected_server_groups=None
+            expected_server_groups=None, expected_role=None
     ):
         from pgadmin.authenticate.oauth2 import OAuth2Authentication
 
@@ -552,6 +761,8 @@ class Oauth2LoginMockTestCase(BaseTestGenerator):
                     sess.get('oauth2_server_group_claims'),
                     expected_server_groups
                 )
+        if expected_role is not None:
+            self._assert_oauth2_user_role(profile['email'], expected_role)
 
     def _test_oauth2_login_failure(
             self, provider, profile, id_token_claims=None
@@ -595,27 +806,39 @@ class Oauth2LoginMockTestCase(BaseTestGenerator):
         Ensure that when PKCE parameters are configured, they are passed
         to the OAuth client registration as part of client_kwargs, and that
         the default client_kwargs is correctly included.
+
+        The default verify value is the CA bundle from get_ca_file(),
+        falling back to True when there is none.
         """
 
-        with patch(
-            'pgadmin.authenticate.oauth2.OAuth.register'
-        ) as mock_register:
-            from pgadmin.authenticate.oauth2 import OAuth2Authentication
+        for ca_file, expected_verify in (
+            ('/path/to/ca-bundle.pem', '/path/to/ca-bundle.pem'),
+            (None, True),
+        ):
+            with patch(
+                'pgadmin.authenticate.oauth2.OAuth.register'
+            ) as mock_register, patch(
+                'pgadmin.authenticate.oauth2.get_ca_file',
+                return_value=ca_file
+            ):
+                from pgadmin.authenticate.oauth2 import \
+                    OAuth2Authentication
 
-            OAuth2Authentication()
+                OAuth2Authentication()
 
-            kwargs = self._get_register_kwargs(mock_register, 'keycloak-pkce')
-            client_kwargs = kwargs.get('client_kwargs', {})
+                kwargs = self._get_register_kwargs(
+                    mock_register, 'keycloak-pkce')
+                client_kwargs = kwargs.get('client_kwargs', {})
 
-            # Check that PKCE and default client_kwargs are included
-            self.assertEqual(
-                client_kwargs.get('code_challenge_method'), 'S256')
-            self.assertEqual(
-                client_kwargs.get('response_type'), 'code')
-            self.assertEqual(
-                client_kwargs.get('scope'), 'openid email profile')
-            self.assertEqual(
-                client_kwargs.get('verify'), True)
+                # Check that PKCE and default client_kwargs are included
+                self.assertEqual(
+                    client_kwargs.get('code_challenge_method'), 'S256')
+                self.assertEqual(
+                    client_kwargs.get('response_type'), 'code')
+                self.assertEqual(
+                    client_kwargs.get('scope'), 'openid email profile')
+                self.assertEqual(
+                    client_kwargs.get('verify'), expected_verify)
 
     def _test_public_client_pkce_registration(self):
         """Public clients without a secret must set token auth to none."""
@@ -738,6 +961,36 @@ class Oauth2LoginMockTestCase(BaseTestGenerator):
             profile = oauth.get_user_profile()
             self.assertEqual(profile.get('pgadmin_server_groups'),
                              ['Reporting'])
+            client.get.assert_called_once()
+
+    def _test_oidc_get_user_profile_role_claim_userinfo(self, provider):
+        """The ID token has the standard claims but not the role claim, so
+        userinfo must still be fetched."""
+        from pgadmin.authenticate.oauth2 import OAuth2Authentication
+
+        with self.app.test_request_context('/'):
+            oauth = OAuth2Authentication()
+            oauth.oauth2_current_client = provider
+
+            client = MagicMock()
+            client.authorize_access_token = MagicMock(return_value={
+                'access_token': 't',
+                'id_token': 'mock.jwt.token',
+                'token_type': 'Bearer',
+                'userinfo': {'email': 'oidc@example.com', 'sub': 'abc'}
+            })
+
+            resp = MagicMock()
+            resp.raise_for_status = MagicMock()
+            resp.json = MagicMock(return_value={
+                'email': 'oidc@example.com',
+                'groups': ['pgadmin-admins']
+            })
+            client.get = MagicMock(return_value=resp)
+
+            OAuth2Authentication.oauth2_clients[provider] = client
+            profile = oauth.get_user_profile()
+            self.assertEqual(profile.get('groups'), ['pgadmin-admins'])
             client.get.assert_called_once()
 
     def _test_oidc_get_user_profile_calls_userinfo(self, provider):
@@ -925,6 +1178,43 @@ class Oauth2LoginMockTestCase(BaseTestGenerator):
                 sess.get('oauth2_current_client'), provider,
                 "Expected session['oauth2_current_client']=%r" % provider)
 
+    def _test_oauth2_button_while_logged_in(self, provider):
+        """A user logged in internally who submits the OAuth2 button keeps
+        their auth_source_manager until the new login succeeds: setting it
+        to None broke every following request (#10733).
+        """
+        from pgadmin.authenticate.oauth2 import OAuth2Authentication
+
+        app_config.AUTHENTICATION_SOURCES = [INTERNAL, OAUTH2]
+        utils.login_tester_account(self.tester)
+        with self.tester.session_transaction() as sess:
+            asm_before = sess.get('auth_source_manager')
+        self.assertIsNotNone(asm_before)
+        self.assertEqual(asm_before.get('current_source'), INTERNAL)
+
+        def _fake_authenticate(self, _form):
+            self.oauth2_current_client = provider
+            return False, redirect('https://example.com/')
+
+        # Post the form directly: tester.login() would replace the session
+        # cookie with a fresh one when it generates a CSRF token, logging
+        # the user out. The CSRF header is sent from tester.csrf_token.
+        with patch.object(
+            OAuth2Authentication, 'authenticate', new=_fake_authenticate
+        ):
+            res = self.tester.post(
+                '/authenticate/login',
+                data=dict(oauth2_button=provider)
+            )
+        self.assertEqual(res.status_code, 302)
+        self.assertEqual(res.headers.get('Location'), 'https://example.com/')
+
+        with self.tester.session_transaction() as sess:
+            self.assertEqual(sess.get('auth_source_manager'), asm_before)
+
+        res = self.tester.get('/browser/')
+        self.assertEqual(res.status_code, 200)
+
     def _test_oauth2_callback_missing_provider_state(self):
         """OAuth2 callback must redirect gracefully when provider state is
         missing from the session (e.g., session expired between login and
@@ -968,6 +1258,51 @@ class Oauth2LoginMockTestCase(BaseTestGenerator):
             self.assertNotIn('oauth2_logout_url', sess)
             self.assertNotIn('oauth2_current_client', sess)
         self._assert_oauth2_session_not_logged_in()
+
+    def _test_concurrent_callbacks_keep_own_provider(self, provider_a,
+                                                     provider_b):
+        """Two OAuth2 callbacks for different providers in flight at once
+        must each use the provider stored in their own session (#10860).
+        Both callbacks wait for each other inside get_user_profile(), so
+        the second one has started before the first one carries on.
+        """
+        from flask import session
+        from pgadmin.authenticate.oauth2 import OAuth2Authentication
+
+        barrier = threading.Barrier(2, timeout=10)
+        seen = {}
+        errors = []
+
+        def _fake_get_user_profile(self):
+            expected = session['oauth2_current_client']
+            barrier.wait()
+            seen[expected] = self.oauth2_current_client
+            # No profile, so the login fails without creating a user.
+            return {}
+
+        def _callback(provider):
+            try:
+                client = self.app.test_client()
+                with client.session_transaction() as sess:
+                    sess['oauth2_current_client'] = provider
+                client.get('/oauth2/authorize', follow_redirects=False)
+            except Exception as e:
+                errors.append(e)
+
+        with patch.object(
+            OAuth2Authentication, 'get_user_profile',
+            new=_fake_get_user_profile
+        ):
+            threads = [threading.Thread(target=_callback, args=(p,))
+                       for p in (provider_a, provider_b)]
+            for t in threads:
+                t.start()
+            for t in threads:
+                t.join()
+
+        self.assertEqual(errors, [])
+        self.assertEqual(seen, {provider_a: provider_a,
+                                provider_b: provider_b})
 
     def _test_openid_scope_without_metadata_url_fails_fast(self):
         """'openid' in OAUTH2_SCOPE without OAUTH2_SERVER_METADATA_URL must

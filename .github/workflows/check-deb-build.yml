@@ -63,6 +63,7 @@ jobs:
           - { name: 'ubuntu-2204', image: 'ubuntu:22.04' }
           - { name: 'ubuntu-2404', image: 'ubuntu:24.04' }
           - { name: 'ubuntu-2604', image: 'ubuntu:26.04' }
+          - { name: 'ubuntu-2610', image: 'ubuntu:26.10' }
 
     container: ${{ matrix.image }}
 

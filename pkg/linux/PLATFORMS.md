@@ -2,14 +2,12 @@
 
 Debian, Ubuntu, Fedora and EL releases come and go several times a year, and
 each one is named in more places than is obvious: the build matrices, the
-staging and release workflows, the acceptance tests and the publishing wrapper
-on the servers all carry their own list. Missing one does not always fail
-loudly (a platform the wrapper does not know about is built, uploaded and then
-quietly left unindexed), so work through the whole of the relevant section
-below rather than stopping when CI goes green.
+staging and release workflows and the acceptance tests all carry their own
+list. Missing one does not always fail loudly, so work through the whole of
+the relevant section below rather than stopping when CI goes green.
 
 Architectures are a different change, and are not covered here; see the
-comments on the RPM tree in `.github/workflows/snapshot.yml`, `YUM_TARGETS` in
+comments on the RPM tree in `.github/workflows/snapshot.yml`, `YUM_ARCHES` in
 `pkg/publish/pga-publish` and `Architectures` in `pkg/publish/aptftp.conf`.
 
 ## Where platforms are named
@@ -21,8 +19,7 @@ comments on the RPM tree in `.github/workflows/snapshot.yml`, `YUM_TARGETS` in
 | `.github/workflows/snapshot.yml` | `codename_for()`, mapping DEB build names to codenames; the `case` mapping RPM build names to repository trees | `ubuntu-2604` to `resolute`; `el-10` to `redhat/rhel-10` |
 | `.github/workflows/release-candidate.yml` | The same two mappings, duplicated | as above |
 | `.github/workflows/acceptance-test.yml` | The install test matrices, which add the published repositories and install from them | `resolute`; `rhel-10`, `fedora-44` |
-| `.github/workflows/promote-release.yml` | The `rebuild-apt` and `rebuild-yum` calls in "Publish the packages" | `resolute`; `redhat rhel 10 x86_64` |
-| `pkg/publish/pga-publish` | `APT_CODENAMES` and `YUM_TARGETS`, which decide what the servers create, index and promote | as `promote-release.yml` |
+| `.github/workflows/snapshot.yml`, again | The trees "Wait for the snapshot to reach the mirrors" polls for | `resolute`; `fedora/fedora-44` |
 
 These do not need changing for a new release of an existing distribution:
 
@@ -30,6 +27,11 @@ These do not need changing for a new release of an existing distribution:
   `$releasever` rather than naming versions.
 * The repository READMEs, whose platform tables `install-repo-readme.py`
   derives from the trees on disk and the archive bucket.
+* `pkg/publish/pga-publish` and `promote-release.yml`. The wrapper indexes,
+  fetches and rebuilds whichever trees the upload brought, so long as a
+  codename is lower-case letters and a YUM tree is `rhel` or `fedora` with a
+  numeric version and an architecture in `YUM_ARCHES`; `packages-fetch`
+  reports the trees it copied, and promotion rebuilds those.
 * The DEB and RPM build scripts, unless the new release needs something
   different; see 'Version-specific code' below.
 
@@ -68,26 +70,12 @@ matrix leg before merging by dispatching `check-deb-build.yml` or
    the assemble job with `Unknown Debian build name`; an RPM name that is not
    `el-*` or `fedora-*` fails with `Unknown RPM build name`.
 3. Add the platform to both matrices in `acceptance-test.yml`.
-4. Add the `rebuild-apt` codename, or the `rebuild-yum` line, to "Publish the
-   packages" in `promote-release.yml`.
-5. Add the codename to `APT_CODENAMES`, or the tuple to `YUM_TARGETS`, in
-   `pkg/publish/pga-publish`. The wrapper refuses to index anything not in
-   these tables, and the snapshot and staging indexers only look for the trees
-   they name, so without this the new packages are uploaded but never indexed,
-   and `packages-fetch` never carries them into the live repository.
+4. Add the tree to the mirror poll in "Wait for the snapshot to reach the
+   mirrors" in `snapshot.yml`.
 
 If the build needs a platform-specific change (a package renamed, a new
 AppArmor rule, a different Python), make it in the same pull request, so that
 the new matrix leg proves it.
-
-### On the servers
-
-`pga-publish` and the scripts beside it are installed by hand on both the
-staging and the download servers, as described under "Installing" in
-`pkg/publish/README.md`. Reinstall them on both once the pull request is
-merged, and before the next snapshot, since the snapshot and release candidate
-workflows build the new platform from then on and the servers will skip what
-their installed copy of the tables does not name.
 
 ### Proving it
 
@@ -101,16 +89,10 @@ their installed copy of the tables does not name.
 
 ### The first release that carries it
 
-`rebuild-readme` builds the production README's history from the archive
-bucket, and exits with `<platform> is published but absent from the archive`
-when a platform in the live tree has never been copied there. Promotion runs
-`rebuild-readme` in "Publish the packages", before `sync-s3` copies the
-release to the archive in "Update the website", so the first promotion after
-adding a platform fails at that point, with the packages already live but the
-website not updated. Until that ordering is changed, expect it: run
-`pga-publish sync-s3` by hand on the download server, then rerun
-`pga-publish rebuild-readme` for the affected kind and finish the website
-steps.
+Nothing extra is needed. `rebuild-readme` runs during promotion, before
+`sync-s3` copies the release to the archive bucket, so it takes each
+platform's history from the archive and the live tree together, and a new
+platform is listed with the release that first carried it.
 
 ### Elsewhere
 
@@ -127,16 +109,10 @@ archive bucket keeps them after that, since `sync-s3` never deletes.
 
 ### In this repository
 
-Reverse steps 1 to 5 of adding a platform, in a single pull request: the
-matrix leg, both mappings, both acceptance test entries, the promotion
-`rebuild-*` line and the wrapper table entry. Then remove any version-specific
-code that only existed for that platform (see below).
-
-Keep the steps together. A platform removed from the wrapper tables but still
-in the build matrices is built and uploaded, then silently left out of the
-indices and the promotion.
-
-Reinstall the wrapper on both servers once it is merged, as when adding one.
+Reverse steps 1 to 4 of adding a platform, in a single pull request: the
+matrix leg, both mappings, the acceptance test entry and the mirror poll. Then
+remove any version-specific code that only existed for that platform (see
+below).
 
 ### On the download server
 

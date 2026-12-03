@@ -15,6 +15,7 @@ from regression import parent_node_dict
 from pgadmin.utils import server_utils, does_utility_exist
 from pgadmin.browser.server_groups.servers.databases.tests import utils as \
     database_utils
+from psycopg.conninfo import conninfo_to_dict
 from unittest.mock import patch, MagicMock
 
 from config import PG_DEFAULT_DRIVER
@@ -485,6 +486,71 @@ class MaintenanceCreateJobTest(BaseTestGenerator):
              server_min_version=160000,
              message='ANALYZE BUFFER_USAGE_LIMIT is not supported by '
                      'EPAS/PG server less than 16.0'
+         )),
+        ('When maintaining object with VACUUM ONLY on table',
+         dict(
+             class_params=dict(
+                 sid=1,
+                 name='test_maintenance_server',
+                 port=5444,
+                 host='localhost',
+                 username='postgres'
+             ),
+             params=dict(
+                 database='postgres',
+                 op='VACUUM',
+                 schema='my_schema',
+                 table='my_table',
+                 only=True,
+                 verbose=True
+             ),
+             url=MAINTENANCE_URL,
+             expected_cmd_opts=['VACUUM (VERBOSE) ONLY my_schema.my_table;\n'],
+             server_min_version=180000,
+             message='VACUUM ONLY is not supported by EPAS/PG server '
+                     'less than 18.0'
+         )),
+        ('When maintaining object with ANALYZE ONLY on table',
+         dict(
+             class_params=dict(
+                 sid=1,
+                 name='test_maintenance_server',
+                 port=5444,
+                 host='localhost',
+                 username='postgres'
+             ),
+             params=dict(
+                 database='postgres',
+                 op='ANALYZE',
+                 schema='my_schema',
+                 table='my_table',
+                 only=True,
+                 verbose=True
+             ),
+             url=MAINTENANCE_URL,
+             expected_cmd_opts=['ANALYZE (VERBOSE) ONLY '
+                                'my_schema.my_table;\n'],
+             server_min_version=180000,
+             message='ANALYZE ONLY is not supported by EPAS/PG server '
+                     'less than 18.0'
+         )),
+        ('When maintaining database with ONLY, it is ignored',
+         dict(
+             class_params=dict(
+                 sid=1,
+                 name='test_maintenance_server',
+                 port=5444,
+                 host='localhost',
+                 username='postgres'
+             ),
+             params=dict(
+                 database='postgres',
+                 op='VACUUM',
+                 only=True,
+                 verbose=True
+             ),
+             url=MAINTENANCE_URL,
+             expected_cmd_opts=['VACUUM (VERBOSE);\n'],
          )),
         ('When maintenance the object with the REINDEX SYSTEM',
          dict(
@@ -972,5 +1038,10 @@ class MaintenanceCreateJobTest(BaseTestGenerator):
         if getattr(self, 'expected_dbname', None):
             _args = batch_process_mock.call_args_list[0][1]['args']
             self.assertIn('--dbname', _args)
-            self.assertEqual(_args[_args.index('--dbname') + 1],
-                             self.expected_dbname)
+            # In server mode the client credential files follow the
+            # database in the string; see utility_conninfo().
+            self.assertEqual(
+                {k: v for k, v in conninfo_to_dict(
+                    _args[_args.index('--dbname') + 1]).items()
+                 if k not in ('passfile', 'sslcert', 'sslkey')},
+                conninfo_to_dict(self.expected_dbname))

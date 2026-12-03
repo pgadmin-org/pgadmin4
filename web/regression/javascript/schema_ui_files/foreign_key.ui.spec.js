@@ -179,6 +179,102 @@ describe('ForeignKeySchema', ()=>{
 
   });
 
+  it.each([false, true])('table column addition preserves mappings and header (initialized: %s)', (initialized)=>{
+    schemaObj.top = new TableSchema({}, null);
+    let state = {oid: 140391, columns: [
+      {local_column: 'id', references: 180191, referenced: 'rid'},
+      {local_column: 'other', references: 180191, referenced: 'other_id'},
+    ]};
+    let original = _.cloneDeep(state);
+    if(initialized) {
+      schemaObj.fkHeaderSchema.state = {
+        initData: {references: 180191, _disable_references: false},
+        data: {references: 190191},
+      };
+    }
+    let headerState = _.cloneDeep(schemaObj.fkHeaderSchema.state);
+
+    expect(getFieldDepChange(schemaObj, 'columns')(state, ['columns'], null, {
+      type: SCHEMA_STATE_ACTIONS.ADD_ROW,
+      path: ['columns'],
+    })).toEqual({columns: original.columns});
+    expect(state).toEqual(original);
+    expect(schemaObj.fkHeaderSchema.state).toEqual(headerState);
+  });
+
+  it.each([false, true])('mapping addition captures the reference and locks the header (in table: %s)', (inTable)=>{
+    if(inTable) {
+      schemaObj.top = new TableSchema({}, null);
+    }
+    schemaObj.fkHeaderSchema.state = {
+      initData: {references: null, _disable_references: false},
+      data: {references: 180191},
+    };
+    let state = {columns: [{local_column: 'id', referenced: 'rid'}]};
+    let path = inTable ? ['foreign_key', 0, 'columns'] : ['columns'];
+
+    expect(getFieldDepChange(schemaObj, 'columns')(state, path, null, {
+      type: SCHEMA_STATE_ACTIONS.ADD_ROW,
+      path,
+    })).toEqual({columns: state.columns});
+    expect(schemaObj.fkHeaderSchema.origData).toEqual({
+      references: 180191, _disable_references: true,
+    });
+  });
+
+  it('a foreign key that is not enforced cannot be validated', ()=>{
+    let field = _.find(schemaObj.fields, (f)=>f.id=='convalidated');
+
+    expect(field.depChange({conenforced: false, convalidated: true})).toEqual({
+      convalidated: false,
+    });
+    expect(field.depChange({conenforced: true})).toBeUndefined();
+    expect(field.readonly({conenforced: false})).toBe(true);
+    expect(field.readonly({conenforced: true})).toBe(false);
+  });
+
+  it('enforcing an existing foreign key again restores its validation', ()=>{
+    let field = _.find(schemaObj.fields, (f)=>f.id=='convalidated');
+
+    schemaObj.state = {initData: {oid: 1234, conenforced: true, convalidated: true}};
+    expect(field.depChange({oid: 1234, conenforced: true, convalidated: false}))
+      .toEqual({convalidated: true});
+    expect(field.readonly({oid: 1234, conenforced: true})).toBe(true);
+
+    schemaObj.state = {initData: {oid: 1234, conenforced: true, convalidated: false}};
+    expect(field.depChange({oid: 1234, conenforced: true, convalidated: false}))
+      .toEqual({convalidated: false});
+    expect(field.readonly({oid: 1234, conenforced: true})).toBe(false);
+  });
+
+  it('enforcing a foreign key that was not enforced validates it', ()=>{
+    let field = _.find(schemaObj.fields, (f)=>f.id=='convalidated');
+
+    schemaObj.state = {initData: {oid: 1234, conenforced: false, convalidated: false}};
+    expect(field.depChange({oid: 1234, conenforced: true, convalidated: false}))
+      .toEqual({convalidated: true});
+    expect(field.readonly({oid: 1234, conenforced: true})).toBe(true);
+  });
+
+  it('a foreign key using PERIOD only allows NO ACTION', ()=>{
+    for(const id of ['confupdtype', 'confdeltype']) {
+      let field = _.find(schemaObj.fields, (f)=>f.id==id);
+      expect(field.depChange({conperiod: true})).toEqual({[id]: 'a'});
+      expect(field.depChange({conperiod: false})).toBeUndefined();
+      expect(field.readonly({conperiod: true})).toBe(true);
+      expect(field.readonly({conperiod: false})).toBeFalsy();
+    }
+  });
+
+  it('table column addition is a no-op for a removed foreign key', ()=>{
+    schemaObj.top = new TableSchema({}, null);
+    expect(getFieldDepChange(schemaObj, 'columns')(undefined, ['columns'], null, {
+      type: SCHEMA_STATE_ACTIONS.ADD_ROW,
+      path: ['columns'],
+    })).toBeUndefined();
+    expect(schemaObj.fkHeaderSchema.state).toBeNull();
+  });
+
   it('columns formatter', ()=>{
     let formatter = _.find(schemaObj.fields, (f)=>f.id=='columns').cell().controlProps.formatter;
     expect(formatter.fromRaw([{
@@ -199,6 +295,13 @@ describe('ForeignKeySchema', ()=>{
     expect(setError).toHaveBeenCalledWith('coveringindex', 'Please specify covering index name.');
 
     state.coveringindex = 'asdas';
+    expect(schemaObj.validate(state, setError)).toBe(false);
+
+    state.conperiod = true;
+    expect(schemaObj.validate(state, setError)).toBe(true);
+    expect(setError).toHaveBeenCalledWith('columns', 'A foreign key using PERIOD needs at least two columns.');
+
+    state.columns = ['id', 'valid_at'];
     expect(schemaObj.validate(state, setError)).toBe(false);
   });
 });

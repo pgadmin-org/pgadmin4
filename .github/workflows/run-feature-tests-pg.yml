@@ -35,12 +35,15 @@ concurrency:
   group: '${{ github.workflow }} @ ${{ github.event.pull_request.head.label || github.head_ref || github.ref }}'
   cancel-in-progress: true
 
+permissions:
+  contents: read
+
 jobs:
   run-feature-tests-pg:
     strategy:
       fail-fast: false
       matrix:
-        pgver: [14, 15, 16, 17, 18]
+        pgver: [15, 16, 17, 18, 19]
 
     runs-on: ubuntu-22.04
 

@@ -10,19 +10,31 @@
 """
 Implementation of ServerManager
 """
-import os
 import datetime
+import os
+import threading
 import config
 import logging
+import threading
+import warnings
+from contextlib import contextmanager
 from flask import current_app, session
 from flask_security import current_user
 from flask_babel import gettext
 from werkzeug.exceptions import InternalServerError
 
 from pgadmin.utils import get_complete_file_path, \
-    connection_param_bool_to_int
-from pgadmin.utils.crypto import decrypt
+    connection_param_bool_to_int, is_valid_connection_param_key, \
+    client_files_isolated, isolate_client_credential_files, \
+    check_connection_params_allowed, service_sets_password
+from pgadmin.utils.crypto import decrypt, DECRYPT_ERRORS
+from pgadmin.utils.pg_oauth2 import OAuthTokenError
+from pgadmin.utils.auth_method import AUTH_METHOD_PASSWORD
+from pgadmin.utils.token_auth import get_token_auth_method, \
+    utility_password
 from pgadmin.utils.master_password import process_masterpass_disabled
+from pgadmin.utils.locker import KerberosNotAllowed, \
+    apply_kerberos_conn_params, check_kerberos_conn_params_unchanged
 from .connection import Connection
 from pgadmin.model import Server, User
 from pgadmin.utils.exception import ConnectionLost, SSHTunnelConnectionLost,\
@@ -30,13 +42,31 @@ from pgadmin.utils.exception import ConnectionLost, SSHTunnelConnectionLost,\
 from pgadmin.utils.master_password import get_crypt_key
 from pgadmin.utils.exception import ObjectGone
 from pgadmin.utils.passexec import build_passexec
-from psycopg.conninfo import make_conninfo
+from psycopg.conninfo import make_conninfo, conninfo_to_dict
 
 if config.SUPPORT_SSH_TUNNEL:
-    from sshtunnel import SSHTunnelForwarder, BaseSSHTunnelForwarderError
+    # sshtunnel (all released 0.x versions) contains `return` inside a
+    # `finally` block in parse_ssh_config(). Python 3.14+ emits a
+    # SyntaxWarning for it at compile time, which pgAdmin logs on every
+    # startup. Silence only that exact warning, only for this import; the
+    # code itself is third-party and cannot be changed here.
+    with warnings.catch_warnings():
+        warnings.filterwarnings(
+            'ignore',
+            message=r"'return' in a 'finally' block",
+            category=SyntaxWarning)
+        from sshtunnel import SSHTunnelForwarder, \
+            BaseSSHTunnelForwarderError
 
 CONN_STRING = 'CONN:{0}'
 DB_STRING = 'DB:{0}'
+
+
+# ids of the managers that this thread is releasing on behalf of another
+# session; see ServerManager.releasing_for_other_session(). It is per
+# thread because a manager is shared by the requests of its own session
+# and by any other request's idle-session sweep.
+_other_session_releases = threading.local()
 
 
 class ServerManager(object):
@@ -46,7 +76,25 @@ class ServerManager(object):
     This class contains the information about the given server.
     And, acts as connection manager for that particular session.
     """
+    # How the server is authenticated; ServerManager.update() sets it.
+    auth_method = AUTH_METHOD_PASSWORD
     _INFORMATION_MSG = gettext("Information is not available.")
+
+    def __new__(cls, *args, **kwargs):
+        manager = super().__new__(cls)
+        # Held by update() while it changes the settings, and by a token
+        # connection while it checks them and builds its connection
+        # string, so the string names the destination that was checked.
+        # It is made here, not in __init__(), so that a manager made
+        # without __init__() has it as well. Nothing else is locked while
+        # it is held.
+        manager.settings_lock = threading.Lock()
+        # Counts the update() calls, each of which releases every
+        # connection it finds published and marks every connection of its
+        # map superseded, so a connection opened while one ran is not
+        # published (see Connection._publish_unless_superseded).
+        manager.settings_generation = 0
+        return manager
 
     def __init__(self, server):
         self.connections = dict()
@@ -65,69 +113,85 @@ class ServerManager(object):
         assert (server is not None)
         assert (isinstance(server, Server))
 
-        self.ver = None
-        self.sversion = None
-        self.server_type = None
-        self.server_cls = None
-        self.password = None
-        self.tunnel_password = None
-
-        self.sid = server.id
-        self.host = server.host
-        self.port = server.port
-        self.db = server.maintenance_db
-        self.shared = server.shared
-        self.did = None
-        self.user = server.username
-        self.password = server.password
-        self.role = server.role
-        self.pinged = datetime.datetime.now()
-        self.db_info = dict()
-        self.server_types = None
-        self.db_res = server.db_res
-        self.db_res_type = server.db_res_type
-        self.name = server.name
-        self.passexec = build_passexec(server)
-        self.service = server.service
-
-        if config.SUPPORT_SSH_TUNNEL:
-            self.use_ssh_tunnel = server.use_ssh_tunnel
-            self.tunnel_host = server.tunnel_host
-            self.tunnel_port = \
-                22 if server.tunnel_port is None else server.tunnel_port
-            self.tunnel_username = server.tunnel_username
-            self.tunnel_authentication = 0 \
-                if server.tunnel_authentication is None \
-                else server.tunnel_authentication
-            self.tunnel_identity_file = server.tunnel_identity_file
-            self.tunnel_prompt_password = server.tunnel_prompt_password
-            self.tunnel_password = server.tunnel_password
-            self.tunnel_keep_alive = server.tunnel_keep_alive
-        else:
-            self.use_ssh_tunnel = 0
-            self.tunnel_host = None
-            self.tunnel_port = 22
-            self.tunnel_username = None
-            self.tunnel_authentication = None
-            self.tunnel_identity_file = None
-            self.tunnel_prompt_password = 0
+        with self.settings_lock:
+            self.settings_generation += 1
+            self.ver = None
+            self.sversion = None
+            self.server_type = None
+            self.server_cls = None
+            self.password = None
             self.tunnel_password = None
-            self.tunnel_keep_alive = 0
+            self.saved_tunnel_password_discarded = False
+            self.saved_password_discarded = False
 
-        self.kerberos_conn = server.kerberos_conn
-        self.gss_authenticated = False
-        self.gss_encrypted = False
-        self.connection_params = server.connection_params
-        self.create_connection_string(self.db, self.user)
-        self.prepare_threshold = server.prepare_threshold
-        self.post_connection_sql = server.post_connection_sql
+            self.sid = server.id
+            self.host = server.host
+            self.port = server.port
+            self.db = server.maintenance_db
+            self.shared = server.shared
+            self.did = None
+            self.user = server.username
+            self.password = server.password
+            self.role = server.role
+            self.pinged = datetime.datetime.now()
+            self.db_info = dict()
+            self.server_types = None
+            self.db_res = server.db_res
+            self.db_res_type = server.db_res_type
+            self.name = server.name
+            self.passexec = build_passexec(server)
+            self.service = server.service
 
-        for con in self.connections:
-            self.connections[con]._release()
+            if config.SUPPORT_SSH_TUNNEL:
+                self.use_ssh_tunnel = server.use_ssh_tunnel
+                self.tunnel_host = server.tunnel_host
+                self.tunnel_port = \
+                    22 if server.tunnel_port is None else server.tunnel_port
+                self.tunnel_username = server.tunnel_username
+                self.tunnel_authentication = 0 \
+                    if server.tunnel_authentication is None \
+                    else server.tunnel_authentication
+                self.tunnel_identity_file = server.tunnel_identity_file
+                self.tunnel_prompt_password = server.tunnel_prompt_password
+                self.tunnel_password = server.tunnel_password
+                self.tunnel_keep_alive = server.tunnel_keep_alive
+            else:
+                self.use_ssh_tunnel = 0
+                self.tunnel_host = None
+                self.tunnel_port = 22
+                self.tunnel_username = None
+                self.tunnel_authentication = None
+                self.tunnel_identity_file = None
+                self.tunnel_prompt_password = 0
+                self.tunnel_password = None
+                self.tunnel_keep_alive = 0
+
+            self.kerberos_conn = server.kerberos_conn
+            self.auth_method = server.auth_method or AUTH_METHOD_PASSWORD
+            self.gss_authenticated = False
+            self.gss_encrypted = False
+            self.connection_params = server.connection_params
+            try:
+                self.create_connection_string(self.db, self.user)
+            except PermissionError:
+                # A file path that escapes the user's storage directory, or a
+                # connection parameter whose key is not a libpq keyword, is
+                # reported when a connection is attempted; it must not stop the
+                # server being listed, or edited to correct the value.
+                pass
+            self.prepare_threshold = server.prepare_threshold
+            self.post_connection_sql = server.post_connection_sql
+            # Taken from the map while the lock is held, so a connection
+            # registered or opened while they are released is either in
+            # the new map or superseded, never published outside it.
+            released, self.connections = self.connections, dict()
+            for con in released.values():
+                con.superseded = True
+
+        for con in released.values():
+            con._release()
 
         self.update_session()
-
-        self.connections = dict()
 
     def _set_password(self, res):
         """
@@ -166,6 +230,7 @@ class ServerManager(object):
         res['user'] = self.user
         res['service'] = self.service
         res['tunnel_host'] = self.tunnel_host
+        res['auth_method'] = self.auth_method
         res['pga_user'] = self.pga_user
 
         self._set_password(res)
@@ -212,6 +277,14 @@ class ServerManager(object):
             return int(int(self.sversion / 100) / 100)
         raise InternalServerError(self._INFORMATION_MSG)
 
+    def has_live_connection(self):
+        """
+        Whether any connection of this server is open: the Object
+        Explorer's, or one of a Query Tool or View/Edit Data tab.
+        """
+        return any(conn.connected()
+                   for conn in list(self.connections.values()))
+
     def connection(self, **kwargs):
         database = kwargs.get('database', None)
         conn_id = kwargs.get('conn_id', None)
@@ -220,10 +293,18 @@ class ServerManager(object):
         async_ = kwargs.get('async_', None)
         use_binary_placeholder = kwargs.get('use_binary_placeholder', False)
         array_to_string = kwargs.get('array_to_string', False)
+        # The database is chosen from the settings of this generation; an
+        # update() before the connection is registered chooses again.
+        with self.settings_lock:
+            generation = self.settings_generation
+        # What this call found out about the database, kept until it is
+        # known that no update() ran since; update() resets db_info.
+        rename_db = False
+        found_db = None
 
         if database is not None:
             if did is not None and did in self.db_info:
-                self.db_info[did]['datname'] = database
+                rename_db = True
         else:
             conn_str = CONN_STRING.format(conn_id)
             if did is None:
@@ -252,11 +333,10 @@ FROM
 WHERE db.oid = {0}""".format(did))
 
                         if status and len(res['rows']) > 0:
-                            for row in res['rows']:
-                                self.db_info[did] = row
-                                database = self.db_info[did]['datname']
+                            found_db = res['rows'][-1]
+                            database = found_db['datname']
 
-                        if did not in self.db_info:
+                        if found_db is None:
                             raise ObjectGone(gettext(
                                 "Could not find the specified database."
                             ))
@@ -278,21 +358,32 @@ WHERE db.oid = {0}""".format(did))
 
         self.pinged = datetime.datetime.now()
 
-        if my_id in self.connections:
-            return self.connections[my_id]
-        else:
+        conn = None
+        if my_id not in self.connections:
             if async_ is None:
                 async_ = 1 if conn_id is not None else 0
             else:
                 async_ = 1 if async_ is True else 0
-            self.connections[my_id] = Connection(
+            conn = Connection(
                 self, my_id, database, auto_reconnect=auto_reconnect,
                 async_=async_,
                 use_binary_placeholder=use_binary_placeholder,
                 array_to_string=array_to_string
             )
 
-            return self.connections[my_id]
+        with self.settings_lock:
+            if self.settings_generation == generation:
+                if rename_db and did in self.db_info:
+                    self.db_info[did]['datname'] = database
+                if found_db is not None:
+                    self.db_info[did] = found_db
+                if conn is not None:
+                    self.connections.setdefault(my_id, conn)
+                if my_id in self.connections:
+                    return self.connections[my_id]
+        # An update() ran since the database was chosen, or the connection
+        # found was released since; choose again.
+        return self.connection(**kwargs)
 
     @staticmethod
     def _get_password_to_conn(data, masterpass_processed):
@@ -483,45 +574,62 @@ WHERE db.oid = {0}""".format(did))
         if is_return:
             return return_value
 
+        # As in update(), a connection is taken from the map and marked
+        # superseded under the settings lock, so one that is being opened
+        # is not published once it is gone, and is released outside it.
         if my_id is not None:
-            if my_id in self.connections:
-                self.connections[my_id]._release()
-                del self.connections[my_id]
-                if did is not None:
-                    del self.db_info[did]
-
-                if len(self.connections) == 0:
-                    self.ver = None
-                    self.sversion = None
-                    self.server_type = None
-                    self.server_cls = None
-                    self.password = None
-
-                self.update_session()
-
-                return True
-            else:
+            with self.settings_lock:
+                conn = self.connections.pop(my_id, None)
+                if conn is not None:
+                    conn.superseded = True
+                    if did is not None:
+                        self.db_info.pop(did, None)
+                    if len(self.connections) == 0:
+                        self._forget_server_info()
+            if conn is None:
                 return False
 
-        for con_key in list(self.connections.keys()):
-            conn = self.connections[con_key]
-            # Cancel the ongoing transaction before closing the connection
-            # as it may hang forever
-            if conn.connected() and conn.conn_id is not None and \
-               conn.conn_id.startswith('CONN:'):
-                conn.cancel_transaction(conn.conn_id[5:])
             conn._release()
+            self.update_session()
 
-        self.connections = dict()
+            return True
+
+        # Cancel the ongoing transactions before closing the connections
+        # as they may hang forever. cancel_transaction() finds its
+        # connection in the map, so this comes before they are taken out.
+        # A failure here, or while closing, must not stop the remaining
+        # connections from being released.
+        for conn in list(self.connections.values()):
+            try:
+                if conn.connected() and conn.conn_id is not None and \
+                   conn.conn_id.startswith('CONN:'):
+                    conn.cancel_transaction(conn.conn_id[5:])
+            except Exception as e:
+                current_app.logger.exception(e)
+
+        with self.settings_lock:
+            released, self.connections = self.connections, dict()
+            for conn in released.values():
+                conn.superseded = True
+            self._forget_server_info()
+
+        for conn in released.values():
+            try:
+                conn._release()
+            except Exception as e:
+                current_app.logger.exception(e)
+
+        self.update_session()
+
+        return True
+
+    def _forget_server_info(self):
+        """Forget what the released connections told about the server."""
         self.ver = None
         self.sversion = None
         self.server_type = None
         self.server_cls = None
         self.password = None
-
-        self.update_session()
-
-        return True
 
     def _update_password(self, passwd):
         self.password = passwd
@@ -530,7 +638,26 @@ WHERE db.oid = {0}""".format(did))
             if conn.conn is not None or conn.wasConnected is True:
                 conn.password = passwd
 
+    @contextmanager
+    def releasing_for_other_session(self):
+        """
+        Used by Driver.gc_timeout() whilst it releases this manager during
+        another session's request. The Flask session then belongs to that
+        request rather than to the session that owns this manager, so
+        update_session() must not write to it, or it would overwrite or
+        drop that user's own saved state for a server with the same id.
+        """
+        ids = _other_session_releases.__dict__.setdefault('ids', set())
+        ids.add(id(self))
+        try:
+            yield
+        finally:
+            ids.discard(id(self))
+
     def update_session(self):
+        if id(self) in getattr(_other_session_releases, 'ids', ()):
+            return
+
         managers = session['__pgsql_server_managers'] \
             if '__pgsql_server_managers' in session else dict()
         updated_mgr = self.as_dict()
@@ -554,16 +681,67 @@ WHERE db.oid = {0}""".format(did))
 
         return None
 
-    def export_password_env(self, env):
+    def export_password_env(self, env, name='PGPASSWORD'):
+        """
+        Put the server's password, if it has one, into env[name], where env
+        is the environment being built for a child process.
+
+        It must never go into os.environ: pgAdmin's own environment is
+        shared by every user's requests and copied into every process it
+        starts, so a password left there would be handed to other users'
+        utilities and psql sessions, and read by libpq for their
+        connections.
+
+        A server with a token method has no password: a utility gets a new
+        token, when the method delivers it as the password (see
+        utility_password()). That needs the user's pgAdmin login, so it
+        raises OAuthTokenError when the token cannot be obtained.
+
+        Returns:
+            False and an error message if the password cannot be
+            decrypted, otherwise None
+        """
+        method = get_token_auth_method(self.auth_method)
+        if method:
+            # libpq takes the service's password over the token in env, so
+            # refuse before a token is requested.
+            if method.delivery.utility_password and \
+                    service_sets_password(self.service):
+                raise OAuthTokenError(gettext(
+                    'The service "{0}" sets a password, or is not in a '
+                    'service file pgAdmin can check, and the utility would '
+                    'use its password instead of the access token. Ask the '
+                    'pgAdmin administrator to remove the password from the '
+                    'service, or to set PGSYSCONFDIR to the directory of '
+                    'its service file, or clear the service in the '
+                    'server\'s properties.'
+                ).format(self.service))
+            token = utility_password(
+                self.auth_method, self.connection_params, self.host)
+            if token:
+                env[str(name)] = token
+            return None
+
         if self.password:
             crypt_key_present, crypt_key = get_crypt_key()
             if not crypt_key_present:
                 return False, crypt_key
-            password = decrypt(self.password, crypt_key).decode()
-            os.environ[str(env)] = password
+            try:
+                password = decrypt(self.password, crypt_key).decode()
+            except DECRYPT_ERRORS as e:
+                current_app.logger.warning(
+                    'Ignoring the saved password of the server (#{0}) as it '
+                    'could not be decrypted. Error: {1}'.format(
+                        self.sid, str(e)),
+                    exc_info=True
+                )
+                # Fall back to passexec, as when no password is saved.
+                if self.passexec:
+                    env[str(name)] = self.passexec.get()
+                return
+            env[str(name)] = password
         elif self.passexec:
-            password = self.passexec.get()
-            os.environ[str(env)] = password
+            env[str(name)] = self.passexec.get()
 
     def create_ssh_tunnel(self, tunnel_password):
         """
@@ -587,10 +765,19 @@ WHERE db.oid = {0}""".format(did))
                 # password is in bytes, for python3 we need it in string
                 if isinstance(tunnel_password, bytes):
                     tunnel_password = tunnel_password.decode()
-            except Exception as e:
-                current_app.logger.exception(e)
-                return False, gettext("Failed to decrypt the SSH tunnel "
-                                      "password.\nError: {0}").format(str(e))
+            except DECRYPT_ERRORS as e:
+                # Same treatment as the server password: discard the
+                # undecryptable password and carry on, so that the user is
+                # prompted for it again when the tunnel fails to authenticate.
+                current_app.logger.warning(
+                    'Ignoring the saved SSH tunnel password of the server '
+                    '(#{0}) as it could not be decrypted. Error: {1}'.format(
+                        self.sid, str(e)),
+                    exc_info=True
+                )
+                self.tunnel_password = None
+                self.saved_tunnel_password_discarded = True
+                tunnel_password = None
 
         try:
             # If authentication method is 1 then it uses identity file
@@ -601,40 +788,68 @@ WHERE db.oid = {0}""".format(did))
                 ssh_logger.setLevel(logging.DEBUG)
                 for h in current_app.logger.handlers:
                     ssh_logger.addHandler(h)
-            # Keep sshtunnel away from the agent whenever the user has
-            # configured a credential of their own (#9814). The identity file
-            # check uses the configured path, not the resolved one, so a
-            # missing key file is reported as a failure rather than silently
-            # authenticating with some other key from the agent. With no
-            # identity file or password configured the agent stays enabled,
-            # preserving the previous behaviour for anyone relying on
-            # "Prompt for Password?" or on the agent itself.
+            # In desktop mode the account pgAdmin runs as is the user, so
+            # sshtunnel keeps its defaults: the keys in ~/.ssh, ~/.ssh/config
+            # and the ssh-agent are all available, and the agent is only
+            # kept away when the user configured a credential of their own
+            # (#9814). In server mode that account is shared by every pgAdmin
+            # user, so none of its ambient credentials may be used: the
+            # tunnel authenticates only with the password or the identity
+            # file (inside the user's storage directory) the user supplied.
+            # Do not read ~/.ssh/id_*, ~/.ssh/config (IdentityFile, User,
+            # HostName, ProxyCommand) or the agent, and report a missing
+            # identity file as a failure instead of falling back to them.
+            server_mode = config.SERVER_MODE and \
+                not getattr(current_app, 'PGADMIN_RUNTIME', False)
+            isolation = {}
+            if server_mode:
+                isolation = dict(
+                    host_pkey_directories=[],
+                    ssh_config_file=os.devnull,
+                    allow_agent=False
+                )
+
             if self.tunnel_authentication == 1:
-                tunnel_identity_file = get_complete_file_path(
-                    self.tunnel_identity_file)
+                try:
+                    tunnel_identity_file = get_complete_file_path(
+                        self.tunnel_identity_file)
+                except PermissionError as e:
+                    return False, str(e)
+                if server_mode and tunnel_identity_file is None:
+                    return False, gettext(
+                        "The SSH tunnel identity file \"{0}\" could not be "
+                        "found. Specify an identity file located in your "
+                        "storage directory.").format(
+                            self.tunnel_identity_file or '')
+                if not server_mode:
+                    isolation = dict(
+                        allow_agent=not self.tunnel_identity_file)
                 self.tunnel_object = SSHTunnelForwarder(
                     (self.tunnel_host, int(self.tunnel_port)),
                     ssh_username=self.tunnel_username,
                     ssh_pkey=tunnel_identity_file,
                     ssh_private_key_password=tunnel_password,
-                    allow_agent=not self.tunnel_identity_file,
                     remote_bind_address=(self.host, self.port),
                     logger=ssh_logger,
-                    set_keepalive=int(self.tunnel_keep_alive)
+                    set_keepalive=int(self.tunnel_keep_alive),
+                    **isolation
                 )
             else:
+                if not server_mode:
+                    isolation = dict(allow_agent=not tunnel_password)
                 self.tunnel_object = SSHTunnelForwarder(
                     (self.tunnel_host, int(self.tunnel_port)),
                     ssh_username=self.tunnel_username,
                     ssh_password=tunnel_password,
-                    allow_agent=not tunnel_password,
                     remote_bind_address=(self.host, self.port),
                     logger=ssh_logger,
-                    set_keepalive=int(self.tunnel_keep_alive)
+                    set_keepalive=int(self.tunnel_keep_alive),
+                    **isolation
                 )
             # flag tunnel threads in daemon mode to fix hang issue.
             self.tunnel_object.daemon_forward_servers = True
             self.tunnel_object.start()
+            self.saved_tunnel_password_discarded = False
             self.tunnel_created = True
         except (BaseSSHTunnelForwarderError, ValueError) as e:
             # sshtunnel raises a bare ValueError rather than one of its own
@@ -680,10 +895,15 @@ WHERE db.oid = {0}""".format(did))
 
         return value
 
-    def create_connection_string(self, database, user, password=None):
+    def create_connection_string(self, database, user, password=None,
+                                 for_utility=False):
         """
         This function is used to create connection string based on the
         parameters.
+
+        :param for_utility: the string is for a utility, such as psql, with
+            its own libpq, so parameters that only a newer libpq knows are
+            not added to it; they are in its environment instead.
         """
         dsn_args = dict()
         dsn_args['host'] = self.host
@@ -704,9 +924,32 @@ WHERE db.oid = {0}""".format(did))
             display_dsn_args['password'] = 'xxxxxxx'
             dsn_args['password'] = password
 
+        # A file path that escapes the user's storage directory is refused,
+        # but only once the display string below has been built.
+        path_error = None
+        # A connection parameter whose key is not an exact libpq keyword is
+        # refused the same way (see below).
+        key_error = None
+
+        # In server mode a file is passed on even if it does not exist yet,
+        # rather than dropped, because libpq would then use its default file
+        # in the service account's home directory instead.  The path is
+        # still confined to the user's storage directory.
+        validate = not client_files_isolated()
+
         # Loop through all the connection parameters set in the server dialog.
         if self.connection_params and isinstance(self.connection_params, dict):
             for key, value in self.connection_params.items():
+                # make_conninfo() quotes values but not keys, so a key that
+                # smuggles its own "keyword=value" pairs would reach libpq
+                # unconfined. Rows already in the database are never
+                # re-validated on save, so refuse any key that is not an
+                # exact libpq keyword here as well, and keep it out of both
+                # the connection string and its display copy.
+                if not is_valid_connection_param_key(key):
+                    key_error = key_error or key
+                    continue
+
                 with_complete_path = False
                 orig_value = value
                 # Getting complete file path if the key is one of the below.
@@ -714,10 +957,33 @@ WHERE db.oid = {0}""".format(did))
                            'sslcrldir'] or \
                         (key == 'sslrootcert' and value != 'system'):
                     with_complete_path = True
-                    value = get_complete_file_path(value)
+                    try:
+                        value = get_complete_file_path(
+                            value, validate=validate)
+                    except PermissionError as e:
+                        path_error = path_error or e
+                        value = None
+                elif key == 'sslkeylogfile':
+                    # libpq writes this file (it may not exist yet), so skip
+                    # the existence check, but still confine it to the user's
+                    # storage directory and refuse a read-only shared
+                    # storage directory (for_write).
+                    with_complete_path = True
+                    try:
+                        value = get_complete_file_path(
+                            value, validate=False, for_write=True)
+                    except PermissionError as e:
+                        path_error = path_error or e
+                        value = None
 
                 # If key is hostaddr and ssh tunnel is in use don't overwrite.
                 if key == 'hostaddr' and self.use_ssh_tunnel:
+                    continue
+
+                # A token method has no database password: a stored one
+                # must not replace the token it delivers as the password.
+                if key == 'password' and \
+                        get_token_auth_method(self.auth_method):
                     continue
 
                 # Convert boolean connection parameters to integer for
@@ -745,6 +1011,80 @@ WHERE db.oid = {0}""".format(did))
             if k not in dsn_args:
                 dsn_args[k] = v
 
+        # In server mode, libpq must refuse GSSAPI and SSPI where this
+        # connection may not use Kerberos; the environment alone does not
+        # stop SSPI or gssproxy.
+        kerberos_error = None
+        for args in (dsn_args, display_dsn_args):
+            try:
+                apply_kerberos_conn_params(
+                    args, getattr(self, 'kerberos_conn', False),
+                    add_missing=not for_utility)
+            except KerberosNotAllowed as e:
+                kerberos_error = kerberos_error or e
+
+        isolate_client_credential_files(dsn_args)
+
+        # The server's service and a 'service' connection parameter are
+        # both looked up in the service account's service file, so both
+        # are checked. Only the server's service is passed to utilities
+        # (PGSERVICE, via BatchProcess.set_env_variables): 'service' is
+        # not in CONNECTION_PARAM_ENV_VARS, so a service set only as a
+        # connection parameter applies to pgAdmin's own connections.
+        # This is checked before building the display string, as a libpq
+        # that does not know an option such as servicefile would fail to
+        # build it.
+        check_connection_params_allowed(dsn_args)
+
         self.display_connection_string = make_conninfo(**display_dsn_args)
 
-        return make_conninfo(**dsn_args)
+        # Raised as PermissionError, like a refused path, so the same guard
+        # in __init__ defers it: a server with an invalid saved key can
+        # still be listed and edited to correct it, while an actual
+        # connection attempt is refused.
+        if key_error is not None:
+            raise PermissionError(
+                gettext(
+                    'Invalid connection parameter: {0}'
+                ).format(key_error)
+            )
+
+        if path_error is not None:
+            raise path_error
+
+        if kerberos_error is not None:
+            raise kerberos_error
+
+        conn_string = make_conninfo(**dsn_args)
+
+        # make_conninfo() quotes parameter values but not their keys, so a
+        # crafted key such as 'sslmode=prefer service' smuggles its own
+        # service= into the connection string and slips past the dict check
+        # above, which matches the exact key 'service'. Re-check the parsed
+        # final string, which is exactly what libpq will act on, so the
+        # allowlist holds regardless of how the parameters were serialised.
+        check_connection_params_allowed(conninfo_to_dict(conn_string))
+
+        # A crafted parameter key (make_conninfo() does not escape keys) can
+        # serialise its own require_auth/gssencmode/gsslib into the string,
+        # which libpq, or psql whose conninfo outranks PGREQUIREAUTH, would
+        # honour. Re-check the parsed final string so the forced values (or
+        # their absence, for a utility that gets them from the environment)
+        # are what libpq actually acts on, however the parameters were built.
+        check_kerberos_conn_params_unchanged(conn_string, dsn_args)
+
+        return conn_string
+
+
+class TemporaryServerManager(ServerManager):
+    """
+    A ServerManager for server details that have not been saved, such as
+    those entered in the server dialog before Save, used to check that a
+    connection can be made with them. It is not registered with the
+    driver and never written to the Flask session, so it is gone once the
+    request that built it is finished; the caller must release its
+    connection and stop any SSH tunnel it started.
+    """
+
+    def update_session(self):
+        pass

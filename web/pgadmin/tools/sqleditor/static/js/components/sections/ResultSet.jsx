@@ -52,6 +52,8 @@ export class ResultSetUtils {
     this.hasQueryCommitted = false;
     this.queryToolCtx = queryToolCtx;
     this.setLoaderText = null;
+    /* Counts executions, so a fetch can tell whether its result was replaced */
+    this.executionCount = 0;
   }
 
   static generateURLReconnectionFlag(baseUrl, transId, shouldReconnect) {
@@ -195,6 +197,7 @@ export class ResultSetUtils {
   async startExecution(query, explainObject, macroSQL, onIncorrectSQL, flags={
     isQueryTool: true, external: false, reconnect: false, executeCursor: false, refreshData: false,
   }) {
+    this.executionCount++;
     let startTime = new Date();
     this.eventBus.fireEvent(QUERY_TOOL_EVENTS.SET_MESSAGE, '');
     this.eventBus.fireEvent(QUERY_TOOL_EVENTS.TASK_START,
@@ -400,13 +403,23 @@ export class ResultSetUtils {
     }
   }
 
-  getWindowRows(fromRownum, toRownum) {
+  async getWindowRows(fromRownum, toRownum) {
     let url = url_for('sqleditor.fetch_window', {
       'trans_id': this.transId,
       'from_rownum': fromRownum,
       'to_rownum': toRownum,
     });
-    return this.api.get(url);
+    const executionCount = this.executionCount;
+    const res = await this.api.get(url);
+    /* Another query ran whilst fetching, so these rows are no longer shown */
+    if(executionCount != this.executionCount) {
+      return null;
+    }
+    /* A failed fetch still returns HTTP 200, with the error in the result */
+    if(res.data?.data?.status != 'Success') {
+      throw new Error(res.data?.data?.result || gettext('Failed to fetch rows.'));
+    }
+    return res;
   }
 
   stopExecution() {
@@ -572,10 +585,15 @@ export class ResultSetUtils {
       cellType = 'oid';
       break;
     case 'json':
-    case 'json[]':
     case 'jsonb':
-    case 'jsonb[]':
       cellType = 'Json';
+      break;
+    case 'json[]':
+    case 'jsonb[]':
+      // These arrive as PostgreSQL array literals such as {"{\"a\": 1}"},
+      // which are not valid JSON, so edit them as text like every other
+      // array type rather than in the JSON editor (#9094).
+      cellType = 'string';
       break;
     case 'smallint':
     case 'smallint[]':
@@ -708,8 +726,9 @@ export class ResultSetUtils {
     let copiedRowsObjects = [];
     if(fromClipboard) {
       try {
-        /* If the raw row objects are available, use to them identify null values */
-        copiedRowsObjects = JSON.parse(localStorage.getItem('copied-rows'));
+        /* If the raw row objects are available, use to them identify null values.
+         * There are none before the first copy or after a Markdown copy. */
+        copiedRowsObjects = JSON.parse(localStorage.getItem('copied-rows')) ?? [];
       } catch {/* Suppress the error */}
     }
     for(const [recIdx, rec] of result?.entries()??[]) {
@@ -1167,11 +1186,18 @@ export function ResultSet() {
 
   const fetchWindow = async (fromRownum, toRownum, callback)=>{
     let res = [];
+    let newRows;
+    let stale = false;
     setLoaderText(gettext('Fetching rows...'));
     try {
       res = await rsu.current.getWindowRows(fromRownum, toRownum);
+      if(!res) {
+        /* A newer result owns the grid and its loader, so leave both alone */
+        stale = true;
+        return;
+      }
       resetSelectionAndChanges();
-      const newRows = rsu.current.processRows(res.data.data.result, columns);
+      newRows = rsu.current.processRows(res.data.data.result, columns);
       setRows([...newRows]);
       setQueryData((prev)=>({
         ...prev,
@@ -1189,9 +1215,11 @@ export function ResultSet() {
         }
       );
     } finally {
-      setLoaderText('');
+      if(!stale) {
+        setLoaderText('');
+      }
     }
-    callback?.();
+    callback?.(newRows);
   };
 
   useEffect(()=>{
@@ -1253,7 +1281,7 @@ export function ResultSet() {
           eventBus.fireEvent(QUERY_TOOL_EVENTS.WARN_SAVE_TEXT_CLOSE);
         }}
       />
-    ), {id: modalId});
+    ), {id: modalId, onClose: ()=>queryToolCtx.keepTabInCloseBatch()});
   };
   useEffect(()=>{
     let isDirty = _.size(dataChangeStore.updated) || _.size(dataChangeStore.added) || _.size(dataChangeStore.deleted);
@@ -1393,15 +1421,36 @@ export function ResultSet() {
     return [startColumnIdx, endColumnIdx, startRowIdx, endRowIdx];
   };
 
-  const copyDataFunc = (withHeaders=false)=>{
+  const copyDataFunc = (withHeaders=false, format='text')=>{
     const queryToolPref = queryToolCtx.preferences.sqleditor;
     let copyData = new CopyData({
       quoting: queryToolPref.results_grid_quoting,
       quote_char: queryToolPref.results_grid_quote_char,
       field_separator: queryToolPref.results_grid_field_separator,
+      quote_single_cell: queryToolPref.results_grid_quote_single_cell,
     });
+    const copyRowsAs = (copyRows, copyCols)=>{
+      if(format == 'markdown') {
+        copyData.copyRowsToMarkdown(copyRows, copyCols);
+      } else {
+        copyData.copyRowsToCsv(copyRows, copyCols, withHeaders);
+      }
+    };
     let copyRows=[], copyCols=[];
-    if(selectedRows.size > 0) {
+    if(allRowsSelect == 'ALL' && !queryToolCtx.server_cursor) {
+      /*
+       * Only the current page is loaded, so load every row into the grid, as
+       * editing the page range would, then select and copy them all.
+       */
+      eventBus.fireEvent(QUERY_TOOL_EVENTS.FETCH_WINDOW, 1, queryData?.rows_affected, (allRows)=>{
+        if(!allRows?.length) {
+          return;
+        }
+        setSelectedRows(new Set(allRows.map(rowKeyGetter)));
+        copyRowsAs(allRows, columns);
+      });
+      return;
+    } else if(selectedRows.size > 0) {
       copyCols = columns;
       copyRows = rows.filter((r)=>selectedRows.has(r[rsu.current.clientPK]));
     } else if(selectedColumns.size > 0) {
@@ -1421,7 +1470,7 @@ export function ResultSet() {
       copyRows = [{[selectedCell.current[1].key]: selectedCell.current[0][selectedCell.current[1].key]}];
     }
     if(copyRows.length > 0 && copyCols.length >0) {
-      copyData.copyRowsToCsv(copyRows, copyCols, withHeaders);
+      copyRowsAs(copyRows, copyCols);
     }
   };
 
@@ -1480,7 +1529,7 @@ export function ResultSet() {
     return ()=>{
       eventBus.deregisterListener(QUERY_TOOL_EVENTS.COPY_DATA, copyDataFunc);
     };
-  }, [selectedRows, selectedColumns, columns, rows]);
+  }, [selectedRows, selectedColumns, columns, rows, allRowsSelect, queryData, queryToolCtx]);
 
   useEffect(()=>{
     eventBus.registerListener(QUERY_TOOL_EVENTS.TRIGGER_DELETE_ROWS, triggerDeleteRows);
@@ -1738,6 +1787,7 @@ export function ResultSet() {
             onSelectedCellChange={setSelectedCell}
             onSelectedRangeChange={setSelectedRange}
             stripedRows={queryToolCtx.preferences?.sqleditor?.striped_rows}
+            fontScale={queryToolCtx.preferences?.sqleditor?.results_grid_font_size}
           />
         </Box>
       </>}

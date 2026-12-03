@@ -234,6 +234,10 @@ class ReverseEngineeredSQLTestCases(BaseTestGenerator):
         :return:
         """
         object_id = None
+        # Each test file starts in the default test schema; a create
+        # scenario that names a schema switches to it (see
+        # check_schema_precondition).
+        self.schema_id = self.server_information['schema_id']
 
         for scenario in scenarios:
             skip_test_case = True
@@ -362,6 +366,14 @@ class ReverseEngineeredSQLTestCases(BaseTestGenerator):
                         follow_redirects=True)
                     try:
                         self.assertEqual(delete_response.status_code, 200)
+                        # pgAdmin reports some failures, such as the
+                        # object not being found, as an HTTP 200 with
+                        # success set to 0.
+                        delete_data = json.loads(
+                            delete_response.data.decode('utf8'))
+                        self.assertNotEqual(
+                            delete_data.get('success'), 0,
+                            delete_data.get('errormsg'))
                     except Exception as e:
                         self.final_test_status = False
                         print(scenario['name'] + "... FAIL")
@@ -638,7 +650,10 @@ class ReverseEngineeredSQLTestCases(BaseTestGenerator):
     def check_schema_precondition(self, scenario):
         """
         This function will check the given schema is exist or not. If exist
-        then fetch the oid and if not then create it.
+        then fetch the oid and if not then create it. A create scenario
+        without a schema (a child object such as a constraint) keeps the
+        schema id of the previous one, so later steps still target the
+        schema its parent was created in.
 
         :param scenario:
         :return:
@@ -662,8 +677,6 @@ class ReverseEngineeredSQLTestCases(BaseTestGenerator):
                         self.connection,
                         scenario['data']['schema'])
                     self.schema_id = schema[0]
-            else:
-                self.schema_id = self.server_information['schema_id']
 
             if 'data' in scenario and 'schema_id' in scenario['data'] and \
                 scenario['data']['schema_id'] == \

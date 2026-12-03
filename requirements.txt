@@ -13,8 +13,9 @@
 ###############################################################################
 
 Authlib==1.6.*; python_version <= '3.9'
-Authlib==1.8.*; python_version > '3.9'
-azure-identity==1.26.0
+Authlib==1.9.*; python_version > '3.9'
+azure-identity==1.26.0; python_version <= '3.9'
+azure-identity==1.27.0; python_version > '3.9'
 azure-mgmt-rdbms==10.1.1
 # Azure CLI (a common companion package on Linux distros) still pins
 # azure-mgmt-resource<25, so keep the lower bound at 24.0.0 to avoid
@@ -23,8 +24,8 @@ azure-mgmt-resource>=24.0.0,<26.0.0
 azure-mgmt-subscription==3.1.1
 bcrypt==5.0.*
 boto3==1.42.*; python_version <= '3.9'
-boto3==1.43.*; python_version > '3.9'
-certifi==2026.7.22
+boto3==1.44.*; python_version > '3.9'
+certifi==2026.11.20
 cryptography==50.0.*
 Flask-Babel==4.0.*
 Flask-Compress==1.*
@@ -37,8 +38,13 @@ Flask-Security-Too==5.6.*; python_version <= '3.9'
 # User.is_locked() in web/pgadmin/model/__init__.py follows the fixed
 # semantics, so anything earlier in the 5.8 series would refuse all logins.
 # 5.8.3 fixes an open redirect in the default configuration
-# (GHSA-ccgp-pv8r-95wm).
-Flask-Security-Too>=5.8.3,<5.9; python_version > '3.9'
+# (GHSA-ccgp-pv8r-95wm), and 5.8.4 a missing identity binding
+# (GHSA-xmfm-chhh-ch9j). 5.9 requires Python 3.11 or later.
+# 5.8.4 has since been yanked for breaking two-factor, unified sign-in and
+# WebAuthn setup (pallets-eco/flask-security#1340), none of which pgAdmin
+# enables. pip still installs a yanked release pinned with ==, so keep it
+# exact until a fixed 5.8.x is published, then return to a range.
+Flask-Security-Too==5.8.4; python_version > '3.9'
 Flask-SocketIO==5.7.*
 Flask-SQLAlchemy==3.1.*
 Flask-WTF==1.2.*; python_version <= '3.9'
@@ -55,13 +61,16 @@ libgravatar==1.0.*
 paramiko==3.5.1
 psutil==7.2.*
 psycopg[c]==3.2.13; python_version < '3.10'
-psycopg[c]==3.3.6; python_version >= '3.10'
+psycopg[c]==3.3.9; python_version >= '3.10'
 pyotp==2.*
 python-dateutil==2.*
 pytz==2026.*
-# pinned for https://github.com/andfoy/pywinpty/issues/545, which also holds
-# the bundled Python on 3.13 (see pkg/python-version.txt)
-pywinpty==2.0.*; sys_platform=="win32"
+# 3.1.0 and earlier drop argv[0] from the command line, and 3.1.1 does not
+# quote it, so a psql under C:\Program Files would not start. 3.x needs
+# Python 3.10, so 3.9 stays on 2.0.x, whose missing argv[0] the PSQL tool
+# puts back itself.
+pywinpty==2.0.*; sys_platform=="win32" and python_version < '3.10'
+pywinpty>=3.1.2,<3.2; sys_platform=="win32" and python_version >= '3.10'
 qrcode[pil]==8.*
 setuptools<82; python_version <= '3.9'
 setuptools==84.*; python_version > '3.9'
@@ -69,10 +78,11 @@ SQLAlchemy==2.*
 sqlparse==0.*
 sshtunnel==0.*
 typer[all]==0.23.*; python_version <= '3.9'
-typer==0.27.*; python_version > '3.9'
+typer==0.29.*; python_version > '3.9'
 urllib3==1.26.*; python_version <= '3.9'
-urllib3==2.7.*;  python_version > '3.9'
+urllib3==2.8.*;  python_version > '3.9'
 user-agents==2.2.0
 Werkzeug==3.1.*
 WTForms==3.1.*; python_version <= '3.9'
-WTForms==3.2.*; python_version > '3.9'
+WTForms==3.2.*; python_version > '3.9' and python_version < '3.11'
+WTForms==3.3.*; python_version >= '3.11'

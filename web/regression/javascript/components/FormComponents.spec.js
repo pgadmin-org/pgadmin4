@@ -95,6 +95,39 @@ describe('FormComponents', ()=>{
     it('accessibility', ()=>{
       onAccessibility();
     });
+
+    it.each([
+      [true, '  my col  ', 'my col', ['  my col  ', 'my col']],
+      [true, 'my col', 'my col', ['my col']],
+      [false, '  my col  ', '  my col  ', ['  my col  ']],
+    ])('trimOnBlur=%s, typed %p, blurred to %p',
+      (trimOnBlur, typed, expected, expectedCalls)=>{
+        const onChange = jest.fn();
+        ctrlRerender({
+          value: '',
+          onChange: onChange,
+          controlProps: {trimOnBlur: trimOnBlur},
+        });
+        const input = screen.getByTestId('input-text');
+        fireEvent.change(input, {target: {value: typed}});
+        fireEvent.blur(input);
+        expect(input.value).toBe(expected);
+        expect(onChange.mock.calls.map((c)=>c[0])).toEqual(expectedCalls);
+      });
+
+    it('trimOnBlur does not trim a value the user has not edited', ()=>{
+      const onChange = jest.fn();
+      ctrlRerender({
+        value: ' existing ',
+        onChange: onChange,
+        controlProps: {trimOnBlur: true},
+      });
+      const input = screen.getByTestId('input-text');
+      fireEvent.focus(input);
+      fireEvent.blur(input);
+      expect(input.value).toBe(' existing ');
+      expect(onChange).not.toHaveBeenCalled();
+    });
   });
 
   describe('FormInputFileSelect', ()=>{
@@ -167,6 +200,19 @@ describe('FormComponents', ()=>{
       });
       fireEvent.click(screen.getByRole('button'));
       expect(onChange).toHaveBeenCalledWith('selected/file');
+    });
+
+    it('file select passes the dialog purpose', ()=>{
+      ctrlRerender({
+        controlProps: {
+          dialogType: 'create_file', dialogPurpose: 'backup', supportedTypes: ['*'],
+        },
+      });
+      fireEvent.click(screen.getByRole('button'));
+      expect(showFileManager.showFileManager).toHaveBeenLastCalledWith(
+        expect.objectContaining({dialog_type: 'create_file', purpose: 'backup'}),
+        expect.any(Function),
+      );
     });
 
     it('accessibility', ()=>{
@@ -595,6 +641,23 @@ describe('FormComponents', ()=>{
       // expect(screen.getByText('PrOp3')).toBeInTheDocument()
 
       await waitFor(()=>expect(screen.getByText('PrOp3')).toBeInTheDocument(), {timeout: 500});
+    });
+
+    it('clears a load error once a reload succeeds', async ()=>{
+      ctrlRerender({
+        options: ()=>Promise.reject(new Error('load failed')),
+        optionsReloadBasis: 'a',
+        value: 3,
+      });
+      await waitFor(()=>expect(screen.getByText('load failed')).toBeInTheDocument(), {timeout: 500});
+
+      ctrlRerender({
+        options: ()=>Promise.resolve([{label: 'PrOp3', value: 3}]),
+        optionsReloadBasis: 'b',
+        value: 3,
+      });
+      await waitFor(()=>expect(screen.getByText('PrOp3')).toBeInTheDocument(), {timeout: 500});
+      expect(screen.queryByText('load failed')).not.toBeInTheDocument();
     });
 
     it('accessibility', ()=>{

@@ -15,9 +15,11 @@ from flask import request, current_app
 from pgadmin.user_login_check import pga_login_required
 from flask_babel import gettext
 from flask_security import current_user
-from pgadmin.utils import PgAdminModule
+from pgadmin.utils import PgAdminModule, get_invalid_connection_param_key, \
+    ServiceNotAllowed, check_connection_params_allowed
 from pgadmin.model import db, Server
-from pgadmin.utils.server_access import get_server
+from pgadmin.utils.server_access import get_server, get_server_group, \
+    get_server_groups_for_user
 from pgadmin.utils.driver import get_driver
 from pgadmin.utils.ajax import bad_request, make_json_response
 from pgadmin.browser.server_groups.servers.utils import (
@@ -26,8 +28,66 @@ from pgadmin.tools.schema_diff.node_registry import SchemaDiffRegistry
 from pgadmin.browser.server_groups.servers.utils import (
     disconnect_from_all_servers, delete_adhoc_servers)
 from pgadmin.tools.psql import get_open_psql_connections
+from pgadmin.tools.user_management.PgAdminPermissions import \
+    AllPermissionTypes
 
 MODULE_NAME = 'workspace'
+
+# Connection parameters that decide which host the connection goes to. They
+# override the server's own host/port/service when the connection string is
+# built, so a user without the Manage Server permission must not be able to
+# set or drop them on a clone of a registered server.
+ROUTING_CONNECTION_PARAMS = ('host', 'hostaddr', 'port', 'service')
+
+
+def _routing_preserved_params(requested, stored):
+    """
+    Return the connection parameters for a clone made by a user who may not
+    register servers: the requested ones, with the routing parameters taken
+    from the source server's stored parameters.
+
+    The request may repeat a stored routing parameter, but not set or change
+    one; None is returned in that case.
+    """
+    requested = requested if isinstance(requested, dict) else {}
+    stored = stored if isinstance(stored, dict) else {}
+
+    for key in ROUTING_CONNECTION_PARAMS:
+        value = requested.get(key)
+        if value not in (None, '') and str(value) != str(stored.get(key)):
+            return None
+
+    params = {k: v for k, v in requested.items()
+              if k not in ROUTING_CONNECTION_PARAMS}
+    params.update({k: stored[k] for k in ROUTING_CONNECTION_PARAMS
+                   if stored.get(k) is not None})
+    return params
+
+
+def _owned_server_group(data, preferred_gid=None):
+    """
+    Return the server group an ad hoc server goes in, which the user must
+    own, as when creating a server in the server dialog: the one given in
+    the request, else preferred_gid if the user owns it, else the user's
+    first group. None when there is no such group.
+    """
+    if 'gid' in data:
+        return get_server_group(data['gid'], hide_shared=True)
+    group = get_server_group(preferred_gid, hide_shared=True)
+    if group is None:
+        groups = get_server_groups_for_user(hide_shared=True)
+        group = groups[0] if groups else None
+    return group
+
+
+def _not_registered_error():
+    return make_json_response(
+        success=0,
+        status=403,
+        errormsg=gettext(
+            'You do not have permission to connect to a server that is not '
+            'already registered.')
+    )
 
 
 class WorkspaceModule(PgAdminModule):
@@ -103,6 +163,19 @@ def adhoc_connect_server():
         connection_params = convert_connection_parameter(raw_params)
 
     if connection_params is not None:
+        # Refuse a key that is not an exact libpq keyword: make_conninfo()
+        # quotes values but not keys, so a key carrying its own
+        # "keyword=value" pairs would reach libpq as extra connection
+        # directions.
+        invalid_key = get_invalid_connection_param_key(connection_params)
+        if invalid_key is not None:
+            return make_json_response(
+                success=0,
+                status=400,
+                errormsg=gettext(
+                    'Invalid connection parameter: {0}').format(invalid_key)
+            )
+
         if 'hostaddr' in connection_params and \
                 not is_valid_ipaddress(connection_params['hostaddr']):
             return make_json_response(
@@ -117,6 +190,16 @@ def adhoc_connect_server():
         if 'connection_params' in data:
             data['connection_params'] = connection_params
 
+    # The service is looked up in the service file of the account pgAdmin
+    # runs as, so in server mode only an allowed one may be used.
+    params = dict(connection_params or {})
+    if data.get('service', None):
+        params['service'] = data['service']
+    try:
+        check_connection_params_allowed(params)
+    except ServiceNotAllowed as e:
+        return make_json_response(success=0, status=403, errormsg=str(e))
+
     # Fetch all the new data in case of non-existing servers
     new_host = data.get('host', None)
     new_port = int(data.get('port', 0))
@@ -127,6 +210,15 @@ def adhoc_connect_server():
     new_role = data.get('role', None)
     new_server_name = data.get('server_name', None)
     new_service = data.get('service', None)
+
+    can_register_server = current_user.has_permission(
+        AllPermissionTypes.object_register_server)
+
+    # An earlier ad hoc row may have been created while the user still had
+    # the Manage Server permission, for a host that is not registered.
+    # Without the permission only registered servers are reused; a new
+    # connection goes through the checks below instead.
+    reusable = {} if can_register_server else {'is_adhoc': 0}
 
     try:
         server = None
@@ -140,7 +232,8 @@ def adhoc_connect_server():
                                              name=new_server_name,
                                              role=new_role,
                                              service=new_service,
-                                             user_id=current_user.id
+                                             user_id=current_user.id,
+                                             **reusable
                                              ).all()
 
             # If found matching servers then compare the connection_params as
@@ -159,7 +252,8 @@ def adhoc_connect_server():
                 role=new_role,
                 service=new_service,
                 connection_params=connection_params,
-                user_id=current_user.id
+                user_id=current_user.id,
+                **reusable
             ).first()
 
         # If server is none then no server with the above combination is found.
@@ -173,8 +267,29 @@ def adhoc_connect_server():
                         "Could not find the required server."
                     ))
 
+                # Without the Manage Server permission the clone must reach
+                # the same destination as the source: keep the source's
+                # stored routing parameters (replacing the stored
+                # connection_params below would otherwise drop them) and
+                # refuse a request that tries to change them.
+                if not can_register_server:
+                    connection_params = _routing_preserved_params(
+                        connection_params, server.connection_params)
+                    if connection_params is None:
+                        return _not_registered_error()
+
+                # The clone goes in a group the user owns, not necessarily
+                # the source's: a shared server's group belongs to its owner.
+                group = _owned_server_group(data, server.servergroup_id)
+                if group is None:
+                    return bad_request(gettext('Server group not found.'))
+
                 # Clone the server object
                 server = server.clone()
+                # Set the relationship, not just the column: clone() copies
+                # the source's loaded servergroup, which would otherwise put
+                # the source's group back on flush.
+                server.servergroup = group
 
                 # Server.clone() copies every column from the source row,
                 # including user_id/shared/shared_username. When the source
@@ -203,9 +318,19 @@ def adhoc_connect_server():
                 db.session.add(server)
                 db.session.commit()
             else:
+                # Connecting to an arbitrary host that is not already known
+                # to the user is equivalent to registering a new server, so
+                # it requires the same permission as the Object Explorer.
+                if not can_register_server:
+                    return _not_registered_error()
+
+                group = _owned_server_group(data)
+                if group is None:
+                    return bad_request(gettext('Server group not found.'))
+
                 server = Server(
                     user_id=current_user.id,
-                    servergroup_id=data.get('gid', 1),
+                    servergroup_id=group.id,
                     name=new_server_name,
                     host=new_host,
                     port=new_port,

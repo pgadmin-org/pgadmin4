@@ -43,13 +43,15 @@ from pgadmin.tools.sqleditor.utils.start_running_query import StartRunningQuery
 from pgadmin.tools.sqleditor.utils.update_session_grid_transaction import \
     update_session_grid_transaction
 from pgadmin.utils import PgAdminModule
-from pgadmin.utils import get_storage_directory
+from pgadmin.utils import get_storage_directory, str_to_bool
 from pgadmin.utils.ajax import make_json_response, bad_request, \
     success_return, internal_server_error, service_unavailable, gone
 from pgadmin.utils.driver import get_driver
 from pgadmin.utils.driver.abstract import BaseDriver
 from pgadmin.utils.crypto import encrypt
 from pgadmin.utils.master_password import get_crypt_key
+from pgadmin.utils.auth_method import is_token_auth_method
+from pgadmin.utils.token_auth import sign_in_again_response
 from pgadmin.utils.exception import ConnectionLost, SSHTunnelConnectionLost, \
     CryptKeyMissing, ObjectGone
 from pgadmin.browser.utils import underscore_escape
@@ -57,7 +59,7 @@ from pgadmin.utils.menu import MenuItem
 from pgadmin.utils.csrf import pgCSRFProtect
 from pgadmin.utils.sqlautocomplete.autocomplete import SQLAutoComplete
 from pgadmin.tools.sqleditor.utils.query_tool_preferences import \
-    register_query_tool_preferences
+    register_query_tool_preferences, get_display_bytea_as_hex
 from pgadmin.tools.sqleditor.utils.filter_dialog import FilterDialog
 from pgadmin.tools.sqleditor.utils.query_history import QueryHistory
 from pgadmin.tools.sqleditor.utils.macros import get_macros, \
@@ -84,6 +86,12 @@ from pgadmin.utils.driver.psycopg3.typecast import \
 MODULE_NAME = 'sqleditor'
 TRANSACTION_STATUS_CHECK_FAILED = gettext("Transaction status check failed.")
 _NODES_SQL = 'nodes.sql'
+# Rows fetched per batch when saving results to a file. Every fetch runs in a
+# fresh asyncio event loop, and on Windows each new loop opens a loopback TCP
+# socket pair, so ten-row batches meant tens of thousands of short-lived
+# sockets for a large result; that is the likely cause of downloads stalling
+# part-way through on Windows (#9915).
+DOWNLOAD_BATCH_SIZE = 2000
 sqleditor_close_session_lock = Lock()
 # SQLAutoComplete objects, keyed by _auto_complete_key(). Each one holds a
 # live connection belonging to the session that created it, so the key must
@@ -265,6 +273,14 @@ def initialize_viewdata(trans_id, cmd_type, obj_type, sgid, sid, did, obj_id):
             status=410, success=0,
             errormsg=gettext("Could not find the required server.")
         )
+    if server.shared and server.user_id != current_user.id:
+        # A non-owner connects with their own method and password, as in
+        # _init_sqleditor(). Import here to avoid circular dependency.
+        from pgadmin.browser.server_groups.servers import ServerModule
+        shared_server = ServerModule.get_shared_server(server, sgid)
+        if shared_server is not None:
+            server = ServerModule.get_shared_server_properties(
+                server, shared_server)
     if kwargs.get('password', None) is None:
         kwargs['encpass'] = server.password
     else:
@@ -287,7 +303,11 @@ def initialize_viewdata(trans_id, cmd_type, obj_type, sgid, sid, did, obj_id):
             conn,**kwargs)
         if not status:
             current_app.logger.error(msg)
-            if is_ask_password:
+            if conn.sign_in_again is True:
+                return sign_in_again_response(server, msg)
+            # A token method has no database password to ask for.
+            if is_ask_password and not is_token_auth_method(
+                    server.auth_method):
                 return make_json_response(
                     success=0,
                     status=428,
@@ -296,6 +316,9 @@ def initialize_viewdata(trans_id, cmd_type, obj_type, sgid, sid, did, obj_id):
                         "username": user or server.username,
                         "errmsg": msg,
                         "prompt_password": True,
+                        "save_password": bool(
+                            _get_save_password_target(
+                                server).save_password),
                         "allow_save_password": True
                         if ALLOW_SAVE_PASSWORD and
                         session.get('allow_save_password', None)
@@ -315,11 +338,15 @@ def initialize_viewdata(trans_id, cmd_type, obj_type, sgid, sid, did, obj_id):
     status, msg = default_conn.connect()
     if not status:
         current_app.logger.error(msg)
+        if default_conn.sign_in_again is True:
+            return sign_in_again_response(server, msg)
         return internal_server_error(errormsg=str(msg))
 
     status, msg = conn.connect()
     if not status:
         current_app.logger.error(msg)
+        if conn.sign_in_again is True:
+            return sign_in_again_response(server, msg)
         return internal_server_error(errormsg=str(msg))
     try:
         # if object type is partition then it is nothing but a table.
@@ -398,6 +425,8 @@ def panel(trans_id):
         trans_id: unique transaction id
     """
 
+    from pgadmin.llm.utils import is_llm_enabled
+
     params = None
     if request.args:
         params = {k: v for k, v in request.args.items()}
@@ -442,6 +471,7 @@ def panel(trans_id):
             params['user'] = underscore_escape(s.username)
         if 'role' not in params and s.role:
             params['role'] = underscore_escape(s.role)
+        params['llm_enabled'] = is_llm_enabled()
         params['layout'] = get_setting('SQLEditor/Layout')
         params['macros'] = get_user_macros()
         params['is_desktop_mode'] = current_app.PGADMIN_RUNTIME
@@ -639,7 +669,11 @@ def _init_sqleditor(trans_id, connect, sgid, sid, did, dbname=None, **kwargs):
                 conn, **kwargs)
             if not status:
                 current_app.logger.error(msg)
-                if is_ask_password:
+                if conn.sign_in_again is True:
+                    return True, sign_in_again_response(server, msg), '', ''
+                # A token method has no database password to ask for.
+                if is_ask_password and not is_token_auth_method(
+                        server.auth_method):
                     return True, make_json_response(
                         success=0,
                         status=428,
@@ -648,6 +682,9 @@ def _init_sqleditor(trans_id, connect, sgid, sid, did, dbname=None, **kwargs):
                             "username": user or server.username,
                             "errmsg": msg,
                             "prompt_password": True,
+                            "save_password": bool(
+                                _get_save_password_target(
+                                    server).save_password),
                             "allow_save_password": True
                             if ALLOW_SAVE_PASSWORD and
                             session.get('allow_save_password', None)
@@ -674,6 +711,18 @@ def _init_sqleditor(trans_id, connect, sgid, sid, did, dbname=None, **kwargs):
                                                 else {"did": did}))
                 status, msg, is_ask_password, user, _, _ = _connect(
                     conn_ac, **kwargs)
+                # Each physical connection gets its own token, so this one
+                # can need a new sign-in although the first did not.
+                if not status and conn_ac.sign_in_again is True:
+                    current_app.logger.error(msg)
+                    # No session is stored for close_sqleditor_session()
+                    # to release these connections, so release them here.
+                    # By id alone: a did would drop the database's info,
+                    # which other connections use, and would release
+                    # nothing for a database opened by name.
+                    manager.release(conn_id=conn_id)
+                    manager.release(conn_id=conn_id_ac)
+                    return True, sign_in_again_response(server, msg), '', ''
 
     except (ConnectionLost, SSHTunnelConnectionLost) as e:
         current_app.logger.error(e)
@@ -1090,7 +1139,8 @@ def start_view_data(trans_id):
         # Execute sql asynchronously
         status, result = conn.execute_async(
             sql,
-            server_cursor=trans_obj.server_cursor)
+            server_cursor=trans_obj.server_cursor,
+            bytea_as_hex=get_display_bytea_as_hex())
 
     else:
         status = False
@@ -2267,11 +2317,15 @@ def start_query_download_tool(trans_id):
             if trans_obj.server_cursor:
                 sync_conn.release_async_cursor()
                 sync_conn.execute_void("BEGIN;")
-            # Re-execute the query to ensure the latest data is included
-            sync_conn.execute_async(sql, server_cursor=trans_obj.server_cursor)
+            # Re-execute the query to ensure the latest data is included,
+            # showing bytea the way it was when the query was run.
+            sync_conn.execute_async(
+                sql, server_cursor=trans_obj.server_cursor,
+                bytea_as_hex=sync_conn.async_bytea_as_hex)
         # This returns generator of records.
         status, gen, conn_obj = \
-            sync_conn.execute_on_server_as_csv(records=10)
+            sync_conn.execute_on_server_as_csv(
+                records=DOWNLOAD_BATCH_SIZE)
 
         if trans_obj.server_cursor and query_commited:
             sync_conn.execute_void("COMMIT;")
@@ -2915,7 +2969,7 @@ def connect_server(sid):
         # password the user just entered at that prompt is cached here so the
         # tool's connection can use it, instead of being discarded and
         # re-prompted in a loop.
-        _cache_manager_password_from_request(manager)
+        _cache_manager_password_from_request(manager, server)
         return make_json_response(
             success=1,
             info=gettext("Server connected."),
@@ -2961,7 +3015,7 @@ def _connects_as_server_user(server):
         role in (None, server.role or None)
 
 
-def _cache_manager_password_from_request(manager):
+def _cache_manager_password_from_request(manager, server=None):
     """
     Cache the password supplied with the current request (from a tool's
     password prompt) onto the server manager, so that connections opened by
@@ -2971,6 +3025,13 @@ def _cache_manager_password_from_request(manager):
     is unavailable.  When a password is supplied it overwrites any cached
     password, so a freshly entered credential (e.g. a regenerated, short-lived
     cloud auth token) takes effect immediately.
+
+    When "Save Password" is requested and allowed, the freshly entered
+    password is also persisted to the server record (overwriting any stale
+    stored ciphertext).  Without this, a rotated/regenerated password entered
+    at the prompt would work for the current session only and the tool would
+    keep re-using the stale saved password and re-prompt on the next
+    connection.
 
     This is best-effort: any failure (including malformed request data) is
     logged and swallowed so it never turns the caller's "Server connected"
@@ -2992,10 +3053,118 @@ def _cache_manager_password_from_request(manager):
         if not crypt_key_present:
             return
 
-        manager._update_password(encrypt(password, crypt_key))
+        # This request never actually uses `password` to open a connection
+        # (the manager's primary connection was already established
+        # beforehand), so it must be validated against the server before
+        # caching it on the manager or persisting it -- otherwise a typo at
+        # the prompt would silently replace a working password, for the
+        # current session as well as in durable storage.
+        if not _password_is_valid(manager, password):
+            return
+
+        enc_password = encrypt(password, crypt_key)
+        manager._update_password(enc_password)
         manager.update_session()
+
+        if server is None or not ALLOW_SAVE_PASSWORD:
+            return
+
+        save_password_provided = 'save_password' in data
+        save_password = str_to_bool(data.get('save_password', False))
+
+        # Persist the freshly entered password if the user asked to save
+        # it, so the stale stored ciphertext is replaced. An explicit
+        # false instead clears any previously saved credential -- mirrors
+        # the same "Save Password" opt-out handling in
+        # browser.server_groups.servers.ServerNode.connect -- so
+        # unchecking the box here doesn't leave a stale saved password.
+        # The session flag is false when the encryption key only lasts for
+        # this session (e.g. server mode with OAuth2/Kerberos/webserver auth
+        # and no master password); a password saved then couldn't be
+        # decrypted at the next login.
+        if save_password and session.get('allow_save_password', False):
+            _persist_saved_password(server, enc_password)
+        elif save_password_provided and not save_password:
+            _clear_saved_password(server)
     except Exception as e:
         current_app.logger.exception(e)
+
+
+def _password_is_valid(manager, password):
+    """
+    Verify that `password` (plaintext) actually authenticates against the
+    server, using a standalone connection that is closed immediately
+    afterwards -- it is never registered with the manager.
+    """
+    import psycopg
+    try:
+        conn_string = manager.create_connection_string(
+            manager.db, manager.user, password)
+        test_conn = psycopg.Connection.connect(
+            conn_string, connect_timeout=10)
+        test_conn.close()
+        return True
+    except psycopg.Error as e:
+        current_app.logger.info(
+            'Not persisting the re-entered password: it failed '
+            f'validation against the server.\nError: {e}'
+        )
+        return False
+
+
+def _get_save_password_target(server):
+    """
+    Return the record ("save_password"/"password" live on the owned Server
+    row, or on the current user's SharedServer row for a shared server they
+    don't own).
+    """
+    from pgadmin.browser.server_groups.servers import (
+        ServerModule, _is_non_owner)
+
+    if _is_non_owner(server):
+        shared_server = ServerModule.get_shared_server(
+            server, server.servergroup_id)
+        if shared_server is not None:
+            return shared_server
+    return server
+
+
+def _persist_saved_password(server, enc_password):
+    """
+    Persist the encrypted password to the server record (owned or shared),
+    replacing any stale stored ciphertext.
+    """
+    from pgadmin.model import db
+
+    target = _get_save_password_target(server)
+    setattr(target, 'save_password', 1)
+    setattr(target, 'password', enc_password)
+    try:
+        db.session.commit()
+    except Exception:
+        db.session.rollback()
+        raise
+
+
+def _clear_saved_password(server):
+    """
+    Clear a previously saved password on the owned or shared server record,
+    so an explicit "Save Password" opt-out doesn't leave a stale saved
+    credential behind.
+    """
+    from pgadmin.model import db
+
+    target = _get_save_password_target(server)
+    if not target.save_password:
+        return
+
+    setattr(target, 'save_password', 0)
+    setattr(target, 'password', None)
+    try:
+        db.session.commit()
+    except Exception:
+        db.session.rollback()
+        raise
 
 
 @blueprint.route(
@@ -3366,6 +3535,74 @@ def _nlq_sse_event(data: dict) -> bytes:
     return f"{padding}data: {json_data}\n\n".encode('utf-8')
 
 
+# The top-level keys the EXPLAIN analysis prompt asks the model for.
+EXPLAIN_ANALYSIS_KEYS = frozenset(
+    ('summary', 'bottlenecks', 'recommendations')
+)
+
+
+def _parse_explain_analysis(response_text):
+    """
+    Extract the JSON object from an EXPLAIN analysis LLM response.
+
+    Models are asked to return a bare JSON object, but some wrap it in a
+    ```json fence, add text before or after it, or prefix it with a
+    <think> block. Try the fenced block, then the whole response, then
+    each {...} object in the text.
+
+    Only an object with at least one of the keys the prompt asks for is
+    accepted, so an unrelated object, such as a plan node quoted in prose,
+    is not taken for the analysis.
+
+    Args:
+        response_text: The raw text returned by the LLM.
+
+    Returns:
+        The parsed dict, or None if no analysis object could be parsed.
+    """
+    # Drop any reasoning block that local reasoning models put in the
+    # response content. A block that is never closed (the model stopped
+    # whilst still reasoning) is dropped to the end of the text.
+    text = re.sub(
+        r'<think>.*?</think>', '', response_text or '', flags=re.DOTALL
+    )
+    text = re.sub(r'<think>.*', '', text, flags=re.DOTALL).strip()
+    candidates = []
+
+    fence_match = re.search(r'```(?:json)?\s*\n?(.*?)\n?```', text, re.DOTALL)
+    if fence_match:
+        candidates.append(fence_match.group(1).strip())
+
+    candidates.append(text)
+
+    for candidate in candidates:
+        try:
+            result = json.loads(candidate)
+        except (json.JSONDecodeError, TypeError):
+            continue
+        if isinstance(result, dict) and \
+                EXPLAIN_ANALYSIS_KEYS.intersection(result):
+            return result
+
+    # Otherwise decode each {...} object in the text on its own, so an
+    # unrelated object before the analysis, such as a plan node quoted in
+    # prose, does not hide it.
+    decoder = json.JSONDecoder()
+    start = text.find('{')
+    while start != -1:
+        try:
+            result, end = decoder.raw_decode(text, start)
+        except json.JSONDecodeError:
+            start = text.find('{', start + 1)
+            continue
+        if isinstance(result, dict) and \
+                EXPLAIN_ANALYSIS_KEYS.intersection(result):
+            return result
+        start = text.find('{', end)
+
+    return None
+
+
 @blueprint.route(
     '/explain/analyze/<int:trans_id>/stream',
     methods=["POST"],
@@ -3398,7 +3635,7 @@ def explain_analyze_stream(trans_id):
     from flask import stream_with_context
     from pgadmin.llm.utils import is_llm_enabled
     from pgadmin.llm.client import get_llm_client
-    from pgadmin.llm.models import Message
+    from pgadmin.llm.models import Message, StopReason
     from pgadmin.llm.prompts.explain import EXPLAIN_ANALYSIS_PROMPT
 
     # Check if LLM is configured
@@ -3441,10 +3678,12 @@ def explain_analyze_stream(trans_id):
                 'message': gettext('Analyzing query plan...')
             })
 
-            # Format the plan for the LLM
-            plan_json = json.dumps(plan_data, indent=2) if isinstance(
-                plan_data, (dict, list)
-            ) else str(plan_data)
+            # Format the plan for the LLM. Use compact JSON: indentation
+            # adds nothing for the model but, for deeply nested plans,
+            # can take up much of a local model's context window.
+            plan_json = json.dumps(
+                plan_data, separators=(',', ':')
+            ) if isinstance(plan_data, (dict, list)) else str(plan_data)
 
             # Build the user message with plan and SQL
             user_message = f"""Please analyze this PostgreSQL EXPLAIN plan:
@@ -3467,32 +3706,33 @@ optimization recommendations."""
                 messages=[Message.user(user_message)],
                 system_prompt=EXPLAIN_ANALYSIS_PROMPT
             )
-            response_text = response.content
+            response_text = response.content or ''
+            result = _parse_explain_analysis(response_text)
 
-            # Parse the response
-            bottlenecks = []
-            recommendations = []
-            summary = ''
+            if result is None and \
+                    response.stop_reason == StopReason.MAX_TOKENS:
+                # The model hit its output limit part-way through the
+                # JSON. Report it rather than showing the cut-off text.
+                yield _nlq_sse_event({
+                    'type': 'error',
+                    'message': gettext(
+                        'The AI response was cut off because it reached '
+                        'the model\'s token limit, so the analysis could '
+                        'not be read. Try a model with a larger context '
+                        'window or output limit, or analyze a smaller '
+                        'query.'
+                    )
+                })
+                return
 
-            # Try to extract JSON from the response
-            json_text = response_text.strip()
-
-            # Look for ```json ... ``` blocks
-            json_match = re.search(
-                r'```json\s*\n?(.*?)\n?```',
-                json_text,
-                re.DOTALL
-            )
-            if json_match:
-                json_text = json_match.group(1).strip()
-
-            try:
-                result = json.loads(json_text)
-                bottlenecks = result.get('bottlenecks', [])
-                recommendations = result.get('recommendations', [])
-                summary = result.get('summary', '')
-            except (json.JSONDecodeError, TypeError):
+            if result is not None:
+                bottlenecks = result.get('bottlenecks') or []
+                recommendations = result.get('recommendations') or []
+                summary = result.get('summary') or ''
+            else:
                 # If parsing fails, use the raw response as summary
+                bottlenecks = []
+                recommendations = []
                 summary = response_text.strip()
 
             # Send the final result

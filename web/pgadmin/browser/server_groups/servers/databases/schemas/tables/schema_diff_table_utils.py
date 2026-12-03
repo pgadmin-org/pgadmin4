@@ -38,6 +38,22 @@ class SchemaDiffTableCompare(SchemaDiffObjectCompare):
     column_keys_to_ignore = ['atttypid', 'edit_types', 'elemoid', 'seqrelid',
                              'indkey', 'seqtypid', 'defseqrelid']
 
+    # 'serial_defval' keeps the nextval() default that reprojecting a
+    # column as SERIAL empties (#10292). It names the sequence with its
+    # schema, so it differs whenever schemas with different names are
+    # compared, even though the columns are the same. Whether a column is
+    # SERIAL is already compared through its type. It cannot go in
+    # column_keys_to_ignore, as compare_target_cols() deletes those keys,
+    # and the SQL for converting a column to SERIAL needs this one.
+    serial_keys_to_ignore = ['serial_defval']
+
+    # 'notnull_conname' (the name of a column's NOT NULL constraint) and
+    # 'notnull_inherited' serve the column dialog, and the SQL for a
+    # constraint that cannot be made NO INHERIT inline. Whether the
+    # constraint is NO INHERIT is compared through 'notnull_noinherit'.
+    # They stay in the column for the SQL, as serial_keys_to_ignore do.
+    notnull_keys_to_ignore = ['notnull_conname', 'notnull_inherited']
+
     # 'conkey' and 'confkey' are attribute numbers, which differ between
     # databases whenever a column has been dropped from one of the tables,
     # even though the columns they name are the same. The columns are
@@ -55,8 +71,9 @@ class SchemaDiffTableCompare(SchemaDiffObjectCompare):
     index_keys_to_ignore = ['indrelid', 'indclass']
 
     keys_to_ignore = table_keys_to_ignore + column_keys_to_ignore + \
-        constraint_keys_to_ignore + trigger_keys_to_ignore + \
-        index_keys_to_ignore
+        serial_keys_to_ignore + notnull_keys_to_ignore + \
+        constraint_keys_to_ignore + \
+        trigger_keys_to_ignore + index_keys_to_ignore
 
     def compare(self, **kwargs):
         """
@@ -93,6 +110,9 @@ class SchemaDiffTableCompare(SchemaDiffObjectCompare):
         if 'scid' in target_params and target_params['scid'] is not None:
             target_tables = self.fetch_tables(**target_params,
                                               with_serial_cols=True)
+
+        self._add_fk_referenced_schema(source_tables, target_schema)
+        self._add_fk_referenced_schema(target_tables)
 
         # If both the dict have no items then return None.
         if not (source_tables or target_tables) or (
@@ -176,6 +196,18 @@ class SchemaDiffTableCompare(SchemaDiffObjectCompare):
         return different
 
     @staticmethod
+    def _compared_column(column):
+        """
+        Return the properties of a column that decide whether it differs,
+        leaving out serial_keys_to_ignore and notnull_keys_to_ignore. Those
+        stay in the column itself for generating the SQL.
+        """
+        ignored = SchemaDiffTableCompare.serial_keys_to_ignore + \
+            SchemaDiffTableCompare.notnull_keys_to_ignore
+        return {key: value for key, value in column.items()
+                if key not in ignored}
+
+    @staticmethod
     def compare_target_cols(source, target_cols, added, updated):
         """
         Compare target col with source.
@@ -198,7 +230,8 @@ class SchemaDiffTableCompare(SchemaDiffObjectCompare):
                 tmp = copy.deepcopy(item)
                 source['attnum'] = tmp['attnum']
 
-        if tmp and source != tmp:
+        compared = SchemaDiffTableCompare._compared_column
+        if tmp and compared(source) != compared(tmp):
             # check column level grants
             acl_dict = dict()
             if 'attacl' in source and 'attacl' in tmp and \
@@ -225,7 +258,7 @@ class SchemaDiffTableCompare(SchemaDiffObjectCompare):
 
             updated.append(source)
             target_cols.remove(tmp)
-        elif tmp and source == tmp:
+        elif tmp:
             target_cols.remove(tmp)
         elif tmp is None:
             added.append(source)
@@ -240,6 +273,79 @@ class SchemaDiffTableCompare(SchemaDiffObjectCompare):
                 for col in foreign_key.get('columns', [])]
 
     @staticmethod
+    def _fk_referenced_schema(foreign_key, target_schema=None):
+        """
+        Return the schema of a foreign key's referenced table, or None when
+        it is the schema of the foreign key's own table.
+
+        Schemas with different names can be compared, so a foreign key to a
+        table in its own schema must compare equal on both sides even
+        though the schema names differ (#10762). A reference to any other
+        schema is still compared by name.
+
+        For a source foreign key, target_schema is the target table's
+        schema. A reference to it is also returned as None, because adding
+        the foreign key to the target makes it a reference to the target
+        table's own schema, which must then compare equal to the source.
+        """
+        refnsp = foreign_key.get('refnsp')
+        if refnsp is not None and (refnsp == foreign_key.get('fknsp') or
+                                   refnsp == target_schema):
+            return None
+        return refnsp
+
+    @staticmethod
+    def _add_fk_referenced_schema(tables, target_schema=None):
+        """
+        Add 'referenced_schema' to each foreign key of the given tables,
+        holding _fk_referenced_schema() of it. target_schema is the target
+        schema's name when the tables are the source's.
+
+        'refnsp', 'remote_schema' and 'references_table_name' are in
+        keys_to_ignore, so that a foreign key to a table in its own schema
+        does not make tables in schemas with different names compare as
+        different. Without this key, two foreign keys referencing tables of
+        the same name in different schemas would not be told apart, and the
+        tables would be reported as identical (#10786).
+        """
+        if not isinstance(tables, dict):
+            return
+        for table in tables.values():
+            if not isinstance(table, dict):
+                continue
+            for foreign_key in table.get('foreign_key', []):
+                foreign_key['referenced_schema'] = \
+                    SchemaDiffTableCompare._fk_referenced_schema(
+                        foreign_key, target_schema)
+
+    @staticmethod
+    def _fk_for_target(foreign_key, target_table):
+        """
+        Return a source foreign key that is to be added to the target table.
+
+        get_sql() looks the referenced table up by the OID in each column's
+        'references', but that OID belongs to the source database, and on
+        the target it may name another table or none at all. It is removed,
+        so that the referenced table is named by 'remote_schema' and
+        'remote_table', which hold its schema and name in the source. A
+        foreign key to a table in its own schema must reference the target
+        table's schema instead.
+        """
+        if foreign_key.get('remote_schema') is None or \
+                foreign_key.get('remote_table') is None:
+            return foreign_key
+
+        foreign_key = copy.deepcopy(foreign_key)
+        target_schema = target_table.get('schema')
+        if target_schema is not None and \
+                SchemaDiffTableCompare._fk_referenced_schema(
+                    foreign_key) is None:
+            foreign_key['remote_schema'] = target_schema
+        for column in foreign_key.get('columns', []):
+            column.pop('references', None)
+        return foreign_key
+
+    @staticmethod
     def table_constraint_comp(source_table, target_table):
         """
         Table Constraint DDL comparison
@@ -250,21 +356,27 @@ class SchemaDiffTableCompare(SchemaDiffObjectCompare):
         different = {}
         non_editable_keys = {'primary_key': ['col_count',
                                              'condeferrable',
-                                             'condeffered',
-                                             'columns'],
+                                             'condeferred',
+                                             'columns',
+                                             'conperiod'],
                              'unique_constraint': ['col_count',
                                                    'condeferrable',
-                                                   'condeffered',
+                                                   'condeferred',
                                                    'columns',
-                                                   'indnullsnotdistinct'],
-                             'check_constraint': ['consrc'],
+                                                   'indnullsnotdistinct',
+                                                   'conperiod'],
+                             # PostgreSQL 18 cannot alter whether a check
+                             # constraint is enforced.
+                             'check_constraint': ['consrc', 'conenforced'],
                              'exclude_constraint': ['amname',
                                                     'indconstraint',
                                                     'columns'],
                              'foreign_key': ['condeferrable', 'condeferred',
                                              'confupdtype', 'confdeltype',
+                                             'confdelsetcols',
                                              'confmatchtype', 'convalidated',
-                                             'conislocal', 'refnsp', 'reftab']
+                                             'conperiod', 'conislocal',
+                                             'refnsp', 'reftab']
                              }
 
         for constraint in ['primary_key', 'unique_constraint',
@@ -295,9 +407,20 @@ class SchemaDiffTableCompare(SchemaDiffObjectCompare):
                                     tmp_tar.pop('oid')
                         if tmp_tar and tmp_src != tmp_tar:
                             tmp_updated = copy.deepcopy(source)
+                            ref_schema = \
+                                SchemaDiffTableCompare._fk_referenced_schema
                             for key in non_editable_keys[constraint]:
-                                if key in tmp_updated and \
-                                        tmp_updated[key] != tmp_tar[key]:
+                                if key not in tmp_updated:
+                                    continue
+                                src_val = tmp_updated[key]
+                                tar_val = tmp_tar[key]
+                                if constraint == 'foreign_key' and \
+                                        key == 'refnsp':
+                                    src_val = ref_schema(
+                                        tmp_updated,
+                                        target_table.get('schema'))
+                                    tar_val = ref_schema(tmp_tar)
+                                if src_val != tar_val:
                                     added.append(source)
                                     deleted.append(tmp_updated)
                                     tmp_updated = None
@@ -327,8 +450,16 @@ class SchemaDiffTableCompare(SchemaDiffObjectCompare):
                 different[constraint]['changed'] = updated
                 different[constraint]['deleted'] = deleted
 
+            if constraint == 'foreign_key' and \
+                    different[constraint].get('added'):
+                different[constraint]['added'] = [
+                    SchemaDiffTableCompare._fk_for_target(fk, target_table)
+                    for fk in different[constraint]['added']]
+
+            # Keep the drops recorded above for recreated constraints, and
+            # add the constraints that are only in the target.
             if target_cols and len(target_cols) > 0:
-                different[constraint]['deleted'] = target_cols
+                different[constraint]['deleted'] = deleted + target_cols
 
         return different
 
@@ -357,19 +488,31 @@ class SchemaDiffTableCompare(SchemaDiffObjectCompare):
         pk_diff = self.table_constraint_comp(source, target)
         diff_dict.update(pk_diff)
 
-        # When both the source and target tables are partitioned, the
-        # 'partition' submodule branch below rebuilds the whole table
-        # (and every one of its partitions) from scratch, handling any
-        # added, removed or bound-changed partition itself. The generic
+        # When both the source and target tables are partitioned and
+        # their partitioning differs, the 'partition' submodule branch
+        # below rebuilds the whole table (and every one of its
+        # partitions) from scratch, handling any added, removed or
+        # bound-changed partition itself. The generic
         # partition add/remove handling in get_sql_from_table_diff (via
         # _check_for_partitions_in_sql) must not also run in that case:
         # it would detach/recreate the same partitions using their real
         # names ahead of the rebuild script, so the rebuild's row-copy
         # step (which reads from the original table) would miss rows
         # already detached out from under it, silently losing data.
-        if 'partitions' in diff_dict and \
-                source.get('is_partitioned') and target.get('is_partitioned'):
+        both_partitioned = bool(source.get('is_partitioned') and
+                                target.get('is_partitioned'))
+        if 'partitions' in diff_dict and both_partitioned:
             del diff_dict['partitions']
+
+        # The rebuild copies the table with LIKE ... INCLUDING ALL and
+        # drops the original, losing everything LIKE does not copy
+        # (foreign keys, triggers, policies, grants, comments) and failing
+        # outright if another table references it. Only rebuild when the
+        # partitioning itself differs; any other difference is handled by
+        # the ALTER statements generated for the table and its other
+        # submodules (#10816).
+        rebuild_partitions = both_partitioned and \
+            self._partitioning_differs(source, target)
 
         # Get the difference DDL/DML statements for table
         target_params['diff_data'] = diff_dict
@@ -387,10 +530,7 @@ class SchemaDiffTableCompare(SchemaDiffObjectCompare):
                 module_view = \
                     SchemaDiffRegistry.get_node_view(module.node_type)
 
-                if module.node_type == 'partition' and \
-                    ('is_partitioned' in source and source['is_partitioned'])\
-                        and ('is_partitioned' in target and
-                             target['is_partitioned']):
+                if module.node_type == 'partition' and rebuild_partitions:
                     target_ddl = module_view.ddl_compare(
                         target_params=target_params,
                         parent_source_data=source,
@@ -434,6 +574,29 @@ class SchemaDiffTableCompare(SchemaDiffObjectCompare):
                         target_params, diff, **other_param)
 
         return diff
+
+    @staticmethod
+    def _partitioning_differs(source, target):
+        """
+        Return True if the partition scheme or the set of partitions
+        (names and bounds) of two partitioned tables differ.
+
+        :param source: Source table properties
+        :param target: Target table properties
+        :return: True if the partitioning differs
+        """
+        if source.get('partition_scheme') != target.get('partition_scheme'):
+            return True
+
+        def _partitions(table):
+            # A partition's OID differs between databases even when the
+            # partitions are the same, so leave it out of the comparison.
+            return sorted(
+                ({k: v for k, v in partition.items() if k != 'oid'}
+                 for partition in table.get('partitions') or []),
+                key=lambda partition: str(partition.get('partition_name')))
+
+        return _partitions(source) != _partitions(target)
 
     @staticmethod
     def _compare_source_only(added, module_view, source_params, target_params,

@@ -29,6 +29,11 @@ class ColumnGetInheritedTestCase(BaseTestGenerator):
     parent they come from whilst the child's own column does not. Where a
     column is merged from several parents, the first parent in inheritance
     order must be reported. Issues #10534 and #10554.
+
+    On PostgreSQL 18 and later, a NOT VALID NOT NULL constraint added to the
+    parent is copied to the existing child unvalidated, and the child's
+    column must report it as not validated, without a constraint name of its
+    own to rebuild in the child's SQL. Issue #9054.
     """
     url = '/browser/column/obj/'
 
@@ -36,11 +41,19 @@ class ColumnGetInheritedTestCase(BaseTestGenerator):
         ('Get details: For columns of a table inheriting from a parent',
          dict(parent_count=1)),
         ('Get details: For columns merged from two parents',
-         dict(parent_count=2))
+         dict(parent_count=2)),
+        ('Get details: For a column with a NOT VALID NOT NULL inherited from '
+         'a parent',
+         dict(parent_count=1, notvalid_notnull=True))
     ]
+    notvalid_notnull = False
 
     def setUp(self):
         super().setUp()
+        if self.notvalid_notnull and \
+                self.server_information['server_version'] < 180000:
+            self.skipTest('NOT VALID NOT NULL constraints require '
+                          'PostgreSQL 18 or later.')
         self.data = {}
 
         self.db_name = parent_node_dict["database"][-1]["db_name"]
@@ -87,6 +100,21 @@ class ColumnGetInheritedTestCase(BaseTestGenerator):
             '(schema_name, table_name)'.format(parents)
         )
 
+        if self.notvalid_notnull:
+            connection = utils.get_db_connection(self.db_name,
+                                                 self.server['username'],
+                                                 self.server['db_password'],
+                                                 self.server['host'],
+                                                 self.server['port'],
+                                                 self.server['sslmode'])
+            try:
+                connection.cursor().execute(
+                    'ALTER TABLE {0}.{1} ADD NOT NULL name NOT VALID'.format(
+                        self.schema_name, self.parent_name))
+                connection.commit()
+            finally:
+                connection.close()
+
     def runTest(self):
         """
         Fetch the columns of the child table, both as a collection and
@@ -102,6 +130,10 @@ class ColumnGetInheritedTestCase(BaseTestGenerator):
             else:
                 self.assertEqual(expected_parent, col['inheritedfrom'])
                 self.assertEqual(self.parent_id, col['inheritedid'])
+            if self.notvalid_notnull:
+                self.assertEqual(col['name'] == 'name',
+                                 col['notnull_notvalid'])
+                self.assertIsNone(col['notnull_notvalid_conname'])
 
         response = columns_utils.api_get(self, "")
         self.assertEqual(200, response.status_code)

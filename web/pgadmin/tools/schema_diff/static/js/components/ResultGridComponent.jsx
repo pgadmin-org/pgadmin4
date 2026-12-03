@@ -205,6 +205,96 @@ export function setRecordCount(row, filterParams) {
 
 }
 
+function collectLeafRows(nodes, leaves = []) {
+  if (!Array.isArray(nodes)) return leaves;
+
+  nodes.forEach((node) => {
+    if (Array.isArray(node.children)) {
+      collectLeafRows(node.children, leaves);
+    } else {
+      leaves.push(node);
+    }
+  });
+
+  return leaves;
+}
+
+function getStillRequiredDependencyIds(gridData, selectedRowIds) {
+  const selectedSet = new Set(selectedRowIds);
+  const stillRequired = new Set();
+
+  collectLeafRows(gridData).forEach((leaf) => {
+    if (selectedSet.has(`${leaf.id}`)) {
+      (leaf.dependencieRowIds || []).forEach((depId) => {
+        stillRequired.add(`${depId}`);
+      });
+    }
+  });
+
+  return stillRequired;
+}
+
+function deselectChildAndSubChild(children, tempSelectedRows) {
+  children.map((chid) => {
+    let indx = tempSelectedRows.indexOf(chid);
+    indx != -1 && tempSelectedRows.splice(indx, 1);
+  });
+}
+
+function removeUnneededDependencies(dependencyIds, tempSelectedRows, gridData) {
+  if (!dependencyIds || dependencyIds.length === 0) return;
+
+  const stillRequired = getStillRequiredDependencyIds(gridData, tempSelectedRows);
+  dependencyIds.forEach((depId) => {
+    const idStr = `${depId}`;
+    if (!stillRequired.has(idStr)) {
+      const depIndex = tempSelectedRows.indexOf(idStr);
+      depIndex !== -1 && tempSelectedRows.splice(depIndex, 1);
+    }
+  });
+}
+
+export function deselectResultRows(row, tempSelectedRows, gridData = []) {
+  if (row.metadata.isRoot) {
+    deselectChildAndSubChild(row.metadata.subChildren, tempSelectedRows);
+
+    deselectChildAndSubChild(row.metadata.children, tempSelectedRows);
+
+    let rootIndex = tempSelectedRows.indexOf(`${row.id}`);
+    rootIndex != -1 && tempSelectedRows.splice(rootIndex, 1);
+
+  } else if (row.metadata.subChildren) {
+    deselectChildAndSubChild(row.metadata.subChildren, tempSelectedRows);
+
+    let isChildAllInclude = true;
+    row.metadata.children.map((id) => {
+      if (tempSelectedRows.includes(id)) {
+        isChildAllInclude = false;
+      }
+    });
+
+    let rootIndex = tempSelectedRows.indexOf(`${row.id}`);
+    rootIndex != -1 && tempSelectedRows.splice(rootIndex, 1);
+
+    let parentIndex = tempSelectedRows.indexOf(`${row.metadata.parentId}`);
+    (!isChildAllInclude && parentIndex != -1) && tempSelectedRows.splice(parentIndex, 1);
+
+    removeUnneededDependencies(row.metadata.dependencies, tempSelectedRows, gridData);
+
+  } else {
+    let elementIndex = tempSelectedRows.indexOf(`${row.id}`);
+    elementIndex != -1 && tempSelectedRows.splice(elementIndex, 1);
+
+    let parentElIndex = tempSelectedRows.indexOf(`${row.metadata.parentId}`);
+    parentElIndex != -1 && tempSelectedRows.splice(parentElIndex, 1);
+
+    let rootIndex = tempSelectedRows.indexOf(`${row.metadata.rootId}`);
+    rootIndex != -1 && tempSelectedRows.splice(rootIndex, 1);
+
+    removeUnneededDependencies(row.dependencieRowIds, tempSelectedRows, gridData);
+  }
+}
+
 function CellExpanderFormatter({
   row,
   isCellSelected,
@@ -589,59 +679,9 @@ export function ResultGridComponent({ gridData, allRowIds, filterParams, selecte
     }
   }
 
-  function deselectChildAndSubChild(children, tempSelectedRows) {
-    children.map((chid) => {
-      let indx = tempSelectedRows.indexOf(chid);
-      indx != -1 && tempSelectedRows.splice(indx, 1);
-    });
-  }
-
-  function deselectResultRows(row, tempSelectedRows) {
-    if (row.metadata.isRoot) {
-      deselectChildAndSubChild(row.metadata.subChildren, tempSelectedRows);
-
-      deselectChildAndSubChild(row.metadata.children, tempSelectedRows);
-
-      let rootIndex = tempSelectedRows.indexOf(`${row.id}`);
-      rootIndex != -1 && tempSelectedRows.splice(rootIndex, 1);
-
-    } else if (row.metadata.subChildren) {
-      deselectChildAndSubChild(row.metadata.subChildren, tempSelectedRows);
-
-      let isChildAllInclude = true;
-      row.metadata.children.map((id) => {
-        if (tempSelectedRows.includes(id)) {
-          isChildAllInclude = false;
-        }
-      });
-
-      let rootIndex = tempSelectedRows.indexOf(`${row.id}`);
-      rootIndex != -1 && tempSelectedRows.splice(rootIndex, 1);
-
-      let parentIndex = tempSelectedRows.indexOf(`${row.metadata.parentId}`);
-      (!isChildAllInclude && parentIndex != -1) && tempSelectedRows.splice(parentIndex, 1);
-
-      row.metadata.dependencies.map((depid) => {
-        let depIndex = tempSelectedRows.indexOf(`${depid}`);
-        depIndex != -1 && tempSelectedRows.splice(depIndex, 1);
-      });
-
-    } else {
-      let elementIndex = tempSelectedRows.indexOf(`${row.id}`);
-      elementIndex != -1 && tempSelectedRows.splice(elementIndex, 1);
-
-      let parentElIndex = tempSelectedRows.indexOf(`${row.metadata.parentId}`);
-      parentElIndex != -1 && tempSelectedRows.splice(parentElIndex, 1);
-
-      let rootIndex = tempSelectedRows.indexOf(`${row.metadata.rootId}`);
-      rootIndex != -1 && tempSelectedRows.splice(rootIndex, 1);
-
-      row.dependencieRowIds.map((id) => {
-        let deptRowIndex = tempSelectedRows.indexOf(`${id}`);
-        deptRowIndex != -1 && tempSelectedRows.splice(deptRowIndex, 1);
-      });
-    }
-  }
+  const handleDeselectResultRows = (row, tempSelectedRows) => {
+    deselectResultRows(row, tempSelectedRows, gridData);
+  };
 
   function getStyleClassName(row, selectedRowIds, activeRowId) {
     let clsName = null;
@@ -673,7 +713,7 @@ export function ResultGridComponent({ gridData, allRowIds, filterParams, selecte
       renderCell: selectFormatter({
         selectedRows, setSelectedRows, setRootSelection,
         setActiveRow, allRowIds, selectedRowIds,
-        selectedResultRows, deselectResultRows
+        selectedResultRows, deselectResultRows: handleDeselectResultRows
       }),
     },
     {

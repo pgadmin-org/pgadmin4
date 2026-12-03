@@ -7,6 +7,8 @@
 #
 ##########################################################################
 
+import hashlib
+import hmac
 import json
 from collections import OrderedDict
 import pgadmin.browser.server_groups as sg
@@ -33,7 +35,12 @@ from pgadmin.utils.driver import get_driver
 from pgadmin.utils.passexec import normalise_passexec_name, \
     passexec_name_for_api, PASSEXEC_INHERIT
 from pgadmin.utils.master_password import get_crypt_key
+from pgadmin.utils.auth_method import AUTH_METHOD_PASSWORD, \
+    check_auth_method, check_entra_available, check_token_ssl, \
+    check_kerberos_exclusive, is_token_auth_method
 from pgadmin.utils.exception import CryptKeyMissing, ConnectionLost
+from pgadmin.utils.token_auth import check_token_delivery_available, \
+    sign_in_again_response
 from pgadmin.tools.schema_diff.node_registry import SchemaDiffRegistry
 from pgadmin.browser.server_groups.servers.utils import \
     (is_valid_ipaddress, get_replication_type, convert_connection_parameter,
@@ -46,7 +53,9 @@ from sqlalchemy.orm import object_session
 from sqlalchemy.orm.attributes import flag_modified
 from pgadmin.utils.preferences import Preferences
 from .... import socketio as sio
-from pgadmin.utils import get_complete_file_path
+from pgadmin.utils import get_complete_file_path, str_to_bool, \
+    get_invalid_connection_param_key, ServiceNotAllowed, \
+    check_connection_params_allowed
 from pgadmin.settings.utils import with_object_filters
 from pgadmin.utils.server_access import get_server, \
     get_user_server_query, get_server_group
@@ -63,6 +72,7 @@ from pgadmin.utils.server_access import get_server, \
 SENSITIVE_CONN_KEYS = frozenset({
     'passfile', 'sslcert', 'sslkey',
     'sslrootcert', 'sslcrl', 'sslcrldir',
+    'sslkeylogfile',
 })
 
 
@@ -70,6 +80,113 @@ def _is_non_owner(server):
     """True if the server is shared and the current user is not
     the owner.  Centralises the check used in 15+ places."""
     return server.shared and server.user_id != current_user.id
+
+
+def shared_connection_params(owner_params, own_params):
+    """The connection parameters a non-owner of a shared server connects
+    with: the owner's, but each user's own SENSITIVE_CONN_KEYS, never the
+    owner's file paths. Returns a new dict."""
+    # A copy: owner_params may be a MutableDict still attached to the
+    # owner's session-bound row, and mutating it in place would mark that
+    # row dirty for the next commit.
+    params = dict(owner_params or {})
+    own_params = own_params or {}
+    for key in SENSITIVE_CONN_KEYS:
+        if key in own_params:
+            params[key] = own_params[key]
+        else:
+            params.pop(key, None)
+    return params
+
+
+def prepare_sharing_data(data, server=None):
+    """Refuse a create or update payload sent to the servers API that would
+    share a server unless it comes from an administrator, matching the
+    server dialog. The servers.json import enforces the same rule
+    separately, in validate_json_data and load_database_servers.
+    Returns (data, errormsg); data is a plain dict copy.
+
+    A shared value that changes nothing, such as an unchanged false or a
+    non-owner's true, is let through. shared_username only matters for a
+    shared server, and the dialog can send it for anyone because it follows
+    the username field, so it is dropped rather than refused."""
+    data = dict(data)
+    if not config.SERVER_MODE or current_user.has_role('Administrator'):
+        return data, None
+    if data.get('shared') and not (server is not None and server.shared):
+        return data, gettext('Only an administrator can share a server.')
+    data.pop('shared_username', None)
+    return data, None
+
+
+def _named_connection_params(params):
+    """Yield (name, value) for each connection parameter a create or update
+    payload sets, whether it is in the stored dict shape, the dialog's
+    list of {name, value}, or an update's added/changed delta."""
+    if isinstance(params, dict):
+        if any(k in params for k in ('added', 'changed', 'deleted')):
+            for key in ('added', 'changed'):
+                for item in params.get(key) or []:
+                    if isinstance(item, dict) and 'name' in item:
+                        yield item['name'], item.get('value')
+            return
+        yield from params.items()
+    elif isinstance(params, list):
+        for item in params:
+            if isinstance(item, dict) and 'name' in item:
+                yield item['name'], item.get('value')
+
+
+def check_service_data(data):
+    """Return an error message if a create or update payload sets a
+    service, either as the server's service or as a connection parameter,
+    that may not be used in server mode, or a service file, or None."""
+    params = {}
+    if data.get('service'):
+        params['service'] = data['service']
+    for name, value in _named_connection_params(
+            data.get('connection_params')):
+        if name in ('service', 'servicefile') and value:
+            params[name] = value
+    try:
+        check_connection_params_allowed(params)
+    except ServiceNotAllowed as e:
+        return str(e)
+    return None
+
+
+def prepare_connection_params(data):
+    """Return (connection_params, errormsg) for the connection_params of a
+    create payload, in the dict shape they are stored in, after checking
+    them as creating a server does. errormsg is None if they are valid."""
+    # convert_connection_parameter() is bidirectional: list->dict for
+    # save (frontend shape), dict->list for display (DB shape). Here
+    # we want the storage shape (dict). If the input is already a
+    # dict (e.g. from internal callers / tests that mimic stored
+    # form), keep it as-is; otherwise assume frontend list shape and
+    # convert.
+    raw_params = data.get('connection_params', [])
+    if isinstance(raw_params, dict):
+        connection_params = raw_params
+    else:
+        connection_params = convert_connection_parameter(raw_params)
+
+    # Refuse a key that is not an exact libpq keyword: make_conninfo()
+    # quotes values but not keys, so a key carrying its own
+    # "keyword=value" pairs would reach libpq as extra connection
+    # directions.
+    invalid_key = get_invalid_connection_param_key(connection_params)
+    if invalid_key is not None:
+        return None, gettext(
+            'Invalid connection parameter: {0}').format(invalid_key)
+
+    if 'hostaddr' in connection_params and \
+            not is_valid_ipaddress(connection_params['hostaddr']):
+        return None, gettext('Not a valid Host address')
+
+    # To check ssl configuration
+    _, connection_params = check_ssl_fields(connection_params)
+    return connection_params, None
 
 
 def prepare_passexec_data(data, is_non_owner):
@@ -131,16 +248,23 @@ def is_using_passfile(server, manager):
     i.e. no password is saved or held for the session and the manager uses
     the server's passfile. The Change Password dialog (check_pgpass) and
     the change_password endpoint must agree on this, so both call it.
+    A saved password that could not be decrypted counts as not saved.
     """
     passfile = manager.get_connection_param_value('passfile')
+    discarded = getattr(manager, 'saved_password_discarded', False) is True
     return bool(
-        not server.password and not manager.password and
+        (not server.password or discarded) and not manager.password and
         hasattr(server, 'connection_params') and
         server.connection_params and
         'passfile' in server.connection_params and
         passfile and
         server.connection_params['passfile'] == passfile
     )
+
+
+def bad_auth_method_response(errmsg):
+    """The response to a server authentication method that is refused."""
+    return make_json_response(success=0, status=400, errormsg=errmsg)
 
 
 def has_any(data, keys):
@@ -282,23 +406,11 @@ class ServerModule(sg.ServerGroupPluginModule):
         server.tunnel_identity_file = sharedserver.tunnel_identity_file
         server.tunnel_prompt_password = sharedserver.tunnel_prompt_password
 
-        # Override per-user connection_params keys.  Use the
-        # SharedServer value whenever it is present, regardless of
-        # whether the owner's Server has the same key. Work on a copy:
-        # the dict may be a MutableDict still attached to the owner's
-        # session-bound row, and mutating it in place would mark that
-        # row dirty for the next commit.
-        s_conn = dict(getattr(server, 'connection_params', None) or {})
-        ss_conn = getattr(sharedserver, 'connection_params',
-                          None) or {}
-        for key in SENSITIVE_CONN_KEYS:
-            if key in ss_conn:
-                s_conn[key] = ss_conn[key]
-            elif key in s_conn:
-                # Owner has this key but non-owner doesn't —
-                # remove it so the owner's path doesn't leak.
-                del s_conn[key]
-        server.connection_params = s_conn
+        # Apply each user's own connection parameters. For these keys,
+        # never inherit the owner's file paths.
+        server.connection_params = shared_connection_params(
+            getattr(server, 'connection_params', None),
+            getattr(sharedserver, 'connection_params', None))
 
         server.servergroup_id = sharedserver.servergroup_id
         server.username = sharedserver.username
@@ -306,6 +418,9 @@ class ServerModule(sg.ServerGroupPluginModule):
         server.password = sharedserver.password
         server.prepare_threshold = sharedserver.prepare_threshold
         server.kerberos_conn = sharedserver.kerberos_conn
+        # Each non-owner has their own server authentication method; the
+        # owner's is never inherited.
+        server.auth_method = sharedserver.auth_method
         # A SharedServer row created before tags were copied across has
         # NULL tags, which is not the same thing as a user who has
         # cleared every tag they had: the latter leaves an empty list.
@@ -509,7 +624,7 @@ class ServerModule(sg.ServerGroupPluginModule):
         ServerType.register_preferences()
 
     def get_exposed_url_endpoints(self):
-        return ['NODE-server.connect_id']
+        return ['NODE-server.connect_id', 'NODE-server.test_connection']
 
     @staticmethod
     def create_shared_server(data, gid):
@@ -520,63 +635,77 @@ class ServerModule(sg.ServerGroupPluginModule):
         :return: None
         """
 
-        shared_server = None
         try:
             db.session.rollback()
-            user = User.query.filter_by(id=data.user_id).first()
-
-            # Strip owner's sensitive file paths from
-            # connection_params — each user should configure
-            # their own SSL/passfile paths.
-            safe_conn_params = {}
-            if data.connection_params:
-                safe_conn_params = {
-                    k: v for k, v in
-                    data.connection_params.items()
-                    if k not in SENSITIVE_CONN_KEYS
-                }
-
-            shared_server = SharedServer(
-                osid=data.id,
-                user_id=current_user.id,
-                server_owner=user.username,
-                servergroup_id=gid,
-                name=data.name,
-                host=data.host,
-                port=data.port,
-                maintenance_db=data.maintenance_db,
-                username=data.shared_username,
-                save_password=0,
-                comment=None,
-                role=data.role,
-                bgcolor=data.bgcolor if data.bgcolor else None,
-                fgcolor=data.fgcolor if data.fgcolor else None,
-                service=data.service if data.service else None,
-                use_ssh_tunnel=data.use_ssh_tunnel,
-                tunnel_host=data.tunnel_host,
-                tunnel_port=data.tunnel_port
-                if data.tunnel_port else 22,
-                tunnel_username=None,
-                tunnel_authentication=0,
-                tunnel_identity_file=None,
-                tunnel_keep_alive=data.tunnel_keep_alive
-                if data.tunnel_keep_alive else 0,
-                tunnel_prompt_password=0,
-                shared=True,
-                connection_params=safe_conn_params,
-                prepare_threshold=data.prepare_threshold,
-                passexec_cmd=None,
-                passexec_name=None,
-                passexec_expiration=None,
-                kerberos_conn=False,
-                tags=data.tags,
-                post_connection_sql=None
-            )
+            shared_server = ServerModule.new_shared_server(data, gid)
             db.session.add(shared_server)
             db.session.commit()
         except Exception as e:
             db.session.rollback()
             raise e
+
+    @staticmethod
+    def new_shared_server(data, gid):
+        """
+        The SharedServer record a non-owner of the shared server data starts
+        with, not added to the session: the owner's settings without their
+        credentials, file paths or server authentication method.
+        :param data: The owner's Server row.
+        :param gid: The non-owner's server group.
+        :return: SharedServer (transient)
+        """
+        user = User.query.filter_by(id=data.user_id).first()
+
+        # Exclude per-user connection parameters from the owner's
+        # settings. Each user must configure their own file paths.
+        safe_conn_params = {}
+        if data.connection_params:
+            safe_conn_params = {
+                k: v for k, v in
+                data.connection_params.items()
+                if k not in SENSITIVE_CONN_KEYS
+            }
+
+        return SharedServer(
+            osid=data.id,
+            user_id=current_user.id,
+            server_owner=user.username,
+            servergroup_id=gid,
+            name=data.name,
+            host=data.host,
+            port=data.port,
+            maintenance_db=data.maintenance_db,
+            username=data.shared_username,
+            save_password=0,
+            comment=None,
+            role=data.role,
+            bgcolor=data.bgcolor if data.bgcolor else None,
+            fgcolor=data.fgcolor if data.fgcolor else None,
+            service=data.service if data.service else None,
+            use_ssh_tunnel=data.use_ssh_tunnel,
+            tunnel_host=data.tunnel_host,
+            tunnel_port=data.tunnel_port
+            if data.tunnel_port else 22,
+            tunnel_username=None,
+            tunnel_authentication=0,
+            tunnel_identity_file=None,
+            tunnel_keep_alive=data.tunnel_keep_alive
+            if data.tunnel_keep_alive else 0,
+            tunnel_prompt_password=0,
+            shared=True,
+            connection_params=safe_conn_params,
+            prepare_threshold=data.prepare_threshold,
+            passexec_cmd=None,
+            passexec_name=None,
+            passexec_expiration=None,
+            kerberos_conn=False,
+            # A non-owner opts in to a token method themselves, so that
+            # their login token is not sent to a host they did not
+            # choose.
+            auth_method=AUTH_METHOD_PASSWORD,
+            tags=data.tags,
+            post_connection_sql=None
+        )
 
     @staticmethod
     def get_shared_server(server, gid):
@@ -586,7 +715,8 @@ class ServerModule(sg.ServerGroupPluginModule):
         constraint on (osid, user_id) prevents duplicates from
         concurrent requests.
         :param server:
-        :param gid:
+        :param gid: not used; a new record takes the server's own group,
+            not one given in the request.
         :return: shared_server (never None)
         :raises: Exception if SharedServer cannot be created
         """
@@ -597,7 +727,7 @@ class ServerModule(sg.ServerGroupPluginModule):
         if shared_server is None:
             try:
                 ServerModule.create_shared_server(
-                    server, int(gid))
+                    server, server.servergroup_id)
             except IntegrityError:
                 # Unique constraint violation from a concurrent
                 # request — the record now exists.
@@ -657,6 +787,7 @@ class ServerNode(PGChildNodeView):
         'check_pgpass': [{'get': 'check_pgpass'}],
         'clear_saved_password': [{'put': 'clear_saved_password'}],
         'clear_sshtunnel_password': [{'put': 'clear_sshtunnel_password'}],
+        'test_connection': [{}, {'post': 'test_connection'}],
     })
 
     def update_connection_parameter(self, data, server, sharedserver=None):
@@ -950,6 +1081,10 @@ class ServerNode(PGChildNodeView):
                 server.user_id != current_user.id:
             sharedserver = ServerModule.get_shared_server(server, gid)
 
+        # The owner's endpoint before this update; compared with the one
+        # it commits (see _revoke_shared_token_auth()).
+        endpoint_before = self._endpoint_of(server)
+
         # Not all parameters can be modified, while the server is connected
         config_param_map = {
             'name': 'name',
@@ -981,6 +1116,7 @@ class ServerNode(PGChildNodeView):
             'shared': 'shared',
             'shared_username': 'shared_username',
             'kerberos_conn': 'kerberos_conn',
+            'auth_method': 'auth_method',
             'connection_params': 'connection_params',
             'prepare_threshold': 'prepare_threshold',
             'tags': 'tags',
@@ -994,12 +1130,26 @@ class ServerNode(PGChildNodeView):
             'username': gettext('Username'),
             'comment': gettext('Comments'),
             'role': gettext('Role'),
-            'service': gettext('Service')
+            'service': gettext('Service'),
+            'auth_method': gettext('Authentication method')
         }
 
         data = request.form if request.form else json.loads(
             request.data
         )
+
+        data, sharing_err = prepare_sharing_data(data, server)
+        if sharing_err:
+            return forbidden(errmsg=sharing_err)
+
+        # Moving a server to another group needs a group the user owns, as
+        # when creating one. An unchanged group is let through, as a shared
+        # server's non-owner record keeps the owner's group.
+        if 'gid' in data and \
+                str(data['gid']) != \
+                str((sharedserver or server).servergroup_id) and \
+                get_server_group(data['gid'], hide_shared=True) is None:
+            return bad_request(gettext('Server group not found.'))
 
         data, passexec_err = prepare_passexec_data(
             data, _is_non_owner(server))
@@ -1007,11 +1157,82 @@ class ServerNode(PGChildNodeView):
             return make_json_response(
                 success=0, status=400, errormsg=passexec_err)
 
+        service_err = check_service_data(data)
+        if service_err:
+            return forbidden(errmsg=service_err)
+
+        # The delivery only when this update selects the method: an
+        # unrelated edit of a token server is never refused. Before the
+        # connection parameter check, which would refuse the OAuth
+        # parameters of a libpq that does not know them without saying why.
+        if 'auth_method' in data:
+            auth_method_err = check_auth_method(data['auth_method']) or \
+                check_token_delivery_available(data['auth_method'])
+            if auth_method_err:
+                return bad_auth_method_response(auth_method_err)
+
+        # Kerberos and a token method are exclusive, whichever of the two
+        # this update changes.
+        if 'auth_method' in data or 'kerberos_conn' in data:
+            current = sharedserver or server
+            auth_method_err = check_kerberos_exclusive(
+                data.get('auth_method', current.auth_method),
+                data.get('kerberos_conn', current.kerberos_conn))
+            if auth_method_err:
+                return bad_auth_method_response(auth_method_err)
+
         if 'db_res' in data and isinstance(data['db_res'], list):
             data['db_res'] = ','.join(data['db_res'])
 
         # Update connection parameter if any.
         self.update_connection_parameter(data, server, sharedserver)
+
+        # A non-owner connects with the owner's parameters but their own
+        # sensitive ones (see get_shared_server_properties()), so check
+        # those, not the non-sensitive keys their own row keeps.
+        effective_params = None
+        # The owner's endpoint this check sees; a non-owner's opt-in to a
+        # token method is committed only while it is still the endpoint.
+        checked_endpoint = None
+        if sharedserver is not None and _is_non_owner(server):
+            effective_params = shared_connection_params(
+                server.connection_params,
+                data['connection_params'] if 'connection_params' in data
+                else sharedserver.connection_params)
+            if 'auth_method' in data and \
+                    is_token_auth_method(data['auth_method']):
+                checked_endpoint = endpoint_before
+                # The opt-in is for the endpoint the dialog showed; one the
+                # owner changed since is not one this user chose.
+                if data.get('checked_endpoint') != \
+                        self.endpoint_hash(checked_endpoint):
+                    return self._endpoint_changed_response()
+        auth_method_err = self._check_update_auth_method_and_clear_password(
+            data, sharedserver or server, server.host, effective_params)
+        if auth_method_err:
+            return bad_auth_method_response(auth_method_err)
+
+        # Refuse a key that is not an exact libpq keyword (see create()).
+        # The merged parameters live in data['connection_params'] once
+        # update_connection_parameter() has applied the deltas.
+        if 'connection_params' in data:
+            invalid_key = get_invalid_connection_param_key(
+                data['connection_params'])
+            if invalid_key is not None:
+                # A libpq too old for the server's token delivery does not
+                # know its saved OAuth parameters: say that instead.
+                delivery_err = check_token_delivery_available(data.get(
+                    'auth_method', (sharedserver or server).auth_method))
+                if delivery_err:
+                    return bad_auth_method_response(delivery_err)
+                return make_json_response(
+                    success=0,
+                    status=400,
+                    errormsg=gettext(
+                        'Invalid connection parameter: {0}').format(
+                            invalid_key)
+                )
+
         self.update_tags(data, sharedserver or server,
                          server.tags if sharedserver else None)
 
@@ -1051,6 +1272,13 @@ class ServerNode(PGChildNodeView):
             flag_modified(sharedserver or server, 'tags')
 
         try:
+            if not _is_non_owner(server):
+                self._revoke_shared_token_auth(server, endpoint_before)
+            elif checked_endpoint is not None and \
+                    not self._owner_endpoint_unchanged(
+                        server, checked_endpoint):
+                db.session.rollback()
+                return self._endpoint_changed_response()
             db.session.commit()
         except Exception as e:
             current_app.logger.exception(e)
@@ -1062,8 +1290,12 @@ class ServerNode(PGChildNodeView):
         # When server is connected, we don't require to update the connection
         # manager. Because - we don't allow to change any of the parameters,
         # which will affect the connections.
+        # A non-owner's manager is built from their SharedServer overlay,
+        # not the owner's row, or it would take the owner's server
+        # authentication method and connection parameters.
         if not conn.connected():
-            manager.update(server)
+            manager.update(
+                get_driver(PG_DEFAULT_DRIVER)._manager_source(server))
 
         return jsonify(
             node=self.blueprint.generate_browser_node(
@@ -1088,6 +1320,151 @@ class ServerNode(PGChildNodeView):
                 tags=(sharedserver or server).tags
             )
         )
+
+    def _connect_failed_response(
+            self, server, conn, errmsg, use_pgadmin_oauth,
+            prompt_tunnel_password):
+        """The response to a failed connect. A token method gets the error
+        itself, not a database password prompt, unless the SSH tunnel
+        failed to authenticate: a token error once the tunnel is up is not
+        a tunnel password problem. A saved password that could not be
+        decrypted and was dropped is prompted for again."""
+        if use_pgadmin_oauth and \
+                getattr(conn, 'tunnel_auth_failed', False) is not True:
+            prompt_tunnel_password = False
+        prompt_tunnel_password = (
+            prompt_tunnel_password or
+            self._saved_tunnel_password_discarded(conn))
+
+        if use_pgadmin_oauth and not (
+                server.use_ssh_tunnel and prompt_tunnel_password):
+            return make_json_response(
+                status=400, success=0, errormsg=errmsg)
+
+        return self.get_response_for_password(
+            server,
+            401,
+            not use_pgadmin_oauth and (
+                not server.save_password or
+                self._saved_password_discarded(conn)),
+            prompt_tunnel_password,
+            errmsg,
+        )
+
+    # The owner's settings that decide which endpoint a non-owner of a
+    # shared server connects to, and so where their token is sent.
+    ENDPOINT_FIELDS = ('host', 'port', 'connection_params')
+
+    @classmethod
+    def _revoke_shared_token_auth(cls, server, endpoint_before):
+        """When the owner of a shared server changes the endpoint from
+        endpoint_before, turn every non-owner's token method back to
+        password, in the same commit as the change. A non-owner's token is
+        sent only to an endpoint they chose; they opt in again to send it
+        to the new one."""
+        if not server.shared or \
+                cls._endpoint_of(server) == endpoint_before:
+            return
+        # Write the endpoint first, so a non-owner's opt-in that reads it
+        # (see _owner_endpoint_unchanged()) waits for this commit, and is
+        # refused, or commits first and is reset below.
+        db.session.flush()
+        SharedServer.query.filter(
+            SharedServer.osid == server.id,
+            SharedServer.auth_method != AUTH_METHOD_PASSWORD,
+        ).update({'auth_method': AUTH_METHOD_PASSWORD},
+                 synchronize_session=False)
+
+    @staticmethod
+    def _endpoint_of(server):
+        """The owner's ENDPOINT_FIELDS of a shared server's row."""
+        return (server.host, server.port,
+                dict(server.connection_params or {}))
+
+    @staticmethod
+    def endpoint_hash(endpoint):
+        """An opaque digest of an _endpoint_of() value. The server dialog
+        of a non-owner sends it back with an opt-in to a token method, so
+        the opt-in is for the endpoint the dialog showed. It is keyed with
+        the application's secret, so a non-owner cannot confirm a guess at
+        the owner's hidden connection parameters offline."""
+        return hmac.new(
+            str(current_app.config['SECRET_KEY']).encode(),
+            json.dumps(endpoint, sort_keys=True, default=str).encode(),
+            hashlib.sha256).hexdigest()
+
+    @staticmethod
+    def _endpoint_changed_response():
+        return make_json_response(
+            success=0, status=409,
+            errormsg=gettext(
+                'The owner changed the server while it was being edited. '
+                'Reload the server\'s properties and try again.'))
+
+    @classmethod
+    def _owner_endpoint_unchanged(cls, server, checked_endpoint):
+        """Whether the owner's endpoint is still checked_endpoint, such
+        that an owner's change of it either committed before, and is seen
+        here, or waits for this update's commit, and its revocation then
+        resets this update's token method.
+
+        The owner's row is locked before this update's own write, the
+        order the owner's update takes them in (see
+        _revoke_shared_token_auth()), so the two cannot deadlock on
+        PostgreSQL. It is read again once that write is flushed, as SQLite
+        holds no lock for a read made outside a write transaction."""
+        query = db.session.query(
+            Server.host, Server.port, Server.connection_params
+        ).filter(Server.id == server.id)
+        with db.session.no_autoflush:
+            query.with_for_update().first()
+        db.session.flush()
+        row = query.first()
+        return row is not None and \
+            cls._endpoint_of(row) == checked_endpoint
+
+    @staticmethod
+    def _check_update_auth_method_and_clear_password(data, current,
+                                                     server_host=None,
+                                                     effective_params=None):
+        """Check an update against the server authentication method it
+        results in, and clear the saved password when it is a token method.
+        Return an error message, or None.
+
+        A token method is checked when this update selects it, and its
+        destination and sslmode whenever this update changes any of them;
+        an unrelated edit of a token server is never refused. server_host
+        is the host before this update: a non-owner's comes from the
+        owner's server, as do the effective_params they connect with,
+        when given. No database password is kept for a token method:
+        the access token is the credential."""
+        auth_method = data.get('auth_method', current.auth_method)
+        if not is_token_auth_method(auth_method):
+            return None
+
+        if 'auth_method' in data:
+            err = check_entra_available(auth_method)
+            if err:
+                return err
+        if any(key in data for key in (
+                'auth_method', 'connection_params', 'host')):
+            # The merged parameters, once update_connection_parameter()
+            # has applied the deltas.
+            if effective_params is None:
+                effective_params = data['connection_params'] \
+                    if 'connection_params' in data \
+                    else current.connection_params
+            err = check_token_ssl(
+                auth_method, effective_params,
+                data.get('host', server_host))
+            if err:
+                return err
+
+        if any(key in data for key in (
+                'auth_method', 'password', 'save_password')):
+            data['password'] = None
+            data['save_password'] = 0
+        return None
 
     @staticmethod
     def _update_server_details(server, sharedserver,
@@ -1127,7 +1504,7 @@ class ServerNode(PGChildNodeView):
                         arg in _owner_only_fields:
                     continue
                 value = data[arg]
-                if arg == 'password':
+                if arg == 'password' and data[arg] is not None:
                     value = encrypt(data[arg], crypt_key)
                 # sqlite3 do not have boolean type so we need to
                 # convert it manually to integer.
@@ -1152,7 +1529,7 @@ class ServerNode(PGChildNodeView):
 
         if connected:
             for arg in (
-                    'db', 'role', 'service'
+                    'db', 'role', 'service', 'auth_method'
             ):
                 if arg in data:
                     return forbidden(
@@ -1235,8 +1612,10 @@ class ServerNode(PGChildNodeView):
         display_connection_str = self.update_connection_string(manager, server)
 
         shared_server = None
+        endpoint_hash = None
         non_owner = bool(_is_non_owner(server))
         if non_owner:
+            endpoint_hash = self.endpoint_hash(self._endpoint_of(server))
             shared_server = ServerModule.get_shared_server(server, gid)
             server = ServerModule.get_shared_server_properties(server,
                                                                shared_server)
@@ -1301,6 +1680,7 @@ class ServerNode(PGChildNodeView):
             'tunnel_authentication': tunnel_authentication,
             'tunnel_keep_alive': tunnel_keep_alive,
             'kerberos_conn': bool(server.kerberos_conn),
+            'auth_method': server.auth_method or AUTH_METHOD_PASSWORD,
             'gss_authenticated': manager.gss_authenticated,
             'gss_encrypted': manager.gss_encrypted,
             'cloud_status': server.cloud_status,
@@ -1309,6 +1689,7 @@ class ServerNode(PGChildNodeView):
             'prepare_threshold': server.prepare_threshold,
             'tags': tags,
             'post_connection_sql': server.post_connection_sql,
+            'endpoint_hash': endpoint_hash,
         }
 
         return ajax_response(response)
@@ -1352,15 +1733,43 @@ class ServerNode(PGChildNodeView):
             if data[item] == '':
                 data[item] = None
 
+        data, sharing_err = prepare_sharing_data(data)
+        if sharing_err:
+            return forbidden(errmsg=sharing_err)
+
         data, passexec_err = prepare_passexec_data(data, False)
         if passexec_err:
             return make_json_response(
                 success=0, status=400, errormsg=passexec_err)
 
+        service_err = check_service_data(data)
+        if service_err:
+            return forbidden(errmsg=service_err)
+
+        # A missing or blank method means password.
+        auth_method = data.get('auth_method') or AUTH_METHOD_PASSWORD
+        # The delivery before the connection parameters, which would refuse
+        # the OAuth parameters of a libpq that does not know them without
+        # saying why.
+        auth_method_err = check_auth_method(auth_method) or \
+            check_kerberos_exclusive(
+                auth_method, data.get('kerberos_conn', False)) or \
+            check_token_delivery_available(auth_method)
+        if auth_method_err:
+            return bad_auth_method_response(auth_method_err)
+        token_auth = is_token_auth_method(auth_method)
+
         # Get enc key
         crypt_key_present, crypt_key = get_crypt_key()
         if not crypt_key_present:
             raise CryptKeyMissing
+
+        # A server is always filed under one of its owner's own groups,
+        # never under a group another user owns (even one shown because it
+        # holds a shared server).
+        gid = data.get('gid', gid)
+        if get_server_group(gid, hide_shared=True) is None:
+            return bad_request(gettext('Server group not found.'))
 
         # Some fields can be provided with service file so they are optional
         if 'service' in data and not data['service']:
@@ -1380,28 +1789,16 @@ class ServerNode(PGChildNodeView):
                     ).format(arg)
                 )
 
-        # convert_connection_parameter() is bidirectional: list->dict for
-        # save (frontend shape), dict->list for display (DB shape). Here
-        # we want the storage shape (dict). If the input is already a
-        # dict (e.g. from internal callers / tests that mimic stored
-        # form), keep it as-is; otherwise assume frontend list shape and
-        # convert.
-        raw_params = data.get('connection_params', [])
-        if isinstance(raw_params, dict):
-            connection_params = raw_params
-        else:
-            connection_params = convert_connection_parameter(raw_params)
-
-        if 'hostaddr' in connection_params and \
-                not is_valid_ipaddress(connection_params['hostaddr']):
+        connection_params, params_err = prepare_connection_params(data)
+        if params_err:
             return make_json_response(
-                success=0,
-                status=400,
-                errormsg=gettext('Not a valid Host address')
-            )
+                success=0, status=400, errormsg=params_err)
 
-        # To check ssl configuration
-        _, connection_params = check_ssl_fields(connection_params)
+        auth_method_err = check_entra_available(auth_method) or \
+            check_token_ssl(auth_method, connection_params, data.get('host'))
+        if auth_method_err:
+            return bad_auth_method_response(auth_method_err)
+
         # set the connection params again in the data
         if 'connection_params' in data:
             data['connection_params'] = connection_params
@@ -1417,14 +1814,16 @@ class ServerNode(PGChildNodeView):
         try:
             server = Server(
                 user_id=current_user.id,
-                servergroup_id=data.get('gid', gid),
+                servergroup_id=gid,
                 name=data.get('name'),
                 host=data.get('host', None),
                 port=data.get('port'),
                 maintenance_db=data.get('db', None),
                 username=data.get('username'),
+                # The access token is the credential of a token method, so no
+                # password is saved for it.
                 save_password=1 if data.get('save_password', False) and
-                config.ALLOW_SAVE_PASSWORD else 0,
+                config.ALLOW_SAVE_PASSWORD and not token_auth else 0,
                 comment=data.get('comment', None),
                 role=data.get('role', None),
                 db_res=db_restriction,
@@ -1448,6 +1847,7 @@ class ServerNode(PGChildNodeView):
                 passexec_name=data.get('passexec_name', None),
                 passexec_expiration=data.get('passexec_expiration', None),
                 kerberos_conn=1 if data.get('kerberos_conn', False) else 0,
+                auth_method=auth_method,
                 connection_params=connection_params,
                 prepare_threshold=data.get('prepare_threshold', None),
                 tags=data.get('tags', None),
@@ -1460,6 +1860,9 @@ class ServerNode(PGChildNodeView):
             manager = None
             replication_type = None
             tunnel_password_saved = False
+            # The server is kept, and the browser connects it to offer
+            # "Sign in again".
+            sign_in_again = False
 
             if 'connect_now' in data and data['connect_now']:
                 manager = get_driver(PG_DEFAULT_DRIVER).connection_manager(
@@ -1472,7 +1875,10 @@ class ServerNode(PGChildNodeView):
                 password = None
                 passfile = None
                 tunnel_password = ''
-                if 'password' in data and data["password"] != '' and \
+                if token_auth:
+                    # The access token is the credential, not a password.
+                    pass
+                elif 'password' in data and data["password"] != '' and \
                         data["password"] is not None:
                     # login with password
                     have_password = True
@@ -1493,7 +1899,8 @@ class ServerNode(PGChildNodeView):
                     tunnel_password=tunnel_password,
                     server_types=ServerType.types()
                 )
-                if not status:
+                sign_in_again = not status and conn.sign_in_again is True
+                if not status and conn.sign_in_again is not True:
                     db.session.delete(server)
                     db.session.commit()
                     return make_json_response(
@@ -1503,7 +1910,7 @@ class ServerNode(PGChildNodeView):
                             "Unable to connect to server:\n\n{}"
                         ).format(errmsg)
                     )
-                else:
+                elif status:
                     if 'save_password' in data and data['save_password'] and \
                             have_password and config.ALLOW_SAVE_PASSWORD:
                         setattr(server, 'password', password)
@@ -1545,7 +1952,8 @@ class ServerNode(PGChildNodeView):
                     is_password_saved=bool(server.save_password),
                     is_tunnel_password_saved=tunnel_password_saved,
                     user_id=server.user_id,
-                    tags=data.get('tags', None)
+                    tags=data.get('tags', None),
+                    sign_in_again=sign_in_again
                 )
             )
 
@@ -1561,6 +1969,154 @@ class ServerNode(PGChildNodeView):
                 errormsg=str(e)
             )
 
+    @permissions_required(AllPermissionTypes.object_register_server)
+    @pga_login_required
+    def test_connection(self, gid):
+        """
+        Check that a connection can be made with the details entered in the
+        server dialog, before they are saved. The checks a create applies
+        are applied here too. The connection is made the way connecting a
+        saved server makes it, through a manager that is not kept (see
+        TemporaryServerManager), and is closed again straight away, so
+        nothing is saved. The post connection SQL is not run, as it may
+        change data. A server with a token method is tested with a token,
+        refused where create() would refuse it, and gets the same "Sign in
+        again" response as a connect when only a new sign-in can get one.
+        """
+        data = request.form if request.form else json.loads(
+            request.data
+        )
+        data = dict(data)
+        for item in data:
+            if data[item] == '':
+                data[item] = None
+
+        # The server is never shared, so sharing does not apply.
+        data.pop('shared', None)
+        data.pop('shared_username', None)
+
+        data, passexec_err = prepare_passexec_data(data, False)
+        if passexec_err:
+            return make_json_response(
+                success=0, status=400, errormsg=passexec_err)
+
+        service_err = check_service_data(data)
+        if service_err:
+            return forbidden(errmsg=service_err)
+
+        # A missing or blank method means password.
+        auth_method = data.get('auth_method') or AUTH_METHOD_PASSWORD
+        # As in create().
+        auth_method_err = check_auth_method(auth_method) or \
+            check_kerberos_exclusive(
+                auth_method, data.get('kerberos_conn', False)) or \
+            check_token_delivery_available(auth_method)
+        if auth_method_err:
+            return bad_auth_method_response(auth_method_err)
+
+        crypt_key_present, crypt_key = get_crypt_key()
+        if not crypt_key_present:
+            raise CryptKeyMissing
+
+        gid = data.get('gid', gid)
+        if get_server_group(gid, hide_shared=True) is None:
+            return bad_request(gettext('Server group not found.'))
+
+        if not data.get('db'):
+            return make_json_response(
+                status=410, success=0,
+                errormsg=gettext(
+                    "Could not find the required parameter ({})."
+                ).format('db'))
+
+        connection_params, params_err = prepare_connection_params(data)
+        if params_err:
+            return make_json_response(
+                success=0, status=400, errormsg=params_err)
+
+        # Before any token is requested: a server is never tested with a
+        # token that saving it would refuse to send.
+        auth_method_err = check_entra_available(auth_method) or \
+            check_token_ssl(auth_method, connection_params, data.get('host'))
+        if auth_method_err:
+            return bad_auth_method_response(auth_method_err)
+
+        server = Server(
+            user_id=current_user.id,
+            servergroup_id=gid,
+            name=data.get('name'),
+            host=data.get('host', None),
+            port=data.get('port'),
+            maintenance_db=data.get('db', None),
+            username=data.get('username'),
+            role=data.get('role', None),
+            service=data.get('service', None),
+            use_ssh_tunnel=1 if data.get('use_ssh_tunnel', False) else 0,
+            tunnel_host=data.get('tunnel_host', None),
+            tunnel_port=data.get('tunnel_port', 22),
+            tunnel_username=data.get('tunnel_username', None),
+            tunnel_authentication=1 if data.get('tunnel_authentication',
+                                                False) else 0,
+            tunnel_identity_file=data.get('tunnel_identity_file', None),
+            tunnel_prompt_password=1 if data.get('tunnel_prompt_password',
+                                                 True) else 0,
+            tunnel_keep_alive=data.get('tunnel_keep_alive', 0),
+            passexec_cmd=data.get('passexec_cmd', None),
+            passexec_name=data.get('passexec_name', None),
+            passexec_expiration=data.get('passexec_expiration', None),
+            kerberos_conn=1 if data.get('kerberos_conn', False) else 0,
+            connection_params=connection_params,
+            prepare_threshold=data.get('prepare_threshold', None),
+            auth_method=auth_method,
+        )
+
+        # A token method sends a token, never a password typed in the
+        # dialog.
+        password = None
+        if data.get('password') and not is_token_auth_method(auth_method):
+            password = encrypt(data['password'], crypt_key)
+        tunnel_password = ''
+        if data.get('tunnel_password'):
+            tunnel_password = encrypt(data['tunnel_password'], crypt_key)
+
+        manager = get_driver(
+            PG_DEFAULT_DRIVER).temporary_connection_manager(server)
+        conn = manager.connection()
+        try:
+            status, errmsg = conn.connect(
+                password=password,
+                tunnel_password=tunnel_password,
+                server_types=ServerType.types()
+            )
+        except CryptKeyMissing:
+            raise
+        except Exception as e:
+            current_app.logger.exception(e)
+            status, errmsg = False, str(e)
+        finally:
+            conn._release()
+            manager.stop_ssh_tunnel()
+
+        # Only a new sign-in can get the token: the dialog offers one, as
+        # the connect dialog does, then tests again.
+        if not status and conn.sign_in_again is True:
+            return sign_in_again_response(server, errmsg)
+
+        if not status:
+            return make_json_response(
+                status=401,
+                success=0,
+                errormsg=gettext(
+                    "Unable to connect to server:\n\n{}"
+                ).format(errmsg)
+            )
+
+        return make_json_response(
+            success=1,
+            info=gettext('Connection successful.'),
+            data={'version': manager.ver}
+        )
+
     @pga_login_required
     def sql(self, gid, sid):
         return make_json_response(data='')
@@ -1575,10 +2131,24 @@ class ServerNode(PGChildNodeView):
         conn = manager.connection()
 
         if conn.connected():
+            # pg_ls_waldir() needs superuser or pg_monitor, and the
+            # permission is checked before any WHERE clause is evaluated,
+            # so decide whether to include the WAL row up front.
+            status, can_read_wal_dir = conn.execute_scalar(
+                render_template(
+                    "/servers/sql/#{0}#/wal_dir_privilege.sql".format(
+                        manager.version)
+                )
+            )
+
+            if not status:
+                return internal_server_error(errormsg=can_read_wal_dir)
+
             status, res = conn.execute_dict(
                 render_template(
                     "/servers/sql/#{0}#/stats.sql".format(manager.version),
-                    conn=conn, _=gettext
+                    conn=conn, _=gettext,
+                    can_read_wal_dir=can_read_wal_dir
                 )
             )
 
@@ -1732,17 +2302,30 @@ class ServerNode(PGChildNodeView):
         passfile = None
         tunnel_password = None
         save_password = False
+        # Distinguishes "the caller explicitly said false" from "the
+        # caller didn't mention save_password at all" -- only the former
+        # should clear an existing saved credential (see the success
+        # branch below); legacy callers that omit the field must not have
+        # a saved password silently wiped out from under them.
+        save_password_provided = False
         save_tunnel_password = False
         prompt_password = False
         prompt_tunnel_password = False
 
         # Connect the Server
         manager = get_driver(PG_DEFAULT_DRIVER).connection_manager(sid)
-        # Update the manager with the server details if not connected and
-        # the API call is not made from SQL Editor or View/Edit Data tool
-        if not manager.connection().connected() and not is_qt:
+        # Update the manager with the server details only if none of its
+        # connections is open and the API call is not made from SQL Editor
+        # or View/Edit Data tool. update() releases every connection of the
+        # server, including those of open Query Tool and View/Edit Data
+        # tabs: tabs restored at login connect before the Object Explorer
+        # does, and would be left polling a transaction without a
+        # connection ("Transaction status check failed.").
+        if not manager.has_live_connection() and not is_qt:
             manager.update(server)
         conn = manager.connection()
+
+        use_pgadmin_oauth = is_token_auth_method(manager.auth_method)
 
         # Get enc key
         crypt_key_present, crypt_key = get_crypt_key()
@@ -1772,13 +2355,26 @@ class ServerNode(PGChildNodeView):
                 except Exception as e:
                     current_app.logger.exception(e)
                     return internal_server_error(errormsg=str(e))
-        if 'password' not in data and (server.kerberos_conn is False or
-                                       server.kerberos_conn is None):
+
+        if use_pgadmin_oauth:
+            # The pgAdmin OAuth bearer token is the database credential.
+            password = None
+            save_password = False
+        elif 'password' not in data and (server.kerberos_conn is False or
+                                         server.kerberos_conn is None):
 
             passfile_param = None
             if hasattr(server, 'connection_params') and \
                     'passfile' in server.connection_params:
                 passfile_param = server.connection_params['passfile']
+
+            passfile_path = None
+            if passfile_param:
+                try:
+                    passfile_path = get_complete_file_path(passfile_param)
+                except PermissionError as e:
+                    return self.get_response_for_password(
+                        server, 401, False, prompt_tunnel_password, str(e))
 
             conn_passwd = getattr(conn, 'password', None)
             if conn_passwd is None and not server.save_password and \
@@ -1786,15 +2382,23 @@ class ServerNode(PGChildNodeView):
                     manager.passexec is None and \
                     server.service is None:
                 prompt_password = True
-            elif passfile_param and passfile_param != '' and \
-                    get_complete_file_path(passfile_param):
+            elif passfile_path:
                 passfile = passfile_param
             else:
                 password = conn_passwd or server.password
         else:
             password = data['password'] if 'password' in data else None
-            save_password = data['save_password']\
-                if 'save_password' in data else False
+            # The password-prompt dialog seeds its checkbox from the
+            # server's current save_password setting (see
+            # get_response_for_password) and sends it only when the server
+            # reported that setting or the user ticked the box. So a value
+            # here is the user's explicit choice -- including unchecking it
+            # for a server previously configured to save its password --
+            # while a missing field means "unknown" and leaves any saved
+            # password alone.
+            save_password_provided = 'save_password' in data
+            save_password = str_to_bool(
+                data['save_password'] if save_password_provided else False)
 
             try:
                 # Encrypt the password before saving with user's login
@@ -1824,9 +2428,9 @@ class ServerNode(PGChildNodeView):
                 server_types=ServerType.types()
             )
         except Exception as e:
-            return self.get_response_for_password(
-                server, 401, not server.save_password, prompt_tunnel_password,
-                getattr(e, 'message', str(e)))
+            return self._connect_failed_response(
+                server, conn, getattr(e, 'message', str(e)),
+                use_pgadmin_oauth, prompt_tunnel_password)
 
         if not status:
             current_app.logger.error(
@@ -1836,15 +2440,28 @@ class ServerNode(PGChildNodeView):
             if errmsg.find('Ticket expired') != -1:
                 return internal_server_error(errmsg)
 
-            return self.get_response_for_password(
-                server, 401, not server.save_password,
-                prompt_tunnel_password, errmsg)
+            if conn.sign_in_again is True:
+                return sign_in_again_response(server, errmsg)
+
+            return self._connect_failed_response(
+                server, conn, errmsg, use_pgadmin_oauth,
+                prompt_tunnel_password)
         else:
-            if save_password and config.ALLOW_SAVE_PASSWORD:
+            # allow_save_password is false when the encryption key only
+            # lasts for this session, so a password saved now couldn't be
+            # decrypted at the next login.
+            if save_password and config.ALLOW_SAVE_PASSWORD and \
+                    session.get('allow_save_password', False):
                 try:
                     # 1 is True in SQLite as no boolean type
                     if _is_non_owner(server):
                         setattr(shared_server, 'save_password', 1)
+                        # `server` is a detached overlay (see
+                        # get_shared_server_properties) built before this
+                        # write, so it won't pick up the SharedServer
+                        # change on its own -- keep it in sync since the
+                        # connect response below reports its state.
+                        server.save_password = 1
                     else:
                         setattr(server, 'save_password', 1)
 
@@ -1858,6 +2475,28 @@ class ServerNode(PGChildNodeView):
                     db.session.commit()
                 except Exception as e:
                     # Release Connection
+                    current_app.logger.exception(e)
+                    manager.release(database=server.maintenance_db)
+                    conn = None
+
+                    return internal_server_error(errormsg=str(e))
+            elif save_password_provided and not save_password and \
+                    server.save_password and config.ALLOW_SAVE_PASSWORD:
+                # The user explicitly unticked "Save Password" on a server
+                # that had one saved -- clear it instead of leaving the
+                # now-stale credential and flag in place.
+                try:
+                    if _is_non_owner(server):
+                        setattr(shared_server, 'save_password', 0)
+                        setattr(shared_server, 'password', None)
+                        # Keep the detached overlay in sync -- see the
+                        # comment in the save_password branch above.
+                        server.save_password = 0
+                    else:
+                        setattr(server, 'save_password', 0)
+                        setattr(server, 'password', None)
+                    db.session.commit()
+                except Exception as e:
                     current_app.logger.exception(e)
                     manager.release(database=server.maintenance_db)
                     conn = None
@@ -2094,6 +2733,16 @@ class ServerNode(PGChildNodeView):
 
             # Check against old password only if no pgpass file
             if not is_passfile:
+                # With no password held (e.g. trust, certificate or
+                # Kerberos authentication), there is nothing to verify
+                # the current password against.
+                if not manager.password:
+                    return bad_request(gettext(
+                        "The current password cannot be verified because "
+                        "no password is held for this connection. Use "
+                        "ALTER ROLE in the Query Tool to change it."
+                    ))
+
                 decrypted_password = decrypt(manager.password, crypt_key)
                 if isinstance(decrypted_password, bytes):
                     decrypted_password = decrypted_password.decode()
@@ -2271,6 +2920,22 @@ class ServerNode(PGChildNodeView):
             )
             return internal_server_error(errormsg=str(e))
 
+    @staticmethod
+    def _saved_password_discarded(conn):
+        """
+        Whether the saved server password was undecryptable and dropped, in
+        which case the user must be prompted even if a password is "saved".
+        """
+        return bool(getattr(conn, 'saved_password_discarded', False))
+
+    @staticmethod
+    def _saved_tunnel_password_discarded(conn):
+        """
+        Whether the saved SSH tunnel password was undecryptable and dropped.
+        """
+        manager = getattr(conn, 'manager', None)
+        return bool(getattr(manager, 'saved_tunnel_password_discarded', False))
+
     def get_response_for_password(self, server, status, prompt_password=False,
                                   prompt_tunnel_password=False, errmsg=None):
 
@@ -2286,6 +2951,7 @@ class ServerNode(PGChildNodeView):
                 "service": server.service,
                 "prompt_tunnel_password": prompt_tunnel_password,
                 "prompt_password": prompt_password,
+                "save_password": bool(server.save_password),
                 "allow_save_password":
                     True if config.ALLOW_SAVE_PASSWORD and
                     'allow_save_password' in session and
@@ -2308,6 +2974,7 @@ class ServerNode(PGChildNodeView):
                 "errmsg": errmsg,
                 "service": server.service,
                 "prompt_password": True,
+                "save_password": bool(server.save_password),
                 "allow_save_password":
                     True if config.ALLOW_SAVE_PASSWORD and
                     'allow_save_password' in session and

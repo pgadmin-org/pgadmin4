@@ -11,6 +11,7 @@ import os
 import select
 import struct
 import time
+from importlib import metadata
 
 import config
 import re
@@ -27,12 +28,17 @@ from pgadmin.browser.utils import underscore_unescape, underscore_escape
 from pgadmin.utils import PgAdminModule
 from pgadmin.utils.driver import get_driver
 from ... import socketio as sio
-from pgadmin.utils import get_complete_file_path
+from pgadmin.utils import get_complete_file_path, does_utility_exist
+from pgadmin.utils.locker import kerberos_environ, kerberos_libpq_env
 from pgadmin.authenticate import socket_login_required, \
     socket_permissions_required
 from pgadmin.model import Server
 from pgadmin.utils.server_access import get_server
 from pgadmin.tools.user_management.PgAdminPermissions import AllPermissionTypes
+
+# pywinpty 2.0.x, the newest series that installs on Python 3.9, leaves
+# argv[0] off the command line; 3.1.2 and later put it there themselves.
+PYWINPTY_OMITS_ARGV0 = False
 
 if _platform == 'win32':
     # Check Windows platform support for WinPty api, Disable psql
@@ -41,6 +47,12 @@ if _platform == 'win32':
         from winpty import PtyProcess
     except ImportError as error:
         config.ENABLE_PSQL = False
+    else:
+        try:
+            PYWINPTY_OMITS_ARGV0 = \
+                int(metadata.version('pywinpty').split('.')[0]) < 3
+        except (metadata.PackageNotFoundError, ValueError):
+            pass
 else:
     import fcntl
     import termios
@@ -110,7 +122,7 @@ def panel(trans_id):
             params['db'] = underscore_escape(data['db_name']) \
                 if 'db_name' in data else 'postgres'
             params['role'] = underscore_escape(data['role'])
-        set_env_variables(is_win=_platform == 'win32')
+        set_env_variables()
         return render_template("psql/index.html",
                                params=json.dumps(params))
     else:
@@ -120,11 +132,9 @@ def panel(trans_id):
             params=json.dumps(params))
 
 
-def set_env_variables(is_win=False):
+def set_env_variables():
     # Set TERM env for xterm.
     os.environ['TERM'] = 'xterm'
-    if is_win:
-        os.environ['PYWINPTY_BACKEND'] = '1'
     # If psql is enabled in server mode, set psqlrc and hist paths
     # to individual user storage.
     if config.ENABLE_PSQL and config.SERVER_MODE:
@@ -167,16 +177,23 @@ def connect():
                  to=request.sid)
 
 
-def get_user_env():
-    env = os.environ
+def get_user_env(extra_env=None):
+    """
+    Return the environment for a psql process: a copy of pgAdmin's own,
+    which must not be changed because it is shared by every user, with the
+    user's psqlrc and history files in server mode, and extra_env.
+    """
+    env = os.environ.copy()
     if config.ENABLE_PSQL and config.SERVER_MODE:
         user_env = json.loads(os.environ[current_user.username])
         env['PSQLRC'] = user_env['PSQLRC']
         env['PSQL_HISTORY'] = user_env['PSQL_HISTORY']
+    if extra_env:
+        env.update(extra_env)
     return env
 
 
-def create_pty_terminal(connection_data, server_id):
+def create_pty_terminal(connection_data, server_id, env=None):
     # Create the pty terminal process, parent and fd are file descriptors
     # for parent and child.
     parent, fd = pty.openpty()
@@ -189,7 +206,7 @@ def create_pty_terminal(connection_data, server_id):
                              stdout=fd,
                              stderr=fd,
                              universal_newlines=True,
-                             env=get_user_env()
+                             env=get_user_env(env)
                              )
 
         app.config['sessions'][request.sid] = parent
@@ -304,12 +321,35 @@ def close_pty_process(process):
                 pass
 
 
-def windows_platform(connection_data, sid, max_read_bytes, server_id):
+# pywinpty's legacy WinPTY backend. ConPTY, its default, is 0.
+WINPTY_BACKEND = 1
+
+
+def spawn_windows_pty(argv, env):
+    """
+    Start argv in a Windows pseudo-terminal. This is shared with the tests
+    in tests/test_windows_pty_psql.py, which run a real psql through it, so
+    that a pywinpty upgrade that changes how it builds the command line is
+    caught in CI rather than by users.
+
+    pywinpty 3.1.2 and later put argv[0] on the command line themselves,
+    quoted, so it is passed through unchanged; repeating it would make psql
+    read its own path as the database name. The 2.0.x series, still used on
+    Python 3.9, leaves it off, so there the executable is repeated (#10714).
+    """
+    argv = list(argv)
+    if PYWINPTY_OMITS_ARGV0:
+        argv = argv[:1] + argv
+    return PtyProcess.spawn(argv, env=env, backend=WINPTY_BACKEND)
+
+
+def windows_platform(connection_data, sid, max_read_bytes, server_id,
+                     env=None):
     # Spawn psql directly rather than typing its command line into cmd.exe,
     # so that the user is not left at a shell prompt when psql exits, and
     # the connection string is never parsed by cmd.exe.
     try:
-        process = PtyProcess.spawn(connection_data, env=get_user_env())
+        process = spawn_windows_pty(connection_data, get_user_env(env))
     except Exception as e:
         # start_process has already registered this socket against the
         # server, so forget it again and show the error in the terminal.
@@ -378,13 +418,14 @@ def non_windows_platform(parent, p, fd, data, max_read_bytes, sid):
                 pass
 
 
-def pty_handel_io(connection_data, data, sid):
+def pty_handel_io(connection_data, data, sid, env=None):
     max_read_bytes = 1024 * 20
     if _platform == 'win32':
         windows_platform(connection_data, sid, max_read_bytes,
-                         int(data['sid']))
+                         int(data['sid']), env)
     else:
-        p, parent, fd = create_pty_terminal(connection_data, int(data['sid']))
+        p, parent, fd = create_pty_terminal(connection_data, int(data['sid']),
+                                            env)
         non_windows_platform(parent, p, fd, data, max_read_bytes, sid)
 
 
@@ -398,11 +439,12 @@ def start_process(data):
     """
     @copy_current_request_context
     def read_and_forward_pty_output(sid, data):
-        pty_handel_io(connection_data, data, sid)
+        pty_handel_io(connection_data, data, sid, psql_env)
 
     # Check user is authenticated and PSQL is enabled in config.
     if current_user.is_authenticated and config.ENABLE_PSQL:
         connection_data = []
+        psql_env = dict()
         connection_successful = False
         try:
             db = ''
@@ -413,20 +455,16 @@ def start_process(data):
 
             _, manager = _get_connection(int(data['sid']), data)
             psql_utility = manager.utility('sql')
-            if psql_utility is None or not os.path.exists(psql_utility):
+            utility_error = does_utility_exist(psql_utility)
+            if utility_error:
                 sio.emit('pty-output',
                          {
-                             'result': gettext(
-                                 'PSQL utility not found. Specify the valid '
-                                 'binary path in the preferences for the '
-                                 'appropriate server version, or select '
-                                 '"Set as default" to use an existing binary '
-                                 'path.'),
+                             'result': utility_error,
                              'error': True},
                          namespace='/pty', room=request.sid)
                 return
             connection_data = get_connection_str(psql_utility, db,
-                                                 manager)
+                                                 manager, psql_env)
             connection_successful = True
         except Exception as e:
             # If any error raised during the start the PSQL emit error to UI.
@@ -497,17 +535,26 @@ def _get_connection(sid, data):
         raise
 
 
-def get_connection_str(psql_utility, db, manager):
+def get_connection_str(psql_utility, db, manager, env):
     """
     Get connection string(through connection dsn)
     :param psql_utility: PostgreSQL binary path.
     :param db: database name to connect specific db.
+    :param env: a dict to put the environment psql needs in, which is
+        the password and the Kerberos settings.
     :return: connection attribute list for PSQL connection.
     """
-    manager.export_password_env('PGPASSWORD')
+    manager.export_password_env(env, 'PGPASSWORD')
+    # Set explicitly, as pgAdmin's own environment holds another user's
+    # Kerberos credential cache whilst that user is connecting.
+    env.update(kerberos_environ(manager.kerberos_conn))
+    # psql has its own libpq, so tell it through its environment to refuse
+    # GSSAPI and SSPI where it may not use them.
+    kerberos_libpq_env(env, manager.kerberos_conn)
     database = db if db != '' else 'postgres'
     user = underscore_unescape(manager.user) if manager.user else None
-    conn_attr = manager.create_connection_string(database, user)
+    conn_attr = manager.create_connection_string(
+        database, user, for_utility=True)
 
     conn_attr_list = list()
     conn_attr_list.append(psql_utility)

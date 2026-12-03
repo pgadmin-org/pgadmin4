@@ -75,6 +75,14 @@ const Root = styled('div')(({theme}) => ({
     padding: theme.spacing(1),
     border: `1px solid ${theme.otherVars.borderColor}`
   },
+  // A raw note reads as part of the form, so it takes the form's background
+  // rather than the theme's paper colour.
+  '& .Form-noteRaw': {
+    backgroundColor: 'transparent',
+  },
+  '& .Form-noteRoot a, & .Form-noteRaw a': {
+    color: theme.otherVars.hyperlinkColor,
+  },
   '& .Form-plainstring': {
     padding: theme.spacing(0.5),
   }
@@ -438,6 +446,9 @@ export function InputText({ref, cid, helpid, readonly, disabled, value, onChange
   if (_.isNull(finalValue) || _.isUndefined(finalValue)) finalValue = '';
 
   const [val, setVal] = useState(finalValue);
+  // Set once the user edits the value, so that merely focusing and leaving
+  // the field does not trim a value that came from the server.
+  const editedRef = useRef(false);
 
   useEffect(() => setVal(finalValue), [finalValue]);
   const onChangeFinal = (e) => {
@@ -452,8 +463,25 @@ export function InputText({ref, cid, helpid, readonly, disabled, value, onChange
     if (controlProps?.formatter) {
       changeVal = controlProps.formatter.toRaw(changeVal);
     }
+    editedRef.current = true;
     setVal(changeVal);
     onChange?.(changeVal);
+  };
+
+  // Trim leading and trailing whitespace when the user leaves the field,
+  // rather than on every keystroke, so that spaces inside the value can
+  // still be typed.
+  const {trimOnBlur, ...inputControlProps} = controlProps ?? {};
+  const onBlurFinal = (e) => {
+    if (trimOnBlur && editedRef.current && typeof(val) === 'string') {
+      const trimmed = val.trim();
+      if (trimmed !== val) {
+        setVal(trimmed);
+        onChange?.(trimmed);
+      }
+    }
+    editedRef.current = false;
+    controlProps?.onBlur?.(e);
   };
 
   const filteredProps = _.pickBy(props, (_v, key)=>(
@@ -490,10 +518,8 @@ export function InputText({ref, cid, helpid, readonly, disabled, value, onChange
       {
         ...(controlProps?.onFocus && { onFocus: controlProps.onFocus })
       }
-      {
-        ...(controlProps?.onBlur && { onBlur: controlProps.onBlur })
-      }
-      {...controlProps}
+      {...inputControlProps}
+      onBlur={onBlurFinal}
       {...filteredProps}
       {...(['numeric', 'int'].indexOf(type) > -1 ? { type: 'tel' } : { type: type })}
     />
@@ -544,6 +570,7 @@ export function InputFileSelect({ controlProps, onChange, disabled, readonly, is
       dialog_type: controlProps.dialogType || 'select_file',
       dialog_title: controlProps.dialogTitle || '',
       btn_primary: controlProps.btnPrimary || '',
+      purpose: controlProps.dialogPurpose,
     };
     showFileManager(params, (fileName, dir)=>{
       if (dir && dir != MY_STORAGE){
@@ -1011,6 +1038,8 @@ export function InputSelect({ref, cid, helpid, onChange, options, readonly = fal
       .then((res) => {
         /* If component unmounted, dont update state */
         if (!umounted) {
+          /* Clear any error left by an earlier failed load */
+          onError?.(null);
           optionsLoaded?.(res, value);
           /* Auto select if any option has key as selected */
           const flatRes = flattenSelectOptions(res || []);
@@ -1219,7 +1248,7 @@ export function FormNote({ text, className, controlProps }) {
   return (
     <Root>
       <Box className={className}>
-        <Paper elevation={0} className={controlProps?.raw ? '' : 'Form-noteRoot'}>
+        <Paper elevation={0} className={controlProps?.raw ? 'Form-noteRaw' : 'Form-noteRoot'}>
           {!controlProps?.raw && <Box paddingRight="0.25rem"><DescriptionIcon fontSize="small" /></Box>}
           <Box>{parseHelpHTML(text)}</Box>
         </Paper>

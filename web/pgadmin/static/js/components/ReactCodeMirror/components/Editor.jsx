@@ -17,6 +17,14 @@ import { checkTrojanSource } from 'sources/utils';
 import usePreferences from '../../../../../preferences/static/js/store';
 import KeyboardArrowRightRoundedIcon from '@mui/icons-material/KeyboardArrowRightRounded';
 import ExpandMoreRoundedIcon from '@mui/icons-material/ExpandMoreRounded';
+import {
+  handleOsFileDrop,
+  handleOsFileDragOver,
+  handleEditorBlur,
+  handleEditorMouseUp,
+  handleEditorKeyUp,
+  rememberCaretPos,
+} from '../sqlFileDrop';
 
 // Codemirror packages
 import {
@@ -29,7 +37,7 @@ import {
   EditorView,
   keymap,
 } from '@codemirror/view';
-import { EditorState, Compartment } from '@codemirror/state';
+import { EditorState, Compartment, Prec } from '@codemirror/state';
 import { history, defaultKeymap, historyKeymap, indentLess, indentMore, deleteCharBackwardStrict, copyLineDown } from '@codemirror/commands';
 import { closeBrackets, autocompletion, closeBracketsKeymap, completionKeymap, acceptCompletion } from '@codemirror/autocomplete';
 import {
@@ -58,13 +66,26 @@ import plpgsqlFoldService from '../extensions/plpgsqlFoldService';
 const arrowRightHtml = ReactDOMServer.renderToString(<KeyboardArrowRightRoundedIcon style={{width: '16px', fill: 'currentcolor'}} />);
 const arrowDownHtml = ReactDOMServer.renderToString(<ExpandMoreRoundedIcon style={{width: '16px', fill: 'currentcolor'}} />);
 
-function handleDrop(e, editor) {
+/** Resolve drop insert position from mouse coords (fallback: document end). */
+function getDropPos(editor, event) {
+  const x = event?.clientX ?? event?.x;
+  const y = event?.clientY ?? event?.y;
+  if (typeof x === 'number' && typeof y === 'number') {
+    const pos = editor.posAtCoords({ x, y }, false);
+    if (typeof pos === 'number') {
+      return pos;
+    }
+  }
+  return editor.state.doc.length;
+}
+
+/** Handle tree/object-explorer text drops on the editor. */
+export function handleExplorerDrop(e, editor) {
   let dropDetails = null;
   try {
     dropDetails = JSON.parse(e.dataTransfer.getData('text'));
 
     /* Stop firefox from redirecting */
-
     if (e.preventDefault) {
       e.preventDefault();
     }
@@ -76,13 +97,28 @@ function handleDrop(e, editor) {
     return false;
   }
 
-  const dropPos = editor.posAtCoords({ x: e.x, y: e.y });
+  const dropPos = getDropPos(editor, e);
+  const insert = dropDetails.text || '';
+  const changes = editor.state.changes({ from: dropPos, to: dropPos, insert });
+  const insertAt = changes.mapPos(dropPos, -1);
+  const anchor = Math.min(insertAt + (dropDetails.cur?.from ?? 0), changes.newLength);
+  const head = Math.min(insertAt + (dropDetails.cur?.to ?? 0), changes.newLength);
   editor.dispatch({
-    changes: { from: dropPos, to: dropPos, insert: dropDetails.text || '' },
-    selection: { anchor: dropPos + dropDetails.cur.from, head: dropPos + dropDetails.cur.to }
+    changes,
+    selection: { anchor, head },
+    scrollIntoView: true,
   });
 
   editor.focus();
+  return true;
+}
+
+/** Handle OS file drops or tree/object-explorer text drops on the editor. */
+export function handleDrop(e, editor) {
+  if (handleOsFileDrop(e, editor)) {
+    return true;
+  }
+  return handleExplorerDrop(e, editor);
 }
 
 function calcFontSize(fontSize) {
@@ -115,6 +151,21 @@ function insertTabWithUnit({ state, dispatch }) {
   return true;
 }
 
+/* Tab and Shift+Tab indent in an editable editor and are always consumed
+   there. A read-only editor leaves them to the browser, so the keyboard can
+   move the focus out of it. */
+export const tabKeyBinding = {
+  key: 'Tab',
+  run: (view)=>!view.state.readOnly && insertTabWithUnit(view),
+  shift: (view)=>{
+    if(view.state.readOnly) {
+      return false;
+    }
+    indentLess(view);
+    return true;
+  },
+};
+
 /* React wrapper for CodeMirror */
 const defaultExtensions = [
   highlightSpecialChars(),
@@ -131,12 +182,7 @@ const defaultExtensions = [
   keymap.of([{
     key: 'Tab',
     run: acceptCompletion,
-  },{
-    key: 'Tab',
-    preventDefault: true,
-    run: insertTabWithUnit,
-    shift: indentLess,
-  },{
+  }, tabKeyBinding, {
     key: 'Backspace',
     preventDefault: true,
     run: deleteCharBackwardStrict,
@@ -149,10 +195,6 @@ const defaultExtensions = [
   }]),
   PgSQL.language.data.of({
     autocomplete: false,
-  }),
-  EditorView.domEventHandlers({
-    drop: handleDrop,
-    paste: handlePaste,
   }),
   errorMarkerExtn(),
   indentService.of((context, pos) => {
@@ -173,7 +215,7 @@ export default function Editor({
   currEditor, name, value, options, onCursorActivity, onChange, readonly,
   disabled, autocomplete = false, autocompleteOnKeyPress, breakpoint = false, onBreakPointChange,
   showActiveLine=false, keepHistory = true, cid, helpid, labelledBy,
-  customKeyMap, language='pgsql'
+  customKeyMap, language='pgsql', sqlFileDrop = false
 }) {
   const checkIsMounted = useIsMounted();
 
@@ -196,8 +238,24 @@ export default function Editor({
   useEffect(() => {
     if (!checkIsMounted()) return;
     const osEOL = OS_EOL === 'crlf' ? '\r\n' : '\n';
+    /* Query Tool opt-in: preference-aware OS file drop. Other editors keep
+     * explorer drops only and leave OS files to CodeMirror's default handler. */
+    const dropEventHandlers = sqlFileDrop
+      ? Prec.highest(EditorView.domEventHandlers({
+        drop: handleDrop,
+        paste: handlePaste,
+        dragover: handleOsFileDragOver,
+        blur: handleEditorBlur,
+        mouseup: handleEditorMouseUp,
+        keyup: handleEditorKeyUp,
+      }))
+      : EditorView.domEventHandlers({
+        drop: handleExplorerDrop,
+        paste: handlePaste,
+      });
     const finalExtns = [
       ...defaultExtensions,
+      dropEventHandlers,
     ];
     if (finalOptions.lineNumbers) {
       finalExtns.push(lineNumbers());
@@ -215,9 +273,15 @@ export default function Editor({
           ].concat(keepHistory ? [history()] : [])),
           [EditorView.updateListener.of(function(update) {
             if(update.selectionSet) {
+              if (sqlFileDrop) {
+                rememberCaretPos(update.view);
+              }
               onCursorActivity?.(update.view.getCursor(), update.view);
             }
             if(update.docChanged) {
+              if (sqlFileDrop) {
+                rememberCaretPos(update.view);
+              }
               onChange?.(update.view.getValue(), update.view);
             }
             if(breakpoint) {
@@ -280,7 +344,17 @@ export default function Editor({
     if (!checkIsMounted()) return;
     const keys = keymap.of([
       // Filtering out the default keymaps so that it uses the custom keymaps.
-      customKeyMap??[], ...completionKeymap.filter(k => k.key != 'Ctrl-Space'),
+      customKeyMap??[],
+      // In a dialog, Ctrl/Cmd+Enter saves and closes it (issue #7167), so
+      // claim the key there to stop defaultKeymap's Mod-Enter
+      // (insertBlankLine) adding a newline that then gets saved. The keydown
+      // still bubbles up to the dialog's handler. Elsewhere, such as the
+      // Query Tool, this returns false and Mod-Enter behaves as before.
+      {
+        key: 'Mod-Enter',
+        run: (view) => Boolean(view.dom.closest('[data-save-on-mod-enter]')),
+      },
+      ...completionKeymap.filter(k => k.key != 'Ctrl-Space'),
       defaultKeymap.filter(k => k.key != 'Mod-/'), closeBracketsKeymap, historyKeymap,
       foldKeymap
     ].flat());
@@ -472,4 +546,5 @@ Editor.propTypes = {
   labelledBy: PropTypes.string,
   customKeyMap: PropTypes.array,
   language: PropTypes.string,
+  sqlFileDrop: PropTypes.bool,
 };

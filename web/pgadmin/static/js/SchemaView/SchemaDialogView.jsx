@@ -139,21 +139,44 @@ export default function SchemaDialogView({
 
     const onSaved = closeOnSave === true ? () => props.onClose?.() : undefined;
 
-    if (!schema.warningText) {
-      save(schemaState.changes(true), onSaved);
+    // Taken now, so that what is saved is what the warning was decided for,
+    // even if the form changes whilst getWarningText() is pending.
+    const changeData = schemaState.changes(true);
+    const queryParams = getForQueryParams(schemaState._changes);
+
+    const confirmAndSave = (warningText) => {
+      // The dialog may have been closed whilst the warning was pending.
+      if (!checkIsMounted()) return;
+
+      if (!warningText) {
+        save(changeData, onSaved);
+        return;
+      }
+
+      Notifier.confirm(
+        gettext('Warning'),
+        warningText,
+        () => { if (checkIsMounted()) save(changeData, onSaved); },
+        () => {
+          setSaving(false);
+          setLoaderText('');
+          return true;
+        },
+      );
+    };
+
+    // A schema whose warning depends on the server's view of the changes
+    // provides getWarningText(), which may return a promise; any other
+    // schema sets warningText as it validates.
+    if (!schema.getWarningText) {
+      confirmAndSave(schema.warningText);
       return;
     }
 
-    Notifier.confirm(
-      gettext('Warning'),
-      schema.warningText,
-      () => { save(schemaState.changes(true), onSaved); },
-      () => {
-        setSaving(false);
-        setLoaderText('');
-        return true;
-      },
-    );
+    // Called inside then() so that a hook that throws is handled as well.
+    Promise.resolve()
+      .then(() => schema.getWarningText(queryParams))
+      .then(confirmAndSave, () => confirmAndSave(schema.warningText));
   };
 
   const getSQLValue = () => {
@@ -250,6 +273,18 @@ export default function SchemaDialogView({
             }
             <Box marginLeft='auto'>
               {
+                // A schema can add buttons of its own for the dialog's
+                // mode, each given the schema state when clicked.
+                schema.getFooterButtons?.(viewHelperProps.mode)?.map((btn)=>(
+                  <DefaultButton key={btn.id} data-test={btn.id}
+                    onClick={()=>btn.onClick(schemaState)}
+                    startIcon={btn.icon ? <btn.icon /> : undefined}
+                    title={btn.title} className='Dialog-buttonMargin'>
+                    {btn.label}
+                  </DefaultButton>
+                ))
+              }
+              {
                 Boolean(customCloseBtnName) &&
                   <DefaultButton data-test='Close' onClick={props.onClose}
                     startIcon={<CloseIcon />} className='Dialog-buttonMargin'>
@@ -273,7 +308,11 @@ export default function SchemaDialogView({
     </>, [schema._id, viewHelperProps.mode, resetKey]
   );
 
-  return <StyledBox onKeyDown={onKeyDown}>{dialogContent}</StyledBox>;
+  // data-save-on-mod-enter tells a SQL editor in the dialog not to insert a
+  // newline for Ctrl/Cmd+Enter, which would otherwise be saved (issue #7167).
+  return <StyledBox onKeyDown={onKeyDown} data-save-on-mod-enter>
+    {dialogContent}
+  </StyledBox>;
 }
 
 SchemaDialogView.propTypes = {

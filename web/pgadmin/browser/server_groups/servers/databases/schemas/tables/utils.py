@@ -23,7 +23,7 @@ from pgadmin.utils.ajax import make_json_response, internal_server_error, \
 from pgadmin.browser.server_groups.servers.databases.schemas.utils \
     import DataTypeReader, parse_rule_definition, check_pgstattuple
 from pgadmin.browser.server_groups.servers.utils import parse_priv_from_db, \
-    parse_priv_to_db
+    parse_priv_to_db, parse_seclabels_from_db
 from pgadmin.browser.utils import PGChildNodeView
 from pgadmin.utils.compile_template_name import compile_template_path
 from pgadmin.utils.driver import get_driver
@@ -46,6 +46,7 @@ from pgadmin.browser.server_groups.servers.databases.schemas. \
     tables.row_security_policies import \
     utils as row_security_policies_utils
 from pgadmin.utils.preferences import Preferences
+from pgadmin.utils.exception import ExecuteError
 from pgadmin.browser.server_groups.servers.databases.schemas.utils \
     import VacuumSettings
 from pgadmin.tools.schema_diff.node_registry import SchemaDiffRegistry
@@ -185,12 +186,8 @@ class BaseTableView(PGChildNodeView, BasePartitionTable, VacuumSettings):
         """
         # Need to format security labels according to client js collection
         if 'seclabels' in data and data['seclabels'] is not None:
-            seclabels = []
-            for seclbls in data['seclabels']:
-                k, v = seclbls.split('=')
-                seclabels.append({'provider': k, 'label': v})
-
-            data['seclabels'] = seclabels
+            data['seclabels'] = parse_seclabels_from_db(
+                data['seclabels'])
 
         # We need to parse & convert ACL coming from database to json format
         sql = render_template("/".join([self.table_template_path,
@@ -1259,41 +1256,88 @@ class BaseTableView(PGChildNodeView, BasePartitionTable, VacuumSettings):
         # and not newly added tables in the list from client
         # so we will filter new tables here
         if 'coll_inherits' in data:
-            p_len = len(old_data['coll_inherits'])
-            c_len = len(data['coll_inherits'])
-            # If table(s) added
-            if c_len > p_len:
-                data['coll_inherits_added'] = list(
-                    set(data['coll_inherits']) -
-                    set(old_data['coll_inherits'])
-                )
-            # If table(s)removed
-            elif c_len < p_len:
-                data['coll_inherits_removed'] = list(
-                    set(old_data['coll_inherits']) -
-                    set(data['coll_inherits'])
-                )
-            # Safe side verification,In case it happens..
-            # If user removes and adds same number of table
-            # eg removed one table and added one new table
-            elif c_len == p_len:
-                data['coll_inherits_added'] = list(
-                    set(data['coll_inherits']) -
-                    set(old_data['coll_inherits'])
-                )
-                data['coll_inherits_removed'] = list(
-                    set(old_data['coll_inherits']) -
-                    set(data['coll_inherits'])
-                )
+            # Keep the order of the lists, as the parents are inherited
+            # in that order. A table can be added and another removed in
+            # the same change.
+            data['coll_inherits_added'] = [
+                t for t in data['coll_inherits']
+                if t not in old_data['coll_inherits']]
+            data['coll_inherits_removed'] = [
+                t for t in old_data['coll_inherits']
+                if t not in data['coll_inherits']]
 
-    def _check_for_column_delete(self, columns, data, column_sql):
+    def _get_inherit_changes(self, tid, data):
+        """
+        Return what the table needs alongside INHERIT and NO INHERIT for the
+        parents added to and removed from 'Inherited from':
+        - inherit_columns, inherit_checks: the columns (or their NOT NULL)
+          and CHECK constraints of the added parents that the table does
+          not have yet, as INHERIT fails unless it has them.
+        - uninherit_checks, uninherit_not_nulls: the CHECK constraints and
+          NOT NULL markings the table only has from the removed parents,
+          which NO INHERIT keeps on it.
+        """
+        changes = {'inherit_columns': [], 'inherit_checks': [],
+                   'uninherit_checks': [], 'uninherit_not_nulls': []}
+
+        def _fetch(template, **kwargs):
+            sql = render_template(
+                "/".join([self.table_template_path, template]),
+                tid=tid, conn=self.conn, **kwargs)
+            status, res = self.conn.execute_dict(sql)
+            if not status:
+                raise ExecuteError(res)
+            return res['rows']
+
+        if data.get('coll_inherits_added'):
+            changes['inherit_columns'] = _fetch(
+                'get_inherit_prerequisite_columns.sql',
+                parents=data['coll_inherits_added'])
+            changes['inherit_checks'] = _fetch(
+                'get_inherit_prerequisite_checks.sql',
+                parents=data['coll_inherits_added'])
+
+        if data.get('coll_inherits_removed'):
+            for key, template in [
+                    ('uninherit_checks', 'get_uninherit_checks.sql'),
+                    ('uninherit_not_nulls', 'get_uninherit_not_nulls.sql')]:
+                changes[key] = _fetch(
+                    template, removed=data['coll_inherits_removed'],
+                    remaining=data.get('coll_inherits', []))
+
+        return changes
+
+    def _get_removed_parent_ids(self, scid, data):
+        """
+        Return the OIDs of the parents removed from 'Inherited from'.
+        """
+        if not data.get('coll_inherits_removed'):
+            return set()
+
+        sql = render_template("/".join([self.table_template_path,
+                                        'get_inherits.sql']),
+                              show_system_objects=False, scid=scid)
+        status, rset = self.conn.execute_2darray(sql)
+        if not status:
+            raise ExecuteError(rset)
+
+        return {row['oid'] for row in rset['rows']
+                if row['inherits'] in data['coll_inherits_removed']}
+
+    def _check_for_column_delete(self, columns, data, column_sql,
+                                 removed_parent_ids=frozenset()):
         # If column(s) is/are deleted
         if 'deleted' in columns:
             for c in columns['deleted']:
                 c['schema'] = data['schema']
                 c['table'] = data['name']
-                # Sql for drop column
-                if c.get('inheritedfrom', None) is None:
+                # Sql for drop column. NO INHERIT keeps a removed parent's
+                # columns as ordinary ones, which the table dialog keeps, so
+                # one of them is only deleted when the user deletes it. The
+                # deleted row comes from the original data, which still has
+                # it as inherited.
+                if c.get('inheritedfrom', None) is None or \
+                        c.get('inheritedid', None) in removed_parent_ids:
                     column_sql += render_template("/".join(
                         [self.column_template_path, self._DELETE_SQL]),
                         data=c, conn=self.conn).strip('\n') + \
@@ -1419,7 +1463,59 @@ class BaseTableView(PGChildNodeView, BasePartitionTable, VacuumSettings):
                     'seqcache', 'seqcycle', 'seqtypname'):
             data.pop(key, None)
 
-    def _check_for_column_update(self, columns, data, column_sql, tid):
+    @staticmethod
+    def _notvalid_notnull_changed(data, old_data):
+        """
+        Report whether a changed column's NOT VALID NOT NULL constraint
+        (PostgreSQL 18+) has to be added, which only Schema Diff asks for.
+        Keep in step with the test in columns/sql/16_plus/update.sql.
+
+        A difference only in NO INHERIT is left to ALTER CONSTRAINT, which
+        the column update SQL emits, so it is ignored here.
+
+        :param data: New column properties
+        :param old_data: Column properties as they stand
+        :return: True when the constraint has to be added
+        """
+        def condef(props):
+            return (props.get('notnull_notvalid_condef') or '').replace(
+                ' NO INHERIT NOT VALID', ' NOT VALID')
+
+        return 'notnull_notvalid_condef' in data and \
+            bool(data.get('notnull_notvalid_conname')) and (
+                data.get('notnull_notvalid_conname') !=
+                old_data.get('notnull_notvalid_conname') or
+                condef(data) != condef(old_data))
+
+    @staticmethod
+    def _drops_pk_column_notnull(data, old_data):
+        """
+        Report whether a changed column's NOT NULL is dropped whilst the
+        column is in the table's primary key, which PostgreSQL refuses
+        until the primary key has been dropped.
+
+        :param data: New column properties
+        :param old_data: Column properties as they stand
+        :return: True when the NOT NULL has to be dropped after the
+                 constraint changes
+        """
+        indkey = old_data.get('indkey')
+        return data.get('attnotnull') is False and \
+            bool(old_data.get('attnotnull')) and indkey is not None and \
+            str(old_data.get('attnum')) in str(indkey).split(' ') and \
+            not BaseTableView._notvalid_notnull_changed(data, old_data)
+
+    def _check_for_column_update(self, columns, data, column_sql, tid,
+                                 notvalid_notnull=None, pk_notnull=None):
+        """
+        Add the SQL for changed columns.
+
+        NOT VALID NOT NULL constraints are left out of it, and each column
+        that needs one is appended to notvalid_notnull as a (new, old) pair
+        of properties, for get_sql() to add after the constraint changes.
+        Likewise a primary key column's DROP NOT NULL is left out, and the
+        column appended to pk_notnull.
+        """
         # Here we will be needing previous properties of column
         # so that we can compare & update it
         if 'changed' in columns:
@@ -1461,10 +1557,22 @@ class BaseTableView(PGChildNodeView, BasePartitionTable, VacuumSettings):
                 # Sql for alter column
                 if c.get('inheritedfrom', None) is None and \
                         c.get('inheritedfromtable', None) is None:
+                    col_data = c
+                    if pk_notnull is not None and \
+                            self._drops_pk_column_notnull(c, old_col_data):
+                        pk_notnull.append((c, old_col_data))
+                        col_data = {k: v for k, v in c.items()
+                                    if k != 'attnotnull'}
+
                     column_sql += render_template("/".join(
                         [self.column_template_path, self._UPDATE_SQL]),
-                        data=c, o_data=old_col_data, conn=self.conn
+                        data=col_data, o_data=old_col_data, conn=self.conn,
+                        defer_notvalid_notnull=notvalid_notnull is not None
                     ).strip('\n') + self.double_newline
+
+                    if notvalid_notnull is not None and \
+                            self._notvalid_notnull_changed(c, old_col_data):
+                        notvalid_notnull.append((c, old_col_data))
         return column_sql
 
     def _check_for_column_add(self, columns, data, column_sql):
@@ -1642,10 +1750,17 @@ class BaseTableView(PGChildNodeView, BasePartitionTable, VacuumSettings):
 
             sql = render_template(
                 "/".join([self.table_template_path, self._UPDATE_SQL]),
-                o_data=old_data, data=data, conn=self.conn
+                o_data=old_data, data=data, conn=self.conn,
+                **self._get_inherit_changes(tid, data)
             )
             # Removes training new lines
             sql = sql.strip('\n') + self.double_newline
+
+            # Changed columns' NOT VALID NOT NULL constraints, added after
+            # the constraint changes below, and primary key columns whose
+            # NOT NULL is dropped after them
+            notvalid_notnull = []
+            pk_notnull = []
 
             # Parse/Format columns & create sql
             if 'columns' in data:
@@ -1656,12 +1771,14 @@ class BaseTableView(PGChildNodeView, BasePartitionTable, VacuumSettings):
                 column_sql = '\n'
 
                 # If column(s) is/are deleted
-                column_sql = self._check_for_column_delete(columns, data,
-                                                           column_sql)
+                column_sql = self._check_for_column_delete(
+                    columns, data, column_sql,
+                    self._get_removed_parent_ids(scid, data))
 
                 # If column(s) is/are changed
-                column_sql = self._check_for_column_update(columns, data,
-                                                           column_sql, tid)
+                column_sql = self._check_for_column_update(
+                    columns, data, column_sql, tid, notvalid_notnull,
+                    pk_notnull)
 
                 # If column(s) is/are added
                 column_sql = self._check_for_column_add(columns, data,
@@ -1685,6 +1802,21 @@ class BaseTableView(PGChildNodeView, BasePartitionTable, VacuumSettings):
 
             sql = self._check_for_constraints(index_constraint_sql, data, did,
                                               tid, sql)
+
+            # The primary key has gone by now, so the NOT NULL can go too
+            for c, old_col_data in pk_notnull:
+                sql += '\n\n' + render_template("/".join(
+                    [self.column_template_path, self._UPDATE_SQL]),
+                    data={'schema': c['schema'], 'table': c['table'],
+                          'attnotnull': False},
+                    o_data=dict(old_col_data,
+                                name=c.get('name') or old_col_data['name']),
+                    conn=self.conn).strip('\n')
+
+            if notvalid_notnull:
+                sql += '\n' + render_template("/".join(
+                    [self.column_template_path, 'notvalid_notnull.sql']),
+                    columns=notvalid_notnull, conn=self.conn)
         else:
             error, _ = BaseTableView._check_for_create_sql(data)
             if error:
@@ -1781,7 +1913,16 @@ class BaseTableView(PGChildNodeView, BasePartitionTable, VacuumSettings):
                 res['rows'][0]['is_sub_partitioned'] = is_partitioned
                 icon = self.get_partition_icon_css_class(res['rows'][0])
             else:
-                icon = self.get_icon_css_class(res['rows'][0])
+                # res holds the properties from before the update, which
+                # may have added or removed parents, so use the table's
+                # current inheritance for its icon.
+                sql = render_template(
+                    "/".join([self.table_template_path, self._NODES_SQL]),
+                    scid=rest['rows'][0]['scid'], tid=tid)
+                status, node_res = self.conn.execute_2darray(sql)
+                if not status:
+                    return internal_server_error(errormsg=node_res)
+                icon = self.get_icon_css_class(node_res['rows'][0])
 
             other_node_info = {}
             if 'description' in data:
