@@ -43,9 +43,9 @@ New features
   | `Issue #9052 <https://github.com/pgadmin-org/pgadmin4/issues/9052>`_ -  Add support for WITHOUT OVERLAPS in primary key and unique constraints on PostgreSQL 18.
   | `Issue #9054 <https://github.com/pgadmin-org/pgadmin4/issues/9054>`_ -  Allow NOT NULL constraints to be added as NOT VALID on PostgreSQL 18.
   | `Issue #9055 <https://github.com/pgadmin-org/pgadmin4/issues/9055>`_ -  Allow NOT NULL constraints to be made NO INHERIT on PostgreSQL 18.
-  | `Issue #9059 <https://github.com/pgadmin-org/pgadmin4/issues/9059>`_ -  Add support for the ONLY option to VACUUM and ANALYZE in the Maintenance dialog.
+  | `Issue #9059 <https://github.com/pgadmin-org/pgadmin4/issues/9059>`_ -  Add support for ANALYZE ONLY in the Maintenance dialog.
   | `Issue #9061 <https://github.com/pgadmin-org/pgadmin4/issues/9061>`_ -  Add the REJECT_LIMIT option to the Import/Export Data dialog on PostgreSQL 18 and above.
-  | `Issue #9062 <https://github.com/pgadmin-org/pgadmin4/issues/9062>`_ -  Add support for the ONLY option to VACUUM and ANALYZE in the Maintenance dialog.
+  | `Issue #9062 <https://github.com/pgadmin-org/pgadmin4/issues/9062>`_ -  Add support for VACUUM ONLY in the Maintenance dialog.
   | `Issue #9213 <https://github.com/pgadmin-org/pgadmin4/issues/9213>`_ -  Add a preference for the font size of the Query Tool results grid.
   | `Issue #9228 <https://github.com/pgadmin-org/pgadmin4/issues/9228>`_ -  Hide the password recovery link and refuse its pages when email is turned off.
   | `Issue #9261 <https://github.com/pgadmin-org/pgadmin4/issues/9261>`_ -  Add OAuth and Microsoft Entra ID authentication for database servers.
