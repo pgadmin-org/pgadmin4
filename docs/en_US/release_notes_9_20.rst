@@ -59,6 +59,7 @@ New features
   | `Issue #10658 <https://github.com/pgadmin-org/pgadmin4/issues/10658>`_ -  Add an ingress.className value to the Helm chart.
   | `Issue #10703 <https://github.com/pgadmin-org/pgadmin4/issues/10703>`_ -  Tell server mode password exec commands whether the server was shared, and by whom.
   | `Issue #10746 <https://github.com/pgadmin-org/pgadmin4/issues/10746>`_ -  Sign in to pgEdge Starfleet with a pgEdge account in the deployment wizard.
+  | `Issue #10747 <https://github.com/pgadmin-org/pgadmin4/issues/10747>`_ -  Import existing pgEdge Starfleet databases and branches as servers.
   | `Issue #10867 <https://github.com/pgadmin-org/pgadmin4/issues/10867>`_ -  Add PostgreSQL and EDB Advanced Server 19 to the binary path settings.
   | `Issue #10927 <https://github.com/pgadmin-org/pgadmin4/issues/10927>`_ -  Add a Ukrainian translation.
 
