@@ -16,7 +16,7 @@ import { ApplicationStateProvider } from '../../../pgadmin/settings/static/Appli
 jest.mock('../../../pgadmin/static/js/api_instance');
 
 describe('ScratchPad Reopen & LayoutDocker dock positioning', () => {
-  const queryToolLayout = {
+  const makeQueryToolLayout = () => ({
     dockbox: {
       mode: 'vertical',
       children: [
@@ -56,15 +56,15 @@ describe('ScratchPad Reopen & LayoutDocker dock positioning', () => {
         },
       ],
     },
-  };
+  });
   const ThemedLayout = withTheme(Layout);
 
-  let dockerInstance;
+  let dockerInstance, postMock;
   const renderLayout = (props = {}) => {
     render(
       <ApplicationStateProvider>
         <ThemedLayout
-          defaultLayout={queryToolLayout}
+          defaultLayout={makeQueryToolLayout()}
           layoutId="SQLEditor/Layout"
           resetToTabPanel="id-messages"
           getLayoutInstance={(obj) => {
@@ -86,8 +86,9 @@ describe('ScratchPad Reopen & LayoutDocker dock positioning', () => {
   };
 
   beforeEach(() => {
+    postMock = jest.fn().mockResolvedValue({ data: {} });
     getApiInstance.mockReturnValue({
-      post: jest.fn().mockResolvedValue({ data: {} }),
+      post: postMock,
       get: jest.fn().mockResolvedValue({ data: {} }),
     });
   });
@@ -136,6 +137,7 @@ describe('ScratchPad Reopen & LayoutDocker dock positioning', () => {
         dockerInstance.close('id-scratch');
       });
       expect(dockerInstance.isTabOpen('id-scratch')).toBe(false);
+      postMock.mockClear();
 
       await reopenFromMenu('Query');
 
@@ -150,6 +152,103 @@ describe('ScratchPad Reopen & LayoutDocker dock positioning', () => {
       const siblings = scratchPanel.parent.children;
       expect(siblings.indexOf(scratchPanel)).toBeGreaterThan(siblings.indexOf(queryPanel));
       expect(scratchPanel.maximizable).toBe(true);
+      expect(scratchPanel.size).toBe(75);
+      expect(queryPanel.size).toBe(200);
+      expect(document.querySelector(`[data-dockid="${scratchPanel.id}"]`).style.flex).toContain('75px');
+      expect(document.querySelector(`[data-dockid="${queryPanel.id}"]`).style.flex).toContain('200px');
+
+      // Saved layout is posted once with the restored sizes (never the 200/200 intermediate)
+      expect(postMock).toHaveBeenCalledTimes(1);
+      const savedJson = JSON.parse(postMock.mock.calls[0][1].get('value'));
+      const savedTopChildren = savedJson.dockbox.children[0].children;
+      expect(savedTopChildren.map((p) => p.size)).toEqual([200, 75]);
+    });
+
+    it('restores original size and position when loaded from a saved layout with Scratch Pad closed', async () => {
+      const savedWithoutScratch = JSON.stringify({
+        dockbox: {
+          mode: 'vertical',
+          children: [
+            {
+              size: 200,
+              tabs: [{ id: 'id-query' }, { id: 'id-history' }],
+              activeId: 'id-query',
+            },
+            {
+              size: 200,
+              tabs: [{ id: 'id-data-output' }, { id: 'id-messages' }],
+              activeId: 'id-data-output',
+            },
+          ],
+        },
+      });
+      renderLayout({ allowAddPanel: true, savedLayout: savedWithoutScratch });
+      expect(dockerInstance.isTabOpen('id-scratch')).toBe(false);
+
+      await reopenFromMenu('Messages');
+
+      const queryPanel = dockerInstance.find('id-query').parent;
+      const scratchPanel = dockerInstance.find('id-scratch').parent;
+      expect(scratchPanel.parent).toBe(queryPanel.parent);
+      expect(scratchPanel.size).toBe(75);
+      expect(queryPanel.size).toBe(200);
+      expect(scratchPanel.maximizable).toBe(true);
+    });
+
+    it('supports closing and reopening the Scratch Pad repeatedly', async () => {
+      renderLayout({ allowAddPanel: true });
+      act(() => {
+        dockerInstance.close('id-scratch');
+      });
+      await reopenFromMenu('Query');
+      expect(dockerInstance.find('id-scratch').parent.size).toBe(75);
+
+      act(() => {
+        dockerInstance.close('id-scratch');
+      });
+      expect(dockerInstance.isTabOpen('id-scratch')).toBe(false);
+      await reopenFromMenu('Query');
+
+      const queryPanel = dockerInstance.find('id-query').parent;
+      const scratchPanel = dockerInstance.find('id-scratch').parent;
+      expect(scratchPanel.parent).toBe(queryPanel.parent);
+      expect(scratchPanel.size).toBe(75);
+      expect(queryPanel.size).toBe(200);
+      expect(scratchPanel.maximizable).toBe(true);
+    });
+
+    it('joins the maximised panel instead of splitting it when Query is maximised', async () => {
+      renderLayout({ allowAddPanel: true });
+      await act(async () => {
+        dockerInstance.close('id-scratch');
+        dockerInstance.layoutObj.dockMove(dockerInstance.find('id-query').parent, null, 'maximize');
+      });
+      expect(dockerInstance.find('id-query').parent.parent.mode).toBe('maximize');
+
+      await act(async () => {
+        dockerInstance.reopenDefaultTab('id-scratch', 'id-messages');
+      });
+      expect(dockerInstance.find('id-scratch').parent).toBe(dockerInstance.find('id-query').parent);
+    });
+
+    it('restores Scratch Pad size without resetting an already same-axis sibling width', async () => {
+      renderLayout({ allowAddPanel: true });
+      await act(async () => {
+        dockerInstance.close('id-scratch');
+        // Split Query horizontally with a third pane so Query's parent stays horizontal
+        dockerInstance.layoutObj.dockMove(
+          LayoutDocker.getPanel({ id: 'id-extra', title: 'Extra', closable: true }),
+          dockerInstance.find('id-query').parent,
+          'left'
+        );
+        dockerInstance.find('id-query').parent.size = 320;
+      });
+
+      await act(async () => {
+        dockerInstance.reopenDefaultTab('id-scratch', 'id-messages');
+      });
+      expect(dockerInstance.find('id-scratch').parent.size).toBe(75);
+      expect(dockerInstance.find('id-query').parent.size).toBe(320);
     });
 
     it('falls back to the right-clicked tab group when no related tab is open', async () => {
