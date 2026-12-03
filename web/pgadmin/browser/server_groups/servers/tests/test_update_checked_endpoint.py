@@ -26,6 +26,8 @@ from pgadmin.browser.server_groups import servers as servers_module
 from pgadmin.utils.route import BaseTestGenerator
 
 ServerNode = servers_module.ServerNode
+LIBPQ_VERSION = 'pgadmin.utils.pg_oauth2.loaded_libpq_version'
+LIBPQ_18 = 180000
 SHOWN = ('db.example.com', 5432, {'sslmode': 'verify-full'})
 
 
@@ -49,6 +51,11 @@ class UpdateCheckedEndpointTest(BaseTestGenerator):
         self.app = Flask(__name__)
         self.app.config.update(SECRET_KEY='unit-test', TESTING=True)
         Babel(self.app)
+        # The OAuth methods need libpq 18 or later, so patch the version
+        # for the scenarios to run the same on any libpq.
+        libpq = patch(LIBPQ_VERSION, return_value=LIBPQ_18)
+        libpq.start()
+        self.addCleanup(libpq.stop)
 
     def runTest(self):
         server = SimpleNamespace(
