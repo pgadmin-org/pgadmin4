@@ -21,6 +21,8 @@ import { StarfleetCredentials, validateStarfleetStep1, verifyStarfleetCredential
 import { CloudWizardEventsContext } from './CloudWizard';
 
 const STEP = {SIGN_IN: 'signin', SELECT: 'select', RESULTS: 'results'};
+// The import endpoint's MAX_IMPORT_ITEMS.
+const MAX_IMPORT_ITEMS = 200;
 const rowKey = (item)=>`${item.db_id}/${item.branch_id ?? ''}`;
 const pair = (item)=>({db_id: item.db_id, branch_id: item.branch_id ?? null});
 
@@ -83,7 +85,7 @@ export function StarfleetImportContent({gid, groupItem, onClose}) {
     loading.current = true;
     setBusy(true);
     setMessage(null);
-    getApiInstance().get(url_for('starfleet.inventory'))
+    return getApiInstance().get(url_for('starfleet.inventory'))
       .then((res)=>{
         const data = res.data.data;
         setInventory(data);
@@ -118,6 +120,7 @@ export function StarfleetImportContent({gid, groupItem, onClose}) {
   };
 
   const chosen = inventory.items.filter((i)=>selected[rowKey(i)]);
+  const tooMany = chosen.length > MAX_IMPORT_ITEMS;
   const canAllowlist = chosen.some((i)=>i.can_allowlist);
   const addIp = canAllowlist && addMyIp;
 
@@ -197,6 +200,10 @@ export function StarfleetImportContent({gid, groupItem, onClose}) {
           <InputCheckbox cid="sf-add-ip" value={addIp} disabled={!canAllowlist}
             onChange={(e)=>setAddMyIp(e.target.checked)}
             controlProps={{label: gettext('Add my IP address (%s) to the selected databases\' allowlists', inventory.client_ip)}} />
+          {tooMany &&
+            <Box sx={{marginTop: '0.5rem'}}>
+              {gettext('Select at most %s databases or branches to import at once.', MAX_IMPORT_ITEMS)}
+            </Box>}
         </>}
         {step == STEP.RESULTS && results.map((r)=>(
           <Box key={rowKey(r)} sx={{marginBottom: '0.5rem'}}>
@@ -217,7 +224,7 @@ export function StarfleetImportContent({gid, groupItem, onClose}) {
             {gettext('Next')}
           </PrimaryButton>}
         {step == STEP.SELECT &&
-          <PrimaryButton onClick={runImport} disabled={busy || chosen.length == 0}>
+          <PrimaryButton onClick={runImport} disabled={busy || chosen.length == 0 || tooMany}>
             {gettext('Import')}
           </PrimaryButton>}
         <DefaultButton onClick={onClose}>

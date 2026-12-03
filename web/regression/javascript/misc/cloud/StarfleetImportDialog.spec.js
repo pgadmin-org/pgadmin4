@@ -105,6 +105,34 @@ describe('StarfleetImportContent', ()=>{
     expect(screen.getByLabelText(/^gamma \(/)).not.toBeChecked();
   });
 
+  it('keeps Next disabled until the inventory has loaded', async ()=>{
+    let release;
+    networkMock.onGet(INVENTORY).reply(()=>new Promise((resolve)=>{
+      release = ()=>resolve(ok({client_ip: '198.51.100.7', items: ITEMS}));
+    }));
+    await renderDialog();
+    await typeCredentials();
+    await waitFor(()=>expect(release).toBeDefined());
+    await act(async ()=>{ await new Promise((r)=>setTimeout(r, 50)); });
+    expect(screen.getByRole('button', {name: 'Next'})).toBeDisabled();
+    await act(async ()=>release());
+    await screen.findByText(/^alpha \(/);
+  });
+
+  it('refuses to import more than 200 items at once', async ()=>{
+    const many = Array.from({length: 201}, (_v, n)=>({
+      db_id: `d${n}`, branch_id: null, label: n ? `db${n}` : 'alpha', status: 'available',
+      host: 'a.example.com', port: 5432, reachable: true, can_allowlist: true,
+    }));
+    networkMock.onGet(INVENTORY).reply(()=>ok({client_ip: '198.51.100.7', items: many}));
+    await renderDialog();
+    await signInWithCredentials();
+    expect(screen.getByText('Select at most 200 databases or branches to import at once.')).toBeInTheDocument();
+    expect(screen.getByRole('button', {name: 'Import'})).toBeDisabled();
+    await userEvent.click(screen.getByLabelText(/^alpha \(/));
+    expect(screen.getByRole('button', {name: 'Import'})).toBeEnabled();
+  });
+
   it('disables Add my IP unless a selected item can be allowlisted', async ()=>{
     await renderDialog();
     await signInWithCredentials();

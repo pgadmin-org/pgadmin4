@@ -86,6 +86,7 @@ class TestStarfleetImport(_SkipServerSetUpMixin, BaseTestGenerator):
             self._test_no_connection()
             self._test_role_mapping()
             self._test_add_my_ip()
+            self._test_save_fails_after_allowlist()
             self._test_allowlist_full()
             self._test_ipv6_client()
             self._test_branch_allowlist_refused()
@@ -237,6 +238,20 @@ class TestStarfleetImport(_SkipServerSetUpMixin, BaseTestGenerator):
         client = FakeClient({DB: _detail(1)})
         self._results(client, add_my_ip=True)
         self.assertEqual(client.patches, [])
+
+    def _test_save_fails_after_allowlist(self):
+        from pgadmin.misc.cloud.starfleet import inventory
+        self._clean()
+        client = FakeClient({DB: _detail(1, CLOSED)})
+        with patch.object(inventory, 'upsert_server',
+                          side_effect=RuntimeError):
+            result, = self._results(client, add_my_ip=True)
+        self.assertEqual(result['outcome'], 'error')
+        self.assertEqual(len(client.patches), 1)
+        self.assertTrue(any('takes effect once the database is available'
+                            in m for m in result['messages']))
+        self.assertIn('Could not save the server.', result['messages'])
+        self.assertEqual(self._servers(), [])
 
     def _test_allowlist_full(self):
         self._clean()

@@ -243,18 +243,21 @@ def import_items(client, gid, role, items, save_password, add_my_ip,
                 'Unexpected response from pgEdge Starfleet.'))
             continue
 
+        # The allowlist change stands even if the save below fails.
+        result['messages'] = messages
+        notes = []
         try:
             server, created = upsert_server(gid, result['label'], conn)
             sid = server.id
             if server.servergroup_id != gid:
-                messages.append(_('This server is in another server group '
-                                  'and was updated there.'))
+                notes.append(_('This server is in another server group '
+                               'and was updated there.'))
             if save_password and crypt_key:
                 server.password = encrypt(conn['password'], crypt_key)
                 server.save_password = 1
             elif save_password:
-                messages.append(_('The password was not saved because the '
-                                  'master password is not set.'))
+                notes.append(_('The password was not saved because the '
+                               'master password is not set.'))
             db.session.commit()
         except Exception as e:
             db.session.rollback()
@@ -265,4 +268,4 @@ def import_items(client, gid, role, items, save_password, add_my_ip,
             result['messages'].append(_('Could not save the server.'))
             continue
         result.update(sid=sid, outcome='added' if created else 'updated',
-                      messages=messages)
+                      messages=messages + notes)
