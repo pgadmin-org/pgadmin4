@@ -62,7 +62,8 @@ LANGUAGES = {
     'pt_BR': 'Portuguese (Brazilian)',
     'ru': 'Russian',
     'es': 'Spanish',
-    'sv': 'Swedish'
+    'sv': 'Swedish',
+    'uk': 'Ukrainian'
 }
 
 # DO NOT CHANGE UNLESS YOU KNOW WHAT YOU ARE DOING!
