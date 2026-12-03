@@ -12,10 +12,14 @@ servers API refuses to create or update a server that would use both."""
 
 import json
 import unittest
+from unittest.mock import patch
 
 from pgadmin.model import Server
 from pgadmin.utils.route import BaseTestGenerator
 from regression.python_test_utils import test_utils as utils
+
+LIBPQ_VERSION = 'pgadmin.utils.pg_oauth2.loaded_libpq_version'
+LIBPQ_18 = 180000
 
 
 class ServerKerberosExclusivityTestCase(BaseTestGenerator):
@@ -76,6 +80,11 @@ class ServerKerberosExclusivityTestCase(BaseTestGenerator):
         # server is needed.
         unittest.TestCase.setUp(self)
         self.server_id = None
+        # The token methods need libpq 18 or later, so patch the version
+        # for the scenarios to run the same on any libpq.
+        libpq = patch(LIBPQ_VERSION, return_value=LIBPQ_18)
+        libpq.start()
+        self.addCleanup(libpq.stop)
 
     def _url(self, *parts):
         return '/browser/server/obj/{0}/'.format(
