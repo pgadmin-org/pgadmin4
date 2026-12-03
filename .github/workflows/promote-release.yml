@@ -229,17 +229,27 @@ jobs:
           # behind because they belong outside the release directory.
           publish autoupdate-publish "${VERSION}"
 
-          publish packages-fetch "${LOCATION}"
+          # packages-fetch prints a "tree" line for each package tree it
+          # copied, in the form the rebuild verbs take, so the platforms
+          # promoted are the ones the release candidate built and this list
+          # never needs editing.
+          publish packages-fetch "${LOCATION}" | tee "${RUNNER_TEMP}/fetched"
+          mapfile -t trees < <(sed -n 's/^tree //p' "${RUNNER_TEMP}/fetched")
+          if [ "${#trees[@]}" -eq 0 ]; then
+              echo "::error::packages-fetch named no package trees"
+              exit 1
+          fi
 
           # The indices, which is the point at which the new packages become
-          # installable.
-          for codename in bookworm trixie jammy noble resolute; do
-              publish rebuild-apt "${codename}"
+          # installable. The server validates each tree again.
+          for tree in "${trees[@]}"; do
+              read -r -a words <<< "${tree}"
+              case "${words[0]}" in
+                  apt) publish rebuild-apt "${words[@]:1}" ;;
+                  yum) publish rebuild-yum "${words[@]:1}" ;;
+                  *) echo "::error::unexpected tree: ${tree}"; exit 1 ;;
+              esac
           done
-          publish rebuild-yum redhat rhel 9 x86_64
-          publish rebuild-yum redhat rhel 10 x86_64
-          publish rebuild-yum fedora fedora 43 x86_64
-          publish rebuild-yum fedora fedora 44 x86_64
 
           # The platform tables carry the release history, so they change with
           # every release rather than only when a platform is added.
