@@ -44,7 +44,7 @@ Flask-Security-Too==5.6.*; python_version <= '3.9'
 # WebAuthn setup (pallets-eco/flask-security#1340), none of which pgAdmin
 # enables. pip still installs a yanked release pinned with ==, so keep it
 # exact until a fixed 5.8.x is published, then return to a range.
-Flask-Security-Too==5.8.4; python_version > '3.9'
+Flask-Security-Too==5.9.2; python_version > '3.9'
 Flask-SocketIO==5.7.*
 Flask-SQLAlchemy==3.1.*
 Flask-WTF==1.2.*; python_version <= '3.9'
