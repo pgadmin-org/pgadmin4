@@ -67,7 +67,7 @@ class AdjustOptionsTestCase(BaseTestGenerator):
         data = dict(
             format='custom', database='target_db', clean=True,
             if_exists=True, single_transaction=True, only_data=True,
-            include_create_database=False, dns_owner=True,
+            include_create_database=True, dns_owner=True,
             dns_privilege=True, dns_comments=True)
         original = dict(data)
 

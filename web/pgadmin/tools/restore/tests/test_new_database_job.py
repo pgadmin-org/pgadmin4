@@ -1,0 +1,272 @@
+##########################################################################
+#
+# pgAdmin 4 - PostgreSQL Tools
+#
+# Copyright (C) 2013 - 2026, The pgAdmin Development Team
+# This software is released under the PostgreSQL Licence
+#
+##########################################################################
+
+"""Tests for the checks made before restoring into a new database."""
+
+import json
+import secrets
+from unittest.mock import patch
+
+from pgadmin.browser.server_groups.servers.databases.tests import \
+    utils as database_utils
+from pgadmin.tools.restore import new_database as nd
+from pgadmin.tools.restore import use_restore_utility
+from pgadmin.utils import server_utils
+from pgadmin.utils.ajax import bad_request
+from pgadmin.utils.route import BaseTestGenerator
+from regression.python_test_utils import test_utils as utils
+
+OID = 16384
+NAME = 'My "DB" naïve'
+JOB_URL = '/restore/job/{0}'
+RESTORE = 'pgadmin.tools.restore.'
+
+
+class RecordingConn:
+    """A connection that records every statement it is asked to run."""
+
+    def __init__(self, row=None, sessions=0):
+        self.row = row
+        self.sessions = sessions
+        self.calls = []
+
+    def execute_dict(self, sql, params=None, **kwargs):
+        self.calls.append((sql, params))
+        return True, {'rows': [self.row] if self.row else []}
+
+    def execute_scalar(self, sql, params=None, **kwargs):
+        self.calls.append((sql, params))
+        return True, self.sessions
+
+    def execute_void(self, sql, params=None, **kwargs):
+        self.calls.append((sql, params))
+        return True, None
+
+    execute_2darray = execute_dict
+
+
+class ValidateTargetTestCase(BaseTestGenerator):
+    """validate_target refuses every unsafe case and never writes."""
+
+    scenarios = [
+        ('Missing target returns None', dict(
+            row=None, expected=None)),
+        ('Existing target without replace is refused', dict(
+            row=dict(oid=OID, datistemplate=False),
+            reason='exists', text=NAME)),
+        ('Maintenance database is protected with a matching oid', dict(
+            row=dict(oid=OID, datistemplate=False), maintenance=NAME,
+            replace=True, confirmed=OID, reason='protected')),
+        ('Maintenance database is protected without replace', dict(
+            row=dict(oid=OID, datistemplate=False), maintenance=NAME,
+            reason='protected')),
+        ('Template is protected with a matching oid', dict(
+            row=dict(oid=OID, datistemplate=True),
+            replace=True, confirmed=OID, reason='protected')),
+        ('Replace without a confirmed oid needs confirmation', dict(
+            row=dict(oid=OID, datistemplate=False), replace=True,
+            reason='needs_confirmation', extra={'oid': OID})),
+        ('Replace with a stale oid needs confirmation', dict(
+            row=dict(oid=OID, datistemplate=False), replace=True,
+            confirmed=OID - 1, reason='needs_confirmation',
+            extra={'oid': OID})),
+        ('Other sessions are refused by count only', dict(
+            row=dict(oid=OID, datistemplate=False), replace=True,
+            confirmed=OID, sessions=2, reason='sessions',
+            extra={'sessions': 2}, text='Query Tool')),
+        ('A confirmed idle target returns its oid', dict(
+            row=dict(oid=OID, datistemplate=False), replace=True,
+            confirmed=OID, expected=OID)),
+        ('The tree connection is excluded from the count', dict(
+            row=dict(oid=OID, datistemplate=False), replace=True,
+            confirmed=OID, exclude=4242, expected=OID)),
+    ]
+
+    def runTest(self):
+        conn = RecordingConn(self.row, getattr(self, 'sessions', 0))
+        exclude = getattr(self, 'exclude', None)
+        args = (conn, NAME, getattr(self, 'maintenance', 'postgres'),
+                getattr(self, 'replace', False),
+                getattr(self, 'confirmed', None), exclude)
+
+        with self.app.test_request_context():
+            if hasattr(self, 'reason'):
+                with self.assertRaises(nd.Refusal) as ctx:
+                    nd.validate_target(*args)
+                self.assertEqual(ctx.exception.reason, self.reason)
+                self.assertEqual(ctx.exception.extra,
+                                 getattr(self, 'extra', {}))
+                if hasattr(self, 'text'):
+                    self.assertIn(self.text, ctx.exception.message)
+            else:
+                self.assertEqual(nd.validate_target(*args), self.expected)
+
+        self.assertEqual(conn.calls[0][1], {'name': NAME})
+        for sql, params in conn.calls:
+            self.assertNotIn('DROP', sql.upper())
+            self.assertNotIn('CREATE', sql.upper())
+            self.assertNotIn('usename', sql)
+            self.assertNotIn('application_name', sql)
+        if getattr(self, 'expected', None) == OID:
+            sql, params = conn.calls[-1]
+            self.assertIn('pg_stat_activity', sql)
+            if exclude is None:
+                self.assertNotIn('exclude', sql)
+            else:
+                self.assertIn('%(exclude)s', sql)
+                self.assertEqual(params['exclude'], exclude)
+
+
+class NewDatabaseJobEndpointTestCase(BaseTestGenerator):
+    """The job endpoint checks everything before acting, using its own
+    reading of the file."""
+
+    scenarios = [
+        ('The file decides the path, not the client', dict(
+            kind='path', expected_status=501)),
+        ('A missing utility is reported before any lookup', dict(
+            kind='utility', expected_status=200)),
+        ('A file that fails to open is reported before any lookup', dict(
+            kind='open', expected_status=400)),
+        ('An archive of the maintenance database is protected', dict(
+            kind='maintenance', expected_status=409)),
+    ]
+
+    @patch(RESTORE + 'BatchProcess', side_effect=AssertionError('started'))
+    @patch(RESTORE + 'os.close')
+    @patch(RESTORE + 'open_utility_file_or_error')
+    @patch(RESTORE + 'filename_with_file_manager_path')
+    @patch(RESTORE + 'does_utility_exist')
+    @patch(RESTORE + 'inspect_archive')
+    def runTest(self, inspect_mock, exists_mock, resolve_mock, open_mock,
+                close_mock, process_mock):
+        maintenance = self.server['db']
+        target = 'restore_t4_{0}'.format(secrets.token_hex(4))
+        if self.kind == 'maintenance':
+            target = maintenance
+        inspect_mock.return_value = ('archive', target)
+        exists_mock.return_value = \
+            'pg_restore is gone' if self.kind == 'utility' else None
+        resolve_mock.return_value = '/some/file'
+        open_mock.return_value = \
+            (None, None, bad_request(errormsg='cannot open')) \
+            if self.kind == 'open' else ('/some/file', None, None)
+
+        server_id = self.server_information['server_id']
+        server_utils.connect_server(self, server_id)
+        body = dict(file='rel/x.dump', format='plain', database=target,
+                    target_mode='new_database', archive_dbname='x',
+                    replace=True, confirmed_oid=None)
+
+        with patch(RESTORE + 'new_database.lookup_target',
+                   wraps=nd.lookup_target) as lookup_mock, \
+                patch(RESTORE + 'choose_path',
+                      wraps=nd.choose_path) as path_mock, \
+                patch(RESTORE + 'use_restore_utility',
+                      wraps=use_restore_utility) as util_mock:
+            response = self.tester.post(
+                JOB_URL.format(server_id), data=json.dumps(body),
+                content_type='html/json')
+
+        self.assertEqual(response.status_code, self.expected_status)
+        result = json.loads(response.data.decode('utf-8'))
+        self.assertEqual(result['success'], 0)
+        process_mock.assert_not_called()
+
+        if self.kind == 'path':
+            path_mock.assert_called_once_with('archive', target, target)
+            util_mock.assert_called_once()
+            self.assertTrue(
+                util_mock.call_args.args[0]['include_create_database'])
+        elif self.kind in ('utility', 'open'):
+            lookup_mock.assert_not_called()
+        else:
+            self.assertEqual(result['data']['reason'], 'protected')
+            self.assertIn(maintenance, result['errormsg'])
+
+
+class NewDatabaseJobExistingTargetTestCase(BaseTestGenerator):
+    """Against a real database: refusals, confirmation, the tree
+    connection, and that nothing is dropped."""
+
+    scenarios = [
+        ('Existing target goes through every check', dict()),
+    ]
+
+    def setUp(self):
+        self.server_id = self.server_information['server_id']
+        self.db_name = 'restore t4 naïve {0}'.format(secrets.token_hex(4))
+        self.did = utils.create_database(self.server, self.db_name)
+        self.extra = None
+
+    def _post(self, **kwargs):
+        body = dict(file='rel/x.dump', format='custom',
+                    database=self.db_name, target_mode='new_database',
+                    replace=False, confirmed_oid=None)
+        body.update(kwargs)
+        with patch(RESTORE + 'filename_with_file_manager_path',
+                   return_value='/some/file'), \
+                patch(RESTORE + 'open_utility_file_or_error',
+                      return_value=('/some/file', None, None)), \
+                patch(RESTORE + 'does_utility_exist', return_value=None), \
+                patch(RESTORE + 'inspect_archive',
+                      return_value=('archive', self.db_name)), \
+                patch(RESTORE + 'BatchProcess',
+                      side_effect=AssertionError('started')) as process_mock:
+            response = self.tester.post(
+                JOB_URL.format(self.server_id), data=json.dumps(body),
+                content_type='html/json')
+        process_mock.assert_not_called()
+        return response.status_code, json.loads(response.data.decode('utf-8'))
+
+    def runTest(self):
+        server_utils.connect_server(self, self.server_id)
+
+        status, result = self._post()
+        self.assertEqual(status, 409)
+        self.assertEqual(result['data']['reason'], 'exists')
+
+        status, result = self._post(replace=True)
+        self.assertEqual(status, 409)
+        self.assertEqual(result['data']['reason'], 'needs_confirmation')
+        self.assertEqual(result['data']['oid'], self.did)
+
+        database_utils.connect_database(
+            self, utils.SERVER_GROUP, self.server_id, self.did)
+        status, result = self._post(replace=True, confirmed_oid=self.did)
+        self.assertEqual(status, 501)
+
+        self.extra = utils.get_db_connection(
+            self.db_name, self.server['username'],
+            self.server['db_password'], self.server['host'],
+            self.server['port'], self.server['sslmode'])
+        status, result = self._post(replace=True, confirmed_oid=self.did)
+        self.assertEqual(status, 409)
+        self.assertEqual(result['data'],
+                         {'reason': 'sessions', 'sessions': 1})
+
+        connection = utils.get_db_connection(
+            self.server['db'], self.server['username'],
+            self.server['db_password'], self.server['host'],
+            self.server['port'], self.server['sslmode'])
+        cursor = connection.cursor()
+        cursor.execute('SELECT oid FROM pg_catalog.pg_database '
+                       'WHERE datname = %s', (self.db_name,))
+        self.assertEqual(cursor.fetchone()[0], self.did)
+        connection.close()
+
+    def tearDown(self):
+        if self.extra is not None:
+            self.extra.close()
+        database_utils.disconnect_database(self, self.server_id, self.did)
+        connection = utils.get_db_connection(
+            self.server['db'], self.server['username'],
+            self.server['db_password'], self.server['host'],
+            self.server['port'], self.server['sslmode'])
+        utils.drop_database(connection, self.db_name)

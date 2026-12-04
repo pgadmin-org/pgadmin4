@@ -79,3 +79,79 @@ def adjust_options(data, path, maintenance_db):
         target_database=target,
     )
     return adjusted
+
+
+class CatalogQueryError(Exception):
+    """A catalog query failed; the message is the server's error."""
+
+
+class Refusal(Exception):
+    """The target database cannot be restored into as requested."""
+
+    def __init__(self, reason, message, extra=None):
+        super().__init__(message)
+        self.reason = reason
+        self.message = message
+        self.extra = extra or {}
+
+
+def lookup_target(conn, name):
+    """Return {'oid', 'datistemplate'} for a database, or None."""
+    status, res = conn.execute_dict(
+        'SELECT oid, datistemplate FROM pg_catalog.pg_database '
+        'WHERE datname = %(name)s', {'name': name})
+    if not status:
+        raise CatalogQueryError(res)
+    if not res['rows']:
+        return None
+    row = res['rows'][0]
+    return {'oid': row['oid'], 'datistemplate': row['datistemplate']}
+
+
+def count_other_sessions(conn, oid, exclude_pid):
+    """Count sessions on a database other than ours and exclude_pid."""
+    sql = 'SELECT count(*) FROM pg_catalog.pg_stat_activity ' \
+        'WHERE datid = %(oid)s AND pid <> pg_catalog.pg_backend_pid()'
+    params = {'oid': oid}
+    if exclude_pid is not None:
+        sql += ' AND pid <> %(exclude)s'
+        params['exclude'] = exclude_pid
+    status, res = conn.execute_scalar(sql, params)
+    if not status:
+        raise CatalogQueryError(res)
+    return int(res)
+
+
+def validate_target(conn, target, maintenance_db, replace, confirmed_oid,
+                    exclude_pid):
+    """Return the oid of the database to drop, or None if the target does
+    not exist. Raises Refusal when the restore must not go ahead."""
+    found = lookup_target(conn, target)
+    if found is None:
+        return None
+    oid = found['oid']
+
+    if target == maintenance_db:
+        raise Refusal('protected', _(
+            'The database "{0}" cannot be replaced here, because pgAdmin '
+            'uses it as the maintenance database.').format(target))
+    if found['datistemplate']:
+        raise Refusal('protected', _(
+            'The database "{0}" cannot be replaced, because it is a '
+            'template database.').format(target))
+    if not replace:
+        raise Refusal('exists', _(
+            'The database "{0}" already exists.').format(target))
+    if confirmed_oid != oid:
+        raise Refusal('needs_confirmation', _(
+            'Confirm that the database "{0}" should be dropped and '
+            'replaced.').format(target), {'oid': oid})
+
+    sessions = count_other_sessions(conn, oid, exclude_pid)
+    if sessions:
+        raise Refusal('sessions', _(
+            'The database "{0}" has {1} other session(s) connected, which '
+            'may include open Query Tool or View Data tabs on it. Close '
+            'them and try again.').format(target, sessions),
+            {'sessions': sessions})
+    return oid
