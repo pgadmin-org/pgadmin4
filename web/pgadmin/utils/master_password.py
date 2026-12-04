@@ -28,7 +28,10 @@ def get_crypt_key():
     :return: the key
     """
     enc_key = current_app.keyManager.get()
-    if enc_key is None:
+    # Treat a falsy key (e.g. an empty password stored by a crafted login)
+    # as missing, so it can never win over the random per-session key and
+    # make crypto.pad() fall back to a constant key (#10140).
+    if not enc_key:
         if config.SERVER_MODE:
             if config.MASTER_PASSWORD_REQUIRED:
                 return False, None

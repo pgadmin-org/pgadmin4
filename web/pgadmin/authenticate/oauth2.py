@@ -12,6 +12,7 @@
 import config
 import copy
 import os
+import secrets
 
 from authlib.integrations.flask_client import OAuth
 from flask import current_app, url_for, session, request, \
@@ -904,7 +905,12 @@ class OAuth2Authentication(BaseAuthentication):
             self.oauth2_current_client, provider, client
         )
 
-        session['pass_enc_key'] = session['oauth2_token']['access_token']
+        # The key that encrypts this session's passwords when
+        # MASTER_PASSWORD_REQUIRED is off. It must be random: the access
+        # token is not, as crypto.pad() keeps only its first 32 characters,
+        # and in a JWT those encode the header, which is the same for every
+        # user of the identity provider and is not secret.
+        session['pass_enc_key'] = secrets.token_urlsafe(32)
 
         # As above, the shipped config.py sets this to None, so only stash
         # it in the session when it actually holds a URL, and otherwise drop

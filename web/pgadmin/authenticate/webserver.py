@@ -12,7 +12,6 @@
 import hmac
 import ipaddress
 import secrets
-import string
 import config
 from flask import request, current_app, session, Response, render_template, \
     url_for
@@ -249,8 +248,10 @@ class WebserverAuthentication(BaseAuthentication):
             return False, gettext(
                 "Webserver authenticate failed.")
 
-        session['pass_enc_key'] = ''.join(
-            (secrets.choice(string.ascii_lowercase) for _ in range(10)))
+        # A random key to encrypt this session's saved database passwords.
+        # token_urlsafe(32) gives ~256 bits from the full URL-safe
+        # alphabet, rather than 10 lowercase letters (#10140).
+        session['pass_enc_key'] = secrets.token_urlsafe(32)
 
         useremail = _get_trusted_value('mail')
         if not useremail:

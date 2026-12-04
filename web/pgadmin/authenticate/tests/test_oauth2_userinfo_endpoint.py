@@ -68,3 +68,24 @@ class OAuth2UserinfoEndpointNoneTestCase(BaseTestGenerator):
         # OAUTH2_LOGOUT_URL is absent here, so the stale URL must not
         # survive to be used by the next logout.
         self.assertNotIn('oauth2_logout_url', fake_session)
+        # The session's password encryption key must be random, not derived
+        # from the access token: crypto.pad() keeps only the first 32
+        # characters, which in a JWT are the header - the same for every
+        # user of the identity provider and not secret (issue #10140).
+        key1 = fake_session['pass_enc_key']
+        self.assertGreaterEqual(len(key1), 32)
+
+        # Discriminating check: a second login with the *identical* access
+        # token must still get a different key. A token-derived key would
+        # repeat; a random one cannot.
+        fake_session2 = {}
+        with self.app.app_context(), \
+                patch.object(auth, '_authorize_access_token',
+                             return_value={'access_token': 'tok'}), \
+                patch.object(auth, '_is_oidc_provider',
+                             return_value=False), \
+                patch('pgadmin.authenticate.oauth2.session', fake_session2):
+            auth.get_user_profile()
+
+        self.assertGreaterEqual(len(fake_session2['pass_enc_key']), 32)
+        self.assertNotEqual(key1, fake_session2['pass_enc_key'])

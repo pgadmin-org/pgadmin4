@@ -269,6 +269,33 @@ def _set_remote_user_header(response):
     return response
 
 
+def login_password_crypt_key(user, form, server_mode):
+    """Return the login form password to use as this session's crypt key,
+    or None when the form password must not be used.
+
+    Only the internal and LDAP sources authenticate with the login form
+    password, and it is that password that encrypts the saved database
+    passwords. The token-based sources (Kerberos, OAuth2, webserver) use a
+    random per-session key set during their own login, so the form field
+    must not overwrite it; neither must an empty password, which
+    get_crypt_key() would otherwise pad to a known constant key (#10140).
+
+    The source is read from the user rather than the session, because this
+    runs during login(), before the login view writes
+    session['auth_source_manager'].
+    """
+    if not server_mode:
+        return None
+
+    password = form.get('password')
+    auth_source = getattr(user, 'auth_source', None)
+
+    if password and auth_source in (INTERNAL, LDAP):
+        return password
+
+    return None
+
+
 def create_app(app_name=None):
     # Configuration settings
     import config
@@ -872,10 +899,13 @@ def create_app(app_name=None):
 
     @user_logged_in.connect_via(app)
     def store_crypt_key(app, user):
-        # in desktop mode, master password is used to encrypt/decrypt
-        # and is stored in the keyManager memory
-        if config.SERVER_MODE and 'password' in request.form:
-            current_app.keyManager.set(request.form['password'])
+        # In server mode the login form password encrypts the saved
+        # database passwords and is stored in the keyManager memory, but
+        # only for the sources that actually authenticate with it (see
+        # login_password_crypt_key, #10140).
+        key = login_password_crypt_key(user, request.form, config.SERVER_MODE)
+        if key is not None:
+            current_app.keyManager.set(key)
 
     @user_logged_out.connect_via(app)
     def current_user_cleanup(app, user):

@@ -10,6 +10,7 @@
 """A blueprint module implementing the Spnego/Kerberos authentication."""
 
 import base64
+import secrets
 from os import environ, path, remove
 
 from werkzeug.datastructures import Headers, MultiDict
@@ -203,9 +204,11 @@ class KerberosAuthentication(BaseAuthentication):
                 status, negotiate = self.negotiate_start(in_token)
 
                 if status:
-                    # Saving the first 15 characters of the kerberos key
-                    # to encrypt/decrypt database password
-                    session['pass_enc_key'] = in_token[0:15]
+                    # A random key to encrypt this session's database
+                    # passwords. The start of the SPNEGO token is not one: it
+                    # is a fixed ASN.1 header and the token's length, so much
+                    # the same for every user.
+                    session['pass_enc_key'] = secrets.token_urlsafe(32)
                     # Create user
                     retval = self.__auto_create_user(
                         str(negotiate.initiator_name))
