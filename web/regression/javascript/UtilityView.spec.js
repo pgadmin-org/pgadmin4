@@ -35,7 +35,7 @@ describe('UtilityViewContent save', ()=>{
 
   const bodies = ()=>networkMock.history.post.map((r)=>JSON.parse(r.data));
 
-  const saveWith = async (props={})=>{
+  const saveWith = async (props={}, keys)=>{
     await act(async ()=>{
       render(
         <Content
@@ -55,7 +55,11 @@ describe('UtilityViewContent save', ()=>{
     await user.type(screen.getByRole('textbox'), 'abc');
     const save = screen.getByRole('button', {name: 'Go'});
     await waitFor(()=>expect(save).toBeEnabled());
-    await user.click(save);
+    if(keys) {
+      await user.keyboard(keys);
+    } else {
+      await user.click(save);
+    }
   };
 
   beforeEach(()=>{
@@ -110,6 +114,36 @@ describe('UtilityViewContent save', ()=>{
     expect(onSave).not.toHaveBeenCalled();
     expect(onClose).not.toHaveBeenCalled();
     expect(screen.getByRole('textbox')).toHaveValue('abc');
+  });
+
+  it('returns to the form with no error when the handler resolves false', async ()=>{
+    networkMock.onPost(URL).reply(...conflict({reason: 'needs_confirmation', oid: 5}));
+    onSaveError.mockResolvedValue(false);
+    await saveWith({onSaveError});
+
+    const save = screen.getByRole('button', {name: 'Go'});
+    await waitFor(()=>expect(onSaveError).toHaveBeenCalledTimes(1));
+    await waitFor(()=>expect(save).toBeEnabled());
+    expect(screen.queryByText('Needs confirmation')).not.toBeInTheDocument();
+    expect(bodies()).toHaveLength(1);
+    expect(onSave).not.toHaveBeenCalled();
+    expect(onClose).not.toHaveBeenCalled();
+    expect(screen.getByRole('textbox')).toHaveValue('abc');
+
+    await userEvent.setup().click(save);
+    await waitFor(()=>expect(onSaveError).toHaveBeenCalledTimes(2));
+    expect(bodies()).toEqual([{name: 'abc', target: 'x'}, {name: 'abc', target: 'x'}]);
+  });
+
+  it('stays open when the handler resolves false after Ctrl+Enter', async ()=>{
+    networkMock.onPost(URL).reply(...conflict({reason: 'needs_confirmation', oid: 5}));
+    onSaveError.mockResolvedValue(false);
+    await saveWith({onSaveError}, '{Control>}{Enter}{/Control}');
+
+    await waitFor(()=>expect(onSaveError).toHaveBeenCalledTimes(1));
+    await waitFor(()=>expect(screen.getByRole('button', {name: 'Go'})).toBeEnabled());
+    expect(onClose).not.toHaveBeenCalled();
+    expect(screen.queryByText('Needs confirmation')).not.toBeInTheDocument();
   });
 
   it('retries only once when the second request fails too', async ()=>{

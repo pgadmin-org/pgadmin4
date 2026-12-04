@@ -507,7 +507,7 @@ export function confirmReplaceOnSaveError(notifier, serverLabel) {
           _.escape(data.database), _.escape(serverLabel), _.escape(data.file)
         ),
         ()=>resolve({confirmed_oid: body.oid}),
-        ()=>resolve(undefined),
+        ()=>resolve(false),
         gettext('Drop and Restore'),
         gettext('Cancel'),
       );

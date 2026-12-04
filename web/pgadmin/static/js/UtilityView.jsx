@@ -101,8 +101,12 @@ export function UtilityViewContent({schema, treeNodeInfo, actionType, formType, 
   /* on save button callback, promise required */
   const onSaveClick = (isNew, data)=>new Promise((resolve, reject)=>{
     return post(isNew, {...data, ...extraData}).catch((err)=>{
-      /* onSaveError may resolve extra fields to resend the request with */
+      /* onSaveError may resolve extra fields to resend the request with,
+       * or false when the user cancelled */
       return Promise.resolve(onSaveError?.(err, data)).then((extra)=>{
+        if(extra === false) {
+          throw Object.assign(Error(gettext('Cancelled')), {cancelled: true});
+        }
         if(!extra) throw err;
         return post(isNew, {...data, ...extraData, ...extra});
       });

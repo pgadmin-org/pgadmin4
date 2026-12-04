@@ -293,10 +293,10 @@ describe('confirmReplaceOnSaveError', ()=>{
     expect(text).toBe('Drop database "app" on server "PG 17" and replace it with the contents of app.dump? This cannot be undone.');
   });
 
-  it('resolves undefined on cancel', async ()=>{
+  it('resolves false on cancel, so the dialog shows no error', async ()=>{
     const notifier = {confirm: jest.fn((title, text, onOk, onCancel)=>onCancel())};
     const onSaveError = confirmReplaceOnSaveError(notifier, 'PG 17');
-    expect(await onSaveError(conflict({reason: 'needs_confirmation', oid: 1}), formData)).toBeUndefined();
+    expect(await onSaveError(conflict({reason: 'needs_confirmation', oid: 1}), formData)).toBe(false);
   });
 
   it('resolves undefined without asking for other reasons', async ()=>{
