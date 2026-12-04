@@ -10,6 +10,7 @@
 """This file contains functions fetching different utility paths."""
 
 import os
+import unicodedata
 
 from flask import current_app, url_for
 from flask_security import current_user
@@ -60,6 +61,156 @@ def _check_user_storage_dir(storage_root, storage_dir):
             'The storage directory for this user is not within the '
             'storage root.'
         )
+
+
+def _normalize_dir_name(name):
+    """Normalize a storage-directory leaf name the way a filesystem can
+    normalize or fold it on disk, so that two spellings comparing unequal
+    as plain strings, but landing on the same directory once created,
+    still compare equal here. This is Unicode canonical caseless
+    matching (decompose, fold case, recompose), not plain case folding:
+    folding case before decomposing can turn two characters that are
+    *not* canonically equivalent into ones that are (for example the
+    long s 'ſ' case-folds to 's', so a name built from 'ſ' plus a
+    combining accent would wrongly compare equal to one spelled with the
+    precomposed accented letter if case were folded first).
+
+    - Decompose (NFD), fold case, then recompose (NFC), in that order:
+      a filesystem can store names in a decomposed form (for example
+      HFS+), so an accented character pgAdmin spells with a precomposed
+      codepoint must still compare equal to the same character spelled
+      as a base letter plus a combining mark -- and case folding must
+      happen on the decomposed form for that equivalence to hold for
+      every letter, not just the ones without a case-folding quirk.
+    - Strip trailing dots and spaces: the Win32 API silently drops them
+      when a directory is created, regardless of filesystem, so on
+      Windows 'jdoe.' and 'jdoe ' both end up naming the same directory
+      as 'jdoe'.
+    - Fold case, as before: the default filesystem on Windows and macOS
+      is case-insensitive, so 'jdoe' and 'JDoe' are the same directory
+      there.
+    """
+    name = unicodedata.normalize('NFD', name).casefold()
+    return unicodedata.normalize('NFC', name).rstrip('. ')
+
+
+def _old_storage_dir_is_listed(old_storage_dir):
+    """
+    Return True only if old_storage_dir's exact leaf name -- not some
+    other spelling the filesystem folds onto the same directory -- is
+    the name of an entry in its parent. Errors are treated as "not
+    listed", so that the caller (which refuses the rename when this
+    returns False) fails closed.
+
+    os.path.exists() follows whatever folding the filesystem itself
+    applies: case, Unicode normalization, trailing dots/spaces, and on
+    Windows a legacy 8.3 short name. _normalize_dir_name() only mirrors
+    the foldings this code already knows about, so a filesystem detail
+    it does not model (an 8.3 alias, or a Unicode equivalence the
+    normalizer gets the order wrong on) can still make exists() report
+    True for a name nothing was ever created with. Listing the parent
+    directory and matching the exact string sidesteps that entirely:
+    whatever name is actually on disk is the name that comes back from
+    the listing, regardless of how the filesystem would resolve some
+    other spelling of it.
+    """
+    parent, leaf = os.path.split(old_storage_dir)
+    try:
+        with os.scandir(parent) as entries:
+            return any(entry.name == leaf for entry in entries)
+    except OSError:
+        current_app.logger.exception(
+            'Unable to list the parent of storage directory %s.',
+            old_storage_dir
+        )
+        return False
+
+
+_DELETED_OWNER_MARKER = '.pgadmin_deleted_owner'
+
+
+def mark_old_storage_dir_deleted(storage_dir, username):
+    """Leave a marker in username's old-style storage directory, if it
+    still exists, when their account is deleted.
+
+    Without this, a deleted user's old-style directory is still on disk
+    and still passes _old_storage_dir_is_claimed() (which only checks
+    *current* users), so a later account that normalizes to the same
+    old-style name would otherwise have it silently renamed into their
+    own new-style directory -- handing them the deleted user's files.
+    The marker makes get_storage_directory() refuse that rename instead
+    of needing an administrator to move or remove the directory first.
+
+    Best-effort: a failure here must not stop the account from being
+    deleted, so errors are logged, not raised.
+    """
+    if not storage_dir:
+        return
+    old_dir = os.path.join(
+        storage_dir.decode('utf-8') if hasattr(storage_dir, 'decode')
+        else storage_dir,
+        preprocess_username(username.split('@')[0])
+    )
+    if not os.path.isdir(old_dir):
+        return
+    try:
+        with open(os.path.join(old_dir, _DELETED_OWNER_MARKER), 'a'):
+            pass
+    except OSError:
+        current_app.logger.exception(
+            'Unable to mark storage directory %s as belonging to a '
+            'deleted account.', old_dir
+        )
+
+
+def _old_storage_dir_owner_was_deleted(old_storage_dir):
+    """Return True if old_storage_dir was marked, by
+    mark_old_storage_dir_deleted(), as belonging to a deleted account."""
+    return os.path.exists(
+        os.path.join(old_storage_dir, _DELETED_OWNER_MARKER))
+
+
+def _old_storage_dir_is_claimed(user, old_storage_dir):
+    """
+    Return True if any user other than the given one could own the
+    old-style storage directory, in which case it must not be renamed.
+
+    Old-style directory names (pgAdmin 4.3 and earlier) were derived from
+    the part of the username before the '@', so 'jdoe@a.example' and
+    'jdoe@b.example' share one, and it is also the current directory name
+    of a user called 'jdoe' (as LDAP, Kerberos, OAuth2 and webserver
+    authentication can create). Renaming it would hand that user's files
+    to whoever happened to ask first. Errors are treated as a claim, so
+    that the rename fails closed.
+
+    Names are compared normalized (see _normalize_dir_name()), because on
+    a case-insensitive filesystem (the default on Windows and macOS) the
+    old-style name 'jdoe' is the same directory as the storage directory
+    of a user called 'JDoe', and Windows and macOS can also fold a name
+    by stripping trailing dots/spaces or by Unicode normalization. This
+    only catches different *usernames* that land on one directory; a
+    single username spelled in a way that fools the filesystem into
+    treating it as someone else's directory is instead caught by
+    _old_storage_dir_is_listed(), which the caller checks first.
+    """
+    old_name = _normalize_dir_name(os.path.basename(old_storage_dir))
+    try:
+        for other in User.query.all():
+            if other.username == user.username:
+                continue
+            if old_name in (
+                _normalize_dir_name(preprocess_username(other.username)),
+                _normalize_dir_name(preprocess_username(
+                    other.username.split('@')[0]))
+            ):
+                return True
+    except Exception:
+        current_app.logger.exception(
+            'Unable to check the owners of storage directory %s.',
+            old_storage_dir
+        )
+        return True
+    return False
 
 
 def get_storage_directory(user=current_user, shared_storage=''):
@@ -116,13 +267,42 @@ def get_storage_directory(user=current_user, shared_storage=''):
         _check_user_storage_dir(storage_root, storage_dir)
         _check_user_storage_dir(storage_root, old_storage_dir)
 
-    # Rename an old-style storage directory, if the new style doesn't exist
-    if os.path.exists(old_storage_dir) and not os.path.exists(storage_dir):
-        current_app.logger.warning(
-            'Renaming storage directory %s to %s.',
-            old_storage_dir, storage_dir
-        )
-        os.rename(old_storage_dir, storage_dir)
+    # Rename an old-style storage directory, if the new style doesn't
+    # exist. Shared storage is not per-user, so there is nothing to
+    # migrate there.
+    if not is_shared_storage and old_storage_dir != storage_dir and \
+            os.path.exists(old_storage_dir) and \
+            not os.path.exists(storage_dir):
+        if not _old_storage_dir_is_listed(old_storage_dir):
+            current_app.logger.warning(
+                'Not renaming storage directory %s to %s for user %s, as '
+                'its exact name could not be confirmed present in its '
+                'parent directory (this can mean the filesystem folds '
+                'some other name onto it, or that its parent could not '
+                'be listed). Move the directory manually if it does '
+                'belong to this user.',
+                old_storage_dir, storage_dir, user.username
+            )
+        elif _old_storage_dir_owner_was_deleted(old_storage_dir):
+            current_app.logger.warning(
+                'Not renaming storage directory %s to %s for user %s, as '
+                'it belonged to a since-deleted account. Move the '
+                'directory manually if it does belong to this user.',
+                old_storage_dir, storage_dir, user.username
+            )
+        elif _old_storage_dir_is_claimed(user, old_storage_dir):
+            current_app.logger.warning(
+                'Not renaming storage directory %s to %s for user %s, as '
+                'the old-style name may belong to another user. Move the '
+                'directory manually if it does belong to this user.',
+                old_storage_dir, storage_dir, user.username
+            )
+        else:
+            current_app.logger.warning(
+                'Renaming storage directory %s to %s.',
+                old_storage_dir, storage_dir
+            )
+            os.rename(old_storage_dir, storage_dir)
 
     if not os.path.exists(storage_dir):
         os.makedirs(storage_dir, int('700', 8))

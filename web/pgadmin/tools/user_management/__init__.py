@@ -33,7 +33,8 @@ from pgadmin.utils.constants import MIMETYPE_APP_JS, INTERNAL, \
 from pgadmin.utils.validation_utils import validate_email
 from pgadmin.model import db, Role, User, UserPreference, Server, \
     ServerGroup, Process, Setting, roles_users, SharedServer
-from pgadmin.utils.paths import create_users_storage_directory
+from pgadmin.utils.paths import create_users_storage_directory, \
+    mark_old_storage_dir_deleted
 from pgadmin.tools.user_management.PgAdminPermissions import PgAdminPermissions
 from sqlalchemy import func
 
@@ -756,6 +757,8 @@ def delete_user(uid):
     if not usr:
         return False, _("Unable to update user '{0}'").format(uid)
 
+    username = usr.username
+
     try:
         server_groups = ServerGroup.query.filter_by(user_id=uid).all()
         sg = [server_group.id for server_group in server_groups]
@@ -781,6 +784,10 @@ def delete_user(uid):
         db.session.commit()
     except Exception as e:
         return False, str(e)
+
+    if config.SERVER_MODE is True:
+        mark_old_storage_dir_deleted(
+            getattr(config, 'STORAGE_DIR', None), username)
 
     return True, ''
 
