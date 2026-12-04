@@ -706,7 +706,8 @@ class ForeignTableView(BaseTableView, DataTypeReader,
             if data and 'attrelid' in data:
                 SQL = render_template("/".join([self.template_path,
                                                 'get_table_columns.sql']),
-                                      attrelid=data['attrelid'])
+                                      attrelid=data['attrelid'],
+                                      conn=self.conn)
                 status, res = self.conn.execute_dict(SQL)
 
                 if not status:

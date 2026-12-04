@@ -81,7 +81,7 @@ FROM pg_catalog.pg_attribute att
     AND nnc.contype = 'n' AND nnc.conkey[1] = att.attnum
 WHERE att.attrelid = {{tid}}::oid
 {% if clid %}
-    AND att.attnum = {{clid}}::int
+    AND att.attnum = {{ clid|int }}::int
 {% endif %}
 {### To show system objects ###}
 {% if not show_sys_objects %}

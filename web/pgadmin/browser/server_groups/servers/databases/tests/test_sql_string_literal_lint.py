@@ -102,14 +102,6 @@ ALLOWLIST = [
       'templates/types/ppas/sql/default/get_subtypes.sql',
       "'{{ oid }}'"), 1,
      "OID is a server-internal integer from pg_catalog (proargtypes lookup)."),
-    (('pgadmin/browser/server_groups/servers/databases/publications/'
-      'templates/publications/pg/default/sql/get_all_columns.sql',
-      "'{{ tid }}'"), 1,
-     "tid is a numeric table OID from the URL path, used with ::regclass."),
-    (('pgadmin/browser/server_groups/servers/databases/publications/'
-      'templates/publications/ppas/default/sql/get_all_columns.sql',
-      "'{{ tid }}'"), 1,
-     "tid is a numeric table OID from the URL path, used with ::regclass."),
 
     # ------------------------------------------------------------------
     # Fixed enum strings supplied by the dashboard module. The value

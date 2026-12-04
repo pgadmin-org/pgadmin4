@@ -21,7 +21,7 @@ from pgadmin.browser.server_groups.servers.databases.schemas.utils \
     import SchemaChildModule
 from pgadmin.browser.utils import PGChildNodeView
 from pgadmin.utils.ajax import make_json_response, internal_server_error, \
-    make_response as ajax_response, gone
+    make_response as ajax_response, gone, bad_request
 from pgadmin.utils.compile_template_name import compile_template_path
 from pgadmin.utils.driver import get_driver
 from pgadmin.tools.schema_diff.node_registry import SchemaDiffRegistry
@@ -535,7 +535,12 @@ class CollationView(PGChildNodeView, SchemaDiffObjectCompare):
         cascade = self._check_cascade_operation()
 
         try:
-            for coid in data['ids']:
+            try:
+                ids = self.validate_object_ids(data['ids'])
+            except ValueError as e:
+                return bad_request(errormsg=str(e))
+
+            for coid in ids:
                 SQL = render_template("/".join([self.template_path,
                                                 'get_name.sql']),
                                       scid=scid, coid=coid)

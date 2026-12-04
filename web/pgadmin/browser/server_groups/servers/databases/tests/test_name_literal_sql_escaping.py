@@ -60,6 +60,10 @@ from config import PG_DEFAULT_DRIVER
 # single string literal.
 PAYLOAD = "x'; SELECT pg_sleep(5); --"
 
+# Stacked-statement payload for an OID or attnum slot rendered with no
+# surrounding quotes, as an id taken from the request would arrive.
+OID_PAYLOAD = "0; SELECT pg_sleep(5); --"
+
 
 WEB_ROOT = os.path.realpath(
     os.path.join(os.path.dirname(os.path.realpath(__file__)),
@@ -103,6 +107,12 @@ _PUB_ROOT = _abs(
 _SUB_ROOT = _abs(
     'pgadmin', 'browser', 'server_groups', 'servers', 'databases',
     'subscriptions', 'templates')
+_LANG_ROOT = _abs(
+    'pgadmin', 'browser', 'server_groups', 'servers', 'databases',
+    'languages', 'templates')
+_FTABLE_ROOT = _abs(
+    'pgadmin', 'browser', 'server_groups', 'servers', 'databases',
+    'schemas', 'foreign_tables', 'templates')
 
 
 class NameLiteralSQLEscapingTestCase(BaseTestGenerator):
@@ -165,6 +175,80 @@ class NameLiteralSQLEscapingTestCase(BaseTestGenerator):
             inject=dict(subname=PAYLOAD, did=12345),
             escaped_vars=['subname'],
         )),
+        # Object ids taken from the request body or query string.
+        ('Language delete escapes lid', dict(
+            template_root=_LANG_ROOT,
+            template='languages/sql/default/delete.sql',
+            inject=dict(lid=OID_PAYLOAD),
+            escaped_vars=['lid'],
+        )),
+        ('Subscription delete escapes subid', dict(
+            template_root=_SUB_ROOT,
+            template='subscriptions/sql/default/delete.sql',
+            inject=dict(subid=OID_PAYLOAD),
+            escaped_vars=['subid'],
+        )),
+        ('Publication delete (pg) escapes pbid', dict(
+            template_root=_PUB_ROOT,
+            template='publications/pg/default/sql/delete.sql',
+            inject=dict(pbid=OID_PAYLOAD),
+            escaped_vars=['pbid'],
+        )),
+        ('Publication delete (ppas) escapes pbid', dict(
+            template_root=_PUB_ROOT,
+            template='publications/ppas/default/sql/delete.sql',
+            inject=dict(pbid=OID_PAYLOAD),
+            escaped_vars=['pbid'],
+        )),
+        ('Publication get_all_columns (pg) escapes tid', dict(
+            template_root=_PUB_ROOT,
+            template='publications/pg/default/sql/get_all_columns.sql',
+            inject=dict(tid=PAYLOAD),
+            escaped_vars=['tid'],
+        )),
+        ('Publication get_all_columns (ppas) escapes tid', dict(
+            template_root=_PUB_ROOT,
+            template='publications/ppas/default/sql/get_all_columns.sql',
+            inject=dict(tid=PAYLOAD),
+            escaped_vars=['tid'],
+        )),
+        ('Table get_columns_for_table escapes tid', dict(
+            template_root=_TABLES_ROOT,
+            template='tables/sql/default/get_columns_for_table.sql',
+            inject=dict(tid=OID_PAYLOAD),
+            escaped_vars=['tid'],
+        )),
+        ('Foreign table get_table_columns escapes attrelid', dict(
+            template_root=_FTABLE_ROOT,
+            template='foreign_tables/sql/default/get_table_columns.sql',
+            inject=dict(attrelid=OID_PAYLOAD),
+            escaped_vars=['attrelid'],
+        )),
+        # Callers of the column templates pass no conn, so the attnum is
+        # coerced with the int filter rather than quoted.
+        ('Column properties coerces clid', dict(
+            template_root=_TABLES_ROOT,
+            template='columns/sql/default/properties.sql',
+            inject=dict(tid=16385, clid=OID_PAYLOAD),
+            escaped_vars=[],
+            expected=['att.attnum = 0::int'],
+        )),
+        ('Column acl coerces clid', dict(
+            template_root=_TABLES_ROOT,
+            template='columns/sql/default/acl.sql',
+            inject=dict(tid=16385, clid=OID_PAYLOAD),
+            escaped_vars=[],
+            expected=['att.attnum = 0::int'],
+        )),
+        # The version-specific template is a separate file from default/,
+        # so it needs its own coverage (it was missed the first time).
+        ('Column properties (18_plus) coerces clid', dict(
+            template_root=_TABLES_ROOT,
+            template='columns/sql/18_plus/properties.sql',
+            inject=dict(tid=16385, clid=OID_PAYLOAD),
+            escaped_vars=[],
+            expected=['att.attnum = 0::int'],
+        )),
     ]
 
     def setUp(self):
@@ -189,6 +273,11 @@ class NameLiteralSQLEscapingTestCase(BaseTestGenerator):
                 msg=('Expected qtLiteral-escaped {!r} ({!r}) in rendered '
                      'SQL, so the name is safely quoted.\nRendered:\n{}'
                      .format(var, expected, rendered)))
+        for expected in getattr(self, 'expected', []):
+            self.assertIn(
+                expected, rendered,
+                msg=('Expected {!r} in rendered SQL.\nRendered:\n{}'
+                     .format(expected, rendered)))
 
         # SEMANTIC: the rendered SQL must be exactly one statement. If the
         # apostrophe had broken out of the literal, the smuggled

@@ -848,6 +848,7 @@ def close(trans_id):
     '/filter/validate/<int:sid>/<int:did>/<int:obj_id>',
     methods=["PUT", "POST"], endpoint='filter_validate'
 )
+@permissions_required(AllPermissionTypes.tools_query_tool)
 @pga_login_required
 def validate_filter(sid, did, obj_id):
     """
@@ -1002,6 +1003,7 @@ def check_transaction_status(trans_id, auto_comp=False):
     '/view_data/start/<int:trans_id>',
     methods=["GET"], endpoint='view_data_start'
 )
+@permissions_required(AllPermissionTypes.tools_query_tool)
 @pga_login_required
 def start_view_data(trans_id):
     """
@@ -1132,6 +1134,7 @@ def start_view_data(trans_id):
     '/query_tool/start/<int:trans_id>',
     methods=["PUT", "POST"], endpoint='query_tool_start'
 )
+@permissions_required(AllPermissionTypes.tools_query_tool)
 @pga_login_required
 def start_query_tool(trans_id):
     """
@@ -1171,6 +1174,7 @@ def extract_sql_from_network_parameters(request_data, request_arguments,
 
 
 @blueprint.route('/poll/<int:trans_id>', methods=["GET"], endpoint='poll')
+@permissions_required(AllPermissionTypes.tools_query_tool)
 @pga_login_required
 def poll(trans_id):
     """
@@ -1432,6 +1436,7 @@ def poll(trans_id):
     '/fetch_window/<int:trans_id>/<int:from_rownum>/<int:to_rownum>',
     methods=["GET"], endpoint='fetch_window'
 )
+@permissions_required(AllPermissionTypes.tools_query_tool)
 @pga_login_required
 def fetch_window(trans_id, from_rownum=0, to_rownum=0):
     result = None
@@ -1501,6 +1506,7 @@ def fetch_window(trans_id, from_rownum=0, to_rownum=0):
     '/fetch_all_from_start/<int:trans_id>/<int:limit>', methods=["GET"],
     endpoint='fetch_all_from_start'
 )
+@permissions_required(AllPermissionTypes.tools_query_tool)
 @pga_login_required
 def fetch_all_from_start(trans_id, limit=-1):
     """
@@ -1632,6 +1638,7 @@ def _check_and_connect(trans_obj):
 @blueprint.route(
     '/save/<int:trans_id>', methods=["PUT", "POST"], endpoint='save'
 )
+@permissions_required(AllPermissionTypes.tools_query_tool)
 @pga_login_required
 def save(trans_id):
     """
@@ -2173,6 +2180,7 @@ def set_server_cursor(trans_id):
     '/autocomplete/<int:trans_id>',
     methods=["PUT", "POST"], endpoint='autocomplete'
 )
+@permissions_required(AllPermissionTypes.tools_query_tool)
 @pga_login_required
 def auto_complete(trans_id):
     """
@@ -2244,6 +2252,7 @@ def auto_complete(trans_id):
     methods=["POST"],
     endpoint='query_tool_download'
 )
+@permissions_required(AllPermissionTypes.tools_query_tool)
 @pga_login_required
 def start_query_download_tool(trans_id):
     (status, error_msg, sync_conn, trans_obj,
@@ -2433,6 +2442,7 @@ def start_query_download_tool(trans_id):
     '/download_binary_data/<int:trans_id>',
     methods=["POST"], endpoint='download_binary_data'
 )
+@permissions_required(AllPermissionTypes.tools_query_tool)
 @pga_login_required
 def download_binary_data(trans_id):
     """
@@ -3137,6 +3147,7 @@ def _clear_saved_password(server):
     '/filter_dialog/<int:trans_id>',
     methods=["PUT"], endpoint='set_filter_data'
 )
+@permissions_required(AllPermissionTypes.tools_query_tool)
 @pga_login_required
 def set_filter_data(trans_id):
     """
@@ -3284,6 +3295,8 @@ def user_macros(json_resp=True):
     endpoint='nlq_chat_stream'
 )
 @pgCSRFProtect.exempt
+@permissions_required(AllPermissionTypes.tools_query_tool,
+                      AllPermissionTypes.tools_ai)
 @pga_login_required
 def nlq_chat_stream(trans_id):
     """
@@ -3575,6 +3588,8 @@ def _parse_explain_analysis(response_text):
     endpoint='explain_analyze_stream'
 )
 @pgCSRFProtect.exempt
+@permissions_required(AllPermissionTypes.tools_query_tool,
+                      AllPermissionTypes.tools_ai)
 @pga_login_required
 def explain_analyze_stream(trans_id):
     """

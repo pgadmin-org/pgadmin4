@@ -60,7 +60,7 @@ FROM pg_catalog.pg_attribute att
   LEFT OUTER join INH_TABLES as INH ON att.attname = INH.name
 WHERE att.attrelid = {{tid}}::oid
 {% if clid %}
-    AND att.attnum = {{clid}}::int
+    AND att.attnum = {{ clid|int }}::int
 {% endif %}
 {### To show system objects ###}
 {% if not show_sys_objects %}

@@ -18,7 +18,8 @@ from flask_babel import gettext
 from pgadmin.browser.collection import CollectionNodeModule
 from pgadmin.browser.utils import PGChildNodeView
 from pgadmin.utils.ajax import make_json_response, \
-    make_response as ajax_response, internal_server_error, gone
+    make_response as ajax_response, internal_server_error, gone, \
+    bad_request
 from pgadmin.utils.driver import get_driver
 from pgadmin.browser.server_groups.servers.databases.extensions.utils \
     import get_extension_details
@@ -362,7 +363,12 @@ class ExtensionView(PGChildNodeView, SchemaDiffObjectCompare):
         cascade = self._check_cascade_operation()
 
         try:
-            for eid in data['ids']:
+            try:
+                ids = self.validate_object_ids(data['ids'])
+            except ValueError as e:
+                return bad_request(errormsg=str(e))
+
+            for eid in ids:
                 # check if extension with eid exists
                 SQL = render_template("/".join(
                     [self.template_path, self._DELETE_SQL]), eid=eid)

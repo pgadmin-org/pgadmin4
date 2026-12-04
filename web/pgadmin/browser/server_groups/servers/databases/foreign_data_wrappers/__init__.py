@@ -20,7 +20,7 @@ from pgadmin.browser.server_groups.servers.utils import parse_priv_from_db, \
     parse_priv_to_db, validate_options, tokenize_options
 from pgadmin.browser.utils import PGChildNodeView
 from pgadmin.utils.ajax import make_json_response, internal_server_error, \
-    make_response as ajax_response, gone
+    make_response as ajax_response, gone, bad_request
 from pgadmin.utils.driver import get_driver
 from config import PG_DEFAULT_DRIVER
 from pgadmin.tools.schema_diff.node_registry import SchemaDiffRegistry
@@ -564,7 +564,12 @@ class ForeignDataWrapperView(PGChildNodeView, SchemaDiffObjectCompare):
         # get the value of cascade and data
         cascade, data = self.get_delete_data(self.cmd, fid, request)
 
-        for fid in data['ids']:
+        try:
+            ids = self.validate_object_ids(data['ids'])
+        except ValueError as e:
+            return bad_request(errormsg=str(e))
+
+        for fid in ids:
             try:
                 # Get name of foreign data wrapper from fid
                 sql = render_template("/".join([self.template_path,
