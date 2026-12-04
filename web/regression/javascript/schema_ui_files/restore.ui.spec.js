@@ -9,7 +9,7 @@
 
 
 import pgAdmin from 'sources/pgadmin';
-import RestoreSchema, {getRestoreSaveOptSchema, getRestoreDisableOptionSchema, getRestoreMiscellaneousSchema, getRestoreTypeObjSchema, getRestoreSectionSchema, confirmReplaceOnSaveError, refreshWhenJobEnds} from '../../../pgadmin/tools/restore/static/js/restore.ui';
+import RestoreSchema, {getRestoreSaveOptSchema, getRestoreDisableOptionSchema, getRestoreMiscellaneousSchema, getRestoreTypeObjSchema, getRestoreSectionSchema, confirmReplaceOnSaveError, refreshWhenJobEnds, ARCHIVE_INFO_DELAY} from '../../../pgadmin/tools/restore/static/js/restore.ui';
 import {BgProcessManagerEvents, BgProcessManagerProcessState} from '../../../pgadmin/misc/bgprocess/static/js/BgProcessConstants';
 import {getCreateView} from '../genericFunctions';
 import {waitFor} from '@testing-library/react';
@@ -76,10 +76,24 @@ describe('RestoreSchema restoring into a new database', ()=>{
     typeof f.visible === 'function' ? f.visible(state) : f.visible !== false
   );
 
-  const runArchiveInfo = async (schema, state)=>{
+  /* As the reducer does on a file change: depChange, then the deferred
+   * change, whose result is applied to the state current when it resolves. */
+  const changeFile = (schema, state)=>{
     const f = field(schema, 'archive_dbname');
-    const resolveChanges = await f.deferredDepChange(state, ['file'], state, {});
-    return resolveChanges(state);
+    const next = {...state, ...f.depChange(state, ['file'])};
+    return {next, pending: f.deferredDepChange(next, ['file'], next, {})};
+  };
+
+  const runArchiveInfo = async (schema, state, current)=>{
+    jest.useFakeTimers();
+    try {
+      const {next, pending} = changeFile(schema, state);
+      await jest.advanceTimersByTimeAsync(ARCHIVE_INFO_DELAY);
+      const resolveChanges = await pending;
+      return resolveChanges(current ?? next);
+    } finally {
+      jest.useRealTimers();
+    }
   };
 
   it('has no replace field and no database field without targetMode', ()=>{
@@ -101,7 +115,8 @@ describe('RestoreSchema restoring into a new database', ()=>{
     await waitFor(()=>{
       expect(ctrl.container.querySelector('[name="database"]').value).toBe('app');
     });
-    expect(archiveInfo).toHaveBeenLastCalledWith('a.dump');
+    expect(archiveInfo).toHaveBeenCalledTimes(1);
+    expect(archiveInfo).toHaveBeenCalledWith('a.dump');
   });
 
   it('hides the options that cannot apply in new database mode', ()=>{
@@ -196,9 +211,51 @@ describe('RestoreSchema restoring into a new database', ()=>{
   it('ignores an archive_info result for a file no longer chosen', async ()=>{
     const archiveInfo = jest.fn().mockResolvedValue({format: 'archive', dbname: 'app'});
     const schema = createSchemaObj('new_database', archiveInfo);
-    const f = field(schema, 'archive_dbname');
-    const resolveChanges = await f.deferredDepChange({file: 'a.dump'}, ['file'], {}, {});
-    expect(resolveChanges({file: 'b.dump'})).toEqual({});
+    expect(await runArchiveInfo(schema, {file: 'a.dump'}, {file: 'b.dump'})).toEqual({});
+  });
+
+  it('calls archive_info once, for the last file, after quick changes', async ()=>{
+    const archiveInfo = jest.fn().mockResolvedValue({format: 'archive', dbname: 'app'});
+    const schema = createSchemaObj('new_database', archiveInfo);
+    jest.useFakeTimers();
+    try {
+      let state = {format: 'custom'};
+      const pending = [];
+      for(const file of ['/', '/ho', '/home/a.dump']) {
+        const changed = changeFile(schema, {...state, file});
+        state = changed.next;
+        pending.push(changed.pending);
+      }
+      await jest.advanceTimersByTimeAsync(ARCHIVE_INFO_DELAY);
+      const results = await Promise.all(pending);
+      expect(archiveInfo).toHaveBeenCalledTimes(1);
+      expect(archiveInfo).toHaveBeenCalledWith('/home/a.dump');
+      expect(results[2](state)).toEqual(expect.objectContaining({database: 'app'}));
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
+  it('forgets the previous backup\'s name while the new file is checked', ()=>{
+    const schema = createSchemaObj('new_database');
+    const onFileChange = field(schema, 'archive_dbname').depChange;
+    let state = {file: 'b.dump', format: 'custom', database: 'old', archive_dbname: 'old', single_transaction: true};
+    state = {...state, ...onFileChange(state, ['file'])};
+    expect(state.archive_dbname).toBeUndefined();
+    expect(field(schema, 'single_transaction').disabled(state)).toBe(false);
+
+    state = {...state, file: 'bc.dump', ...onFileChange({...state, file: 'bc.dump'}, ['file'])};
+    expect(state.archive_dbname).toBeUndefined();
+  });
+
+  it('still replaces the previous backup\'s name after several quick changes', async ()=>{
+    const archiveInfo = jest.fn().mockResolvedValue({format: 'archive', dbname: 'new'});
+    const schema = createSchemaObj('new_database', archiveInfo);
+    const onFileChange = field(schema, 'archive_dbname').depChange;
+    let state = {file: 'b', format: 'custom', database: 'old', archive_dbname: 'old'};
+    state = {...state, ...onFileChange(state, ['file'])};
+    const changes = await runArchiveInfo(schema, {...state, file: 'b.dump'});
+    expect(changes).toEqual(expect.objectContaining({database: 'new', archive_dbname: 'new'}));
   });
 });
 
@@ -256,6 +313,7 @@ describe('refreshWhenJobEnds', ()=>{
   it.each([
     [BgProcessManagerProcessState.PROCESS_FINISHED],
     [BgProcessManagerProcessState.PROCESS_FAILED],
+    [BgProcessManagerProcessState.PROCESS_TERMINATED],
   ])('refreshes once and deregisters when the job reaches state %s', (endState)=>{
     const manager = makeManager();
     const refresh = jest.fn();
@@ -271,6 +329,22 @@ describe('refreshWhenJobEnds', ()=>{
       {id: 'job1', process_state: endState},
     ];
     manager.fire();
+    manager.fire();
+    expect(refresh).toHaveBeenCalledTimes(1);
+    expect(manager.listeners).toHaveLength(0);
+  });
+
+  it('waits for a job not yet listed, then refreshes and deregisters when it disappears', ()=>{
+    const manager = makeManager();
+    const refresh = jest.fn();
+    refreshWhenJobEnds(manager, 'job1', refresh);
+
+    manager.fire();
+    expect(manager.listeners).toHaveLength(1);
+
+    manager.procList = [{id: 'job1', process_state: BgProcessManagerProcessState.PROCESS_STARTED}];
+    manager.fire();
+    manager.procList = [];
     manager.fire();
     expect(refresh).toHaveBeenCalledTimes(1);
     expect(manager.listeners).toHaveLength(0);

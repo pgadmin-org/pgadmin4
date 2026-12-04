@@ -14,6 +14,9 @@ import _ from 'lodash';
 import { BgProcessManagerEvents, BgProcessManagerProcessState } from '../../../../misc/bgprocess/static/js/BgProcessConstants';
 
 export const TARGET_MODE_NEW_DATABASE = 'new_database';
+/* Each check opens a connection and may run pg_restore, so typed paths are
+ * checked only once typing pauses. */
+export const ARCHIVE_INFO_DELAY = 400;
 
 export class RestoreSectionSchema extends BaseUISchema {
   constructor(fieldOptions={}) {
@@ -440,36 +443,49 @@ export class RestoreTargetSchema extends BaseUISchema {
       deps: ['file'],
       depChange: (state, source)=>{
         if(_.isEqual(source, ['file'])) {
-          return {archive_error: undefined};
+          /* The previous file's name must not drive the path rules while
+           * the new file is checked, but autofill still compares with it. */
+          return {
+            archive_error: undefined,
+            archive_dbname: undefined,
+            prev_archive_dbname: state.archive_dbname === undefined ?
+              state.prev_archive_dbname : state.archive_dbname,
+          };
         }
       },
       deferredDepChange: (state, source)=>{
         const file = state.file;
-        if(!_.isEqual(source, ['file']) || isEmptyString(file)) {
+        if(!_.isEqual(source, ['file'])) {
           return;
         }
-        return Promise.resolve()
-          .then(()=>obj.fieldOptions.archiveInfo(file))
-          .then((info)=>(current)=>{
-            if(current.file !== file) return {};
-            const changes = {archive_dbname: info.dbname};
-            if(isEmptyString(current.database) ||
-                current.database === current.archive_dbname) {
-              changes.database = info.dbname ?? '';
-            }
-            if(info.format === 'plain') {
-              Object.assign(changes, {
-                format: 'plain', no_of_jobs: undefined, role: undefined,
-              });
-            } else if(current.format === 'plain') {
-              changes.format = 'custom';
-            }
-            return changes;
-          })
-          .catch((err)=>(current)=>(
-            current.file === file ?
-              {archive_error: archiveInfoErrorMessage(err)} : {}
-          ));
+        obj.latestFile = file;
+        if(isEmptyString(file)) {
+          return;
+        }
+        const skip = ()=>({});
+        return new Promise((resolve)=>setTimeout(resolve, ARCHIVE_INFO_DELAY))
+          .then(()=>{
+            if(obj.latestFile !== file) return skip;
+            return obj.fieldOptions.archiveInfo(file).then((info)=>(current)=>{
+              if(current.file !== file) return {};
+              const changes = {archive_dbname: info.dbname};
+              if(isEmptyString(current.database) ||
+                  current.database === current.prev_archive_dbname) {
+                changes.database = info.dbname ?? '';
+              }
+              if(info.format === 'plain') {
+                Object.assign(changes, {
+                  format: 'plain', no_of_jobs: undefined, role: undefined,
+                });
+              } else if(current.format === 'plain') {
+                changes.format = 'custom';
+              }
+              return changes;
+            }, (err)=>(current)=>(
+              current.file === file ?
+                {archive_error: archiveInfoErrorMessage(err)} : {}
+            ));
+          });
       },
     }];
   }
@@ -499,16 +515,21 @@ export function confirmReplaceOnSaveError(notifier, serverLabel) {
   };
 }
 
-/* Call refresh once the given background job has finished or failed. */
+/* Call refresh once the given background job has ended. */
 export function refreshWhenJobEnds(bgProcessManager, jobId, refresh) {
   const endStates = [
     BgProcessManagerProcessState.PROCESS_FINISHED,
     BgProcessManagerProcessState.PROCESS_FAILED,
+    BgProcessManagerProcessState.PROCESS_TERMINATED,
   ];
-  let done = false;
+  let done = false, seen = false;
   const listener = ()=>{
     const proc = bgProcessManager.procList.find((p)=>p.id == jobId);
-    if(done || !endStates.includes(proc?.process_state)) return;
+    seen = seen || Boolean(proc);
+    /* Not listed until the next sync; gone after that means acknowledged,
+     * which only an ended job can be. */
+    const ended = proc ? endStates.includes(proc.process_state) : seen;
+    if(done || !ended) return;
     done = true;
     bgProcessManager.deregisterListener(
       BgProcessManagerEvents.LIST_UPDATED, listener);
