@@ -10,7 +10,7 @@
 
 import base64
 from typing import Union
-from urllib.parse import urljoin, urlparse
+from urllib.parse import urlsplit
 
 from flask import Response, render_template, request, flash, \
     current_app, url_for, redirect, session
@@ -35,22 +35,31 @@ _NO_CACHE_HEADERS = dict({
 
 
 def _is_safe_redirect_url(target: Union[str, None]) -> bool:
-    """Return True only when *target* is a same-origin URL safe to redirect to.
+    """Return True only when *target* is a same-site relative path.
 
-    Allows relative paths and absolute URLs whose scheme is http(s) and whose
-    host matches the current request host. Rejects external hosts, non-http
-    schemes (e.g. ``javascript:``, ``data:``) and targets containing
-    backslashes, which some browsers normalize and can be abused for
-    protocol-relative bypasses such as ``/\\evil.example``.
+    pgAdmin itself only ever passes a path (plus an optional query string)
+    as the 'next' value, because flask_login.login_url() strips the scheme
+    and host from same-origin URLs, so absolute URLs are never needed and
+    are rejected outright. This avoids having to predict how a browser will
+    parse a URL that Python's urllib reads differently: for example,
+    urljoin() treats 'http:///evil.example' and 'http:/evil.example' as
+    paths on the current host, whereas browsers follow the WHATWG URL
+    rules and go to 'evil.example'.
+
+    Rejects empty targets, anything containing a backslash (browsers treat
+    it as a forward slash), ASCII control characters or spaces (browsers
+    strip tabs and newlines, so '/\\t/evil.example' becomes
+    '//evil.example'), anything not starting with a single '/', and
+    anything urlsplit() finds a scheme or network location in.
     """
-    if not target or '\\' in target:
+    if not target or not isinstance(target, str):
         return False
-    ref_url = urlparse(request.host_url)
-    test_url = urlparse(urljoin(request.host_url, target))
-    return (
-        test_url.scheme in ('http', 'https') and
-        ref_url.netloc == test_url.netloc
-    )
+    if any(c == '\\' or ord(c) <= 0x20 or ord(c) == 0x7f for c in target):
+        return False
+    if not target.startswith('/') or target.startswith('//'):
+        return False
+    parts = urlsplit(target)
+    return not parts.scheme and not parts.netloc
 
 
 def __handle_mfa_validation_request(
@@ -363,6 +372,13 @@ def registration_view() -> Response:
                   view, or redirect to 'next' url
     """
     next_url = request.args.get("next", None)
+
+    # The 'next' value is rendered into the registration page as a hidden
+    # form field, so drop anything that is not safe to redirect to before it
+    # reaches the page. 'internal' is a sentinel used by the in-app dialog.
+    if next_url != 'internal' and not _is_safe_redirect_url(next_url):
+        next_url = None
+
     if not current_user.is_authenticated:
         flash(_("Session expired. Please refresh the page."),
               MessageType.ERROR)
