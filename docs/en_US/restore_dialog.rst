@@ -209,3 +209,49 @@ successful.
 pgAdmin will run the restore process in the background. You can view all the background
 processes with their running status and logs on the :ref:`Processes <processes>`
 tab.
+
+Restoring into a New Database
+*****************************
+
+To restore a backup into a database that does not exist yet, right-click the
+*Databases* node of a server in the *Object Explorer* tree and select
+*Restore...*. The dialog is titled *Restore to New Database (Server: <name>)*
+and has the same tabs as above, plus a *Target* group on the *General* tab:
+
+.. image:: images/restore_new_database.png
+    :alt: Restore to New Database dialog Target group
+    :align: center
+
+* Use the *Database name* field to specify the database to restore into. This
+  field is required. When you choose a backup file, pgAdmin fills it with the
+  name of the database the backup was made from; you can change it.
+* Move the switch next to *Replace existing database* to the *Yes* position to
+  restore over a database that already exists. If the database exists and this
+  switch is set to *No*, the restore is refused.
+
+**Database settings**
+
+* When you restore a Custom, tar or Directory format backup under the name of
+  the database it was made from, pgAdmin uses pg_restore with the *--create*
+  option, so database-level settings (owner, encoding, locale, privileges,
+  comment and configuration) are restored.
+* When you restore under a different name, or from a Plain format file,
+  pgAdmin creates the database first and those settings are not restored. The
+  dialog shows a note when this applies.
+* Plain format files made with *Include CREATE DATABASE statement* cannot be
+  restored with this dialog.
+
+**Replacing a database**
+
+When *Replace existing database* is set to *Yes*, pgAdmin asks you to confirm
+before anything is dropped. The confirmation names the database, the server
+and the backup file; click *Drop and Restore* to continue. Click *Cancel* to
+return to the dialog with your input unchanged.
+
+* The maintenance database and template databases cannot be replaced.
+* If other sessions are connected to the database, including open *Query Tool*
+  or *View Data* tabs, the restore is refused until they are closed. pgAdmin
+  does not disconnect other sessions for you.
+
+pgAdmin refreshes the *Databases* node when the restore job finishes, fails or
+is stopped.
