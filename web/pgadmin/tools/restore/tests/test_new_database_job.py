@@ -195,8 +195,8 @@ class ValidatePhaseOneTestCase(BaseTestGenerator):
 
 
 class CountOtherSessionsTestCase(BaseTestGenerator):
-    """Only client backends block a replace: DROP DATABASE stops
-    autovacuum workers itself."""
+    """Every backend but autovacuum blocks a replace: DROP DATABASE stops
+    autovacuum workers itself and fails on any other."""
 
     scenarios = [
         ('Without a tree connection', dict(exclude=None)),
@@ -208,7 +208,8 @@ class CountOtherSessionsTestCase(BaseTestGenerator):
         self.assertEqual(
             nd.count_other_sessions(conn, OID, self.exclude), 3)
         sql, params = conn.calls[0]
-        self.assertIn("backend_type = 'client backend'", sql)
+        self.assertIn("backend_type <> 'autovacuum worker'", sql)
+        self.assertNotIn('client backend', sql)
         self.assertIn('pg_catalog.pg_backend_pid()', sql)
         self.assertEqual(params['oid'], OID)
         self.assertEqual(params.get('exclude'), self.exclude)

@@ -225,11 +225,10 @@ def lookup_target(conn, name):
 
 
 def count_other_sessions(conn, oid, exclude_pid):
-    """Count client sessions on a database other than ours and
-    exclude_pid."""
+    """Count sessions on a database other than ours and exclude_pid."""
     # DROP DATABASE stops autovacuum workers itself.
     sql = 'SELECT count(*) FROM pg_catalog.pg_stat_activity ' \
-        "WHERE datid = %(oid)s AND backend_type = 'client backend' " \
+        "WHERE datid = %(oid)s AND backend_type <> 'autovacuum worker' " \
         'AND pid <> pg_catalog.pg_backend_pid()'
     params = {'oid': oid}
     if exclude_pid is not None:
