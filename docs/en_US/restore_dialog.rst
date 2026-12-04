@@ -238,8 +238,20 @@ and has the same tabs as above, plus a *Target* group on the *General* tab:
 * When you restore under a different name, or from a Plain format file,
   pgAdmin creates the database first and those settings are not restored. The
   dialog shows a note when this applies.
-* Plain format files made with *Include CREATE DATABASE statement* cannot be
-  restored with this dialog.
+* A Plain format file that creates, drops or connects to a database, such as
+  one made with *Include CREATE DATABASE statement* or by *Backup Server*, is
+  refused before anything runs. pgAdmin checks the first megabyte of the
+  file. Restore such a file with psql, or make the backup without *Include
+  CREATE DATABASE statement*.
+
+**Options**
+
+* *Only data*, *Only statistics* and *Schema* under *Do not save* are not
+  available, and the *Data* and *Post-data* sections need *Pre-data*, because
+  the new database starts empty.
+* A tar format backup cannot be restored with more than one job, and *Single
+  transaction* cannot be combined with more than one job. pgAdmin refuses
+  these combinations before anything runs.
 
 **Replacing a database**
 
@@ -247,6 +259,12 @@ When *Replace existing database* is set to *Yes*, pgAdmin asks you to confirm
 before anything is dropped. The confirmation names the database, the server
 and the backup file; click *Drop and Restore* to continue. Click *Cancel* to
 return to the dialog with your input unchanged.
+
+pgAdmin drops the existing database before the restore starts. If the restore
+then fails, for example because the server lacks the locale, encoding or
+tablespace the backup uses, the original database is gone: you are left with a
+partly restored database, or with none if the database itself could not be
+created. Take a fresh backup of the database before replacing it.
 
 * The maintenance database and template databases cannot be replaced.
 * If other sessions are connected to the database, including open *Query Tool*
