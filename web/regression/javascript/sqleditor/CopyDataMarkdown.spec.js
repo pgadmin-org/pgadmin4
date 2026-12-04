@@ -64,14 +64,10 @@ describe('CopyData Markdown table', () => {
     expect(copyData.rowsToMarkdown([], [{ key: 'a', name: 'a|b' }])).toBe('| a\\|b |\n| --- |');
   });
 
-  it('copies the table and drops the paste state of a previous copy', () => {
-    localStorage.setItem('copied-rows', '[]');
-    localStorage.setItem('copied-with-headers', 'true');
+  it('copies the table without keeping it for paste', () => {
     copyData.copyRowsToMarkdown([{ id: 1, note: null }], columns);
     expect(clipboard.copyToClipboard).toHaveBeenCalledWith(
-      '| id | note |\n| --- | --- |\n| 1 |  |', {cache: false});
-    expect(localStorage.getItem('copied-rows')).toBeNull();
-    expect(localStorage.getItem('copied-with-headers')).toBeNull();
+      '| id | note |\n| --- | --- |\n| 1 |  |', {persist: false});
   });
 
   it('pastes nothing when nothing has been copied', () => {

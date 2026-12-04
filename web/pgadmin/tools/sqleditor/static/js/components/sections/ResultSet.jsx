@@ -32,6 +32,7 @@ import { usePgAdmin } from '../../../../../../static/js/PgAdminProvider';
 import pgAdmin from 'sources/pgadmin';
 import { connectServer, connectServerModal } from '../connectServer';
 import { useLatestFunc } from '../../../../../../static/js/custom_hooks';
+import { getClipboardExtra } from '../../../../../../static/js/clipboard';
 
 const StyledBox = styled(Box)(({theme}) => ({
   display: 'flex',
@@ -728,7 +729,7 @@ export class ResultSetUtils {
       try {
         /* If the raw row objects are available, use to them identify null values.
          * There are none before the first copy or after a Markdown copy. */
-        copiedRowsObjects = JSON.parse(localStorage.getItem('copied-rows')) ?? [];
+        copiedRowsObjects = JSON.parse(getClipboardExtra()?.rows ?? '[]');
       } catch {/* Suppress the error */}
     }
     for(const [recIdx, rec] of result?.entries()??[]) {

@@ -12,6 +12,7 @@ import _ from 'lodash';
 import pgAdmin from 'sources/pgadmin';
 import pgWindow from 'sources/window';
 import {getEpoch} from 'sources/utils';
+import {clearClipboard} from 'sources/clipboard';
 
 const pgBrowser = pgAdmin.Browser = pgAdmin.Browser || {};
 const MIN_ACTIVITY_TIME_UNIT = 1000; /* in seconds */
@@ -89,11 +90,17 @@ _.extend(pgBrowser, {
     };
   },
 
-  logout_inactivity_user: function() {
+  /* Forget anything copied in pgAdmin before handing over to logout. */
+  logout_user: function() {
+    clearClipboard();
     if (!_.isUndefined(pgBrowser.utils) &&
         !_.isUndefined(pgBrowser.utils.logout_url)) {
       window.location.href = pgBrowser.utils.logout_url;
     }
+  },
+
+  logout_inactivity_user: function() {
+    this.logout_user();
   },
 
   /* The daemon will track and logout when timeout occurs */

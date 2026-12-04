@@ -163,7 +163,7 @@ define('pgadmin.browser.utils',
           label: '{{ _('Logout') }}',
           type: 'normal',
           callback: ()=>{
-            window.location="{{ logout_url }}";
+            pgBrowser.logout_user();
           }
         },
       ],

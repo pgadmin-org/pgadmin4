@@ -45,7 +45,8 @@ export function StarfleetPasswordContent({node, onClose}) {
   const copyPassword = async ()=>{
     setError('');
     try {
-      await copyToClipboard(password);
+      /* Never keep the password in pgAdmin's own copy of the clipboard. */
+      await copyToClipboard(password, {persist: false});
     } catch (err) {
       setError(parseApiError(err));
     }
