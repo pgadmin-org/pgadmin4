@@ -49,3 +49,33 @@ def inspect_archive(utility, file_arg, pass_fds=(), timeout=10):
     if 'text format dump' in result.stderr:
         return PLAIN, None
     raise ArchiveInspectionError(result.stderr.strip())
+
+
+TARGET_MODE_NEW = 'new_database'
+PATH_CREATE = 'create'
+PATH_PRECREATE = 'precreate'
+
+
+def choose_path(fmt, archive_dbname, target):
+    """Return PATH_CREATE only when an archive was made from the target."""
+    if fmt == ARCHIVE and archive_dbname == target:
+        return PATH_CREATE
+    return PATH_PRECREATE
+
+
+def adjust_options(data, path, maintenance_db):
+    """Return a copy of data with the options that cannot apply removed."""
+    adjusted = dict(data)
+    target = data['database']
+    on_create = path == PATH_CREATE
+    adjusted.update(
+        include_create_database=on_create,
+        clean=False,
+        if_exists=False,
+        only_data=False,
+        single_transaction=False if on_create
+        else data.get('single_transaction', False),
+        database=maintenance_db if on_create else target,
+        target_database=target,
+    )
+    return adjusted
