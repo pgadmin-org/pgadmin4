@@ -42,9 +42,11 @@ Flask-Security-Too==5.6.*; python_version <= '3.9'
 # (GHSA-xmfm-chhh-ch9j). 5.9 requires Python 3.11 or later, and changes
 # several defaults (token lifetime, logout methods, secure CSRF cookie), so
 # it is not taken yet.
-# 5.8.4 is yanked on PyPI (pallets-eco/flask-security#1340, a passkey
-# registration regression; pgAdmin does not use WebAuthn). pip skips a yanked
-# release for a version range, so it has to be pinned exactly.
+# 5.8.4 has since been yanked for breaking two-factor, unified sign-in and
+# WebAuthn setup (pallets-eco/flask-security#1340), none of which pgAdmin
+# enables. pip skips a yanked release for a version range but still installs
+# one pinned with ==, so keep it exact until a fixed 5.8.x is published, then
+# return to a range.
 Flask-Security-Too==5.8.4; python_version > '3.9'
 Flask-SocketIO==5.7.*
 Flask-SQLAlchemy==3.1.*

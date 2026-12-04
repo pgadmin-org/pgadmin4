@@ -47,9 +47,10 @@ server:
 * PostgreSQL 16: */usr/local/pgsql-16*
 * PostgreSQL 17: */usr/local/pgsql-17*
 * PostgreSQL 18: */usr/local/pgsql-18*
+* PostgreSQL 19: */usr/local/pgsql-19*
 
 Utilities for PostgreSQL 13 and earlier are not included, as those versions are
-no longer supported by the PostgreSQL community. The PostgreSQL 18 utilities,
+no longer supported by the PostgreSQL community. The PostgreSQL 19 utilities,
 which are the default, are used with those servers instead.
 
 Older containers pre-filled */usr/local/pgsql-13* for PostgreSQL 13, so
@@ -59,13 +60,14 @@ existing deployment's panel holds that saved PostgreSQL 13 path, it is kept
 across an upgrade to a container without it, and is tried before any default:
 backup, restore, maintenance and psql for PostgreSQL 13 servers then fail,
 since nothing checks that a saved path still exists. Clear that entry (or
-point it at */usr/local/pgsql-18*) after upgrading.
+point it at */usr/local/pgsql-19*) after upgrading.
 
 The default binary paths set in the container are as follows:
 
 .. code-block:: bash
 
     DEFAULT_BINARY_PATHS = {
+        'pg-19': '/usr/local/pgsql-19',
         'pg-18': '/usr/local/pgsql-18',
         'pg-17': '/usr/local/pgsql-17',
         'pg-16': '/usr/local/pgsql-16',

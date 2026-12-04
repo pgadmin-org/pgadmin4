@@ -90,6 +90,7 @@ jobs:
           - { name: 'jammy',    image: 'ubuntu:22.04' }
           - { name: 'noble',    image: 'ubuntu:24.04' }
           - { name: 'resolute', image: 'ubuntu:26.04' }
+          - { name: 'stonking', image: 'ubuntu:26.10' }
     container: ${{ matrix.image }}
 
     steps:
@@ -161,8 +162,8 @@ jobs:
         include:
           - { name: 'rhel-9',    image: 'almalinux:9',  family: 'redhat' }
           - { name: 'rhel-10',   image: 'almalinux:10', family: 'redhat' }
-          - { name: 'fedora-43', image: 'fedora:43',    family: 'fedora' }
           - { name: 'fedora-44', image: 'fedora:44',    family: 'fedora' }
+          - { name: 'fedora-45', image: 'fedora:45',    family: 'fedora' }
     container: ${{ matrix.image }}
 
     steps:

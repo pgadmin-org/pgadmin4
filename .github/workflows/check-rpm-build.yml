@@ -69,12 +69,12 @@ jobs:
           - name: 'el-10'
             image: 'almalinux:10'
             repo: 'https://download.postgresql.org/pub/repos/yum/reporpms/EL-10-x86_64/pgdg-redhat-repo-latest.noarch.rpm'
-          - name: 'fedora-43'
-            image: 'fedora:43'
-            repo: 'https://download.postgresql.org/pub/repos/yum/reporpms/F-43-x86_64/pgdg-fedora-repo-latest.noarch.rpm'
           - name: 'fedora-44'
             image: 'fedora:44'
             repo: 'https://download.postgresql.org/pub/repos/yum/reporpms/F-44-x86_64/pgdg-fedora-repo-latest.noarch.rpm'
+          - name: 'fedora-45'
+            image: 'fedora:45'
+            repo: 'https://download.postgresql.org/pub/repos/yum/reporpms/F-45-x86_64/pgdg-fedora-repo-latest.noarch.rpm'
 
     container: ${{ matrix.image }}
 

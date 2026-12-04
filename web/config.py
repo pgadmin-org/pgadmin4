@@ -62,7 +62,8 @@ LANGUAGES = {
     'pt_BR': 'Portuguese (Brazilian)',
     'ru': 'Russian',
     'es': 'Spanish',
-    'sv': 'Swedish'
+    'sv': 'Swedish',
+    'uk': 'Ukrainian'
 }
 
 # DO NOT CHANGE UNLESS YOU KNOW WHAT YOU ARE DOING!
@@ -902,6 +903,19 @@ AZURE_CREDENTIAL_CACHE_DIR = os.path.join(DATA_DIR, 'azurecredentialcache')
 
 STARFLEET_API_URL = 'https://api.pgedge.com'
 
+# The Auth0 applications used for "Sign in with pgEdge" in the deployment
+# wizard, keyed by STARFLEET_API_URL. Sign-in uses the OAuth 2.0 device
+# authorization grant, so the application must allow that grant. The
+# option is offered only when STARFLEET_API_URL has an entry here; API
+# client credentials can always be used instead.
+STARFLEET_AUTH0_APPS = {
+    'https://api.pgedge.com': {
+        'domain': 'auth.pgedge.com',
+        'audience': 'https://api.pgedge.com',
+        'client_id': 'mJZvmrAOHlPBmepbSngoI86jwYIEVWpF',
+    },
+}
+
 ##########################################################################
 # OAuth2 Configuration
 ##########################################################################
@@ -1004,7 +1018,14 @@ OAUTH2_CONFIG = [
         # Example for keycloak:
         # 'OAUTH2_LOGOUT_URL':
         # 'https://example.com/realms/master/protocol/openid-connect/logout?post_logout_redirect_uri={redirect_uri}&id_token_hint={id_token}'
-        'OAUTH2_LOGOUT_URL': None
+        'OAUTH2_LOGOUT_URL': None,
+        # Set this variable to True, for a Microsoft Entra ID provider, to
+        # let the users who log in through it connect to Azure Database for
+        # PostgreSQL with the 'entra' server authentication method. pgAdmin
+        # then gets a database token On-Behalf-Of the user's login. It needs
+        # the pgAdmin app registration to expose its own API scope, which
+        # OAUTH2_SCOPE must include, and a client secret. Server mode only.
+        'OAUTH2_ENTRA_OBO_ENABLED': False
     }
 ]
 

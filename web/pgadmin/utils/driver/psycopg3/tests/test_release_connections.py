@@ -97,8 +97,11 @@ class CancelOtherUsersTransactionTest(BaseTestGenerator):
     ]
 
     def runTest(self):
+        # A password server: a token method cancels with libpq's cancel
+        # request instead, and never decrypts a password.
         manager = MagicMock(sid=1, password='enc', kerberos_conn=False,
-                            pga_user=self.owner, user='postgres')
+                            pga_user=self.owner, user='postgres',
+                            auth_method='password')
         conn = Connection(manager, 'CONN:1', 'testdb', async_=1)
         conn._Connection__backend_pid = 42
         manager.connection.return_value = conn

@@ -89,6 +89,8 @@ check 0 download "packages-fetch"               packages-fetch 2026-09-17
 check 0 download "snapshot-create"              snapshot-create 2026-09-17
 check 0 download "rebuild-apt"                  rebuild-apt bookworm
 check 0 download "rebuild-yum"                  rebuild-yum redhat rhel 9 x86_64
+check 0 download "rebuild-apt, a new codename"  rebuild-apt stonking
+check 0 download "rebuild-yum, a new version"   rebuild-yum fedora fedora 45 x86_64
 check 0 download "create-release"               create-release 9.18
 check 0 download "load-docs"                    load-docs 9.18
 check 0 download "purge-cache"                  purge-cache
@@ -135,12 +137,15 @@ echo
 echo "== rejected: not permitted (exit 77) =="
 check 77 staging  "download verb on staging"    "release-create 9.18"
 check 77 download "staging verb on download"    "stage-create 2026-09-17"
-check 77 download "codename not allowlisted"    "rebuild-apt sarge"
-check 77 download "yum target not allowlisted"  "rebuild-yum redhat rhel 7 x86_64"
+check 77 download "codename with a digit"       "rebuild-apt noble2"
+check 77 download "codename in capitals"        "rebuild-apt Noble"
+check 77 download "codename too short"          "rebuild-apt ab"
+check 77 download "yum version not a number"    "rebuild-yum redhat rhel 9a x86_64"
+check 77 download "yum version with leading 0"  "rebuild-yum redhat rhel 09 x86_64"
+check 77 download "unknown yum family"          "rebuild-yum suse sles 15 x86_64"
 check 77 download "mismatched yum tuple"        "rebuild-yum fedora rhel 9 x86_64"
 check 64 download "sync-s3 takes no argument"   "sync-s3 release"
 check 77 download "unpublished yum arch"        "rebuild-yum redhat rhel 9 aarch64"
-check 77 download "unpublished apt codename"    "rebuild-apt plucky"
 
 echo
 echo "== through the real entry point, SSH_ORIGINAL_COMMAND =="

@@ -97,6 +97,16 @@ if (!gotTheLock) {
   });
 }
 
+// A crashed renderer or GPU process leaves a window blank with nothing in
+// the log to say why, so record it.
+app.on('render-process-gone', (_e, contents, details) => {
+  const url = contents.isDestroyed() ? '' : ` for ${contents.getURL()}`;
+  misc.writeServerLog(`Renderer process gone${url}: reason=${details.reason}, exitCode=${details.exitCode}`);
+});
+app.on('child-process-gone', (_e, details) => {
+  misc.writeServerLog(`Child process gone: type=${details.type}, reason=${details.reason}, exitCode=${details.exitCode}`);
+});
+
 // Override the paths above, if a developer needs to
 if (fs.existsSync('dev_config.json')) {
   try {

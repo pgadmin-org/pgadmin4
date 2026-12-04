@@ -9,6 +9,7 @@
 
 module.exports = {
   'static': '/base/pgadmin/static/<path:filename>',
+  'oauth2.renew': '/oauth2/renew',
   'sqleditor.poll': '/sqleditor/query_tool/poll/<path:trans_id>',
   'sqleditor.query_tool_start': '/sqleditor/query_tool/start/<path:trans_id>',
   'backup.create_server_job':  '/backup/job/<int:sid>',
@@ -42,6 +43,14 @@ module.exports = {
   'bgprocess.acknowledge': '/misc/bgprocess/<pid>',
   'bgprocess.update_cloud_details': '/misc/bgprocess/update_cloud_details/<pid>',
   'starfleet.client_ip': '/misc/cloud/starfleet/client_ip/',
+  'starfleet.inventory': '/misc/cloud/starfleet/inventory/',
+  'starfleet.import_servers': '/misc/cloud/starfleet/import/',
+  'starfleet.clear_session': '/misc/cloud/starfleet/clear_session/',
+  'starfleet.verify_credentials': '/misc/cloud/starfleet/verify_credentials/',
+  'starfleet.signin_options': '/misc/cloud/starfleet/signin_options/',
+  'starfleet.signin_start': '/misc/cloud/starfleet/signin/start/',
+  'starfleet.signin_poll': '/misc/cloud/starfleet/signin/poll/',
+  'starfleet.select_tenant': '/misc/cloud/starfleet/select_tenant/',
   'starfleet.save_password': '/misc/cloud/starfleet/save_password/<int:sid>',
   'user_management.auth_sources': '/user_management/auth_sources',
   'user_management.roles': '/user_management/roles',
