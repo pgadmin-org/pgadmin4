@@ -12,7 +12,9 @@
 import json
 import copy
 import os
+import re
 
+import config
 from flask import Response, render_template, request, current_app
 from flask_babel import gettext as _
 from flask_security import current_user, permissions_required
@@ -84,19 +86,32 @@ class IEMessage(IProcessDesc):
                 return ' "' + x + '"'
             return ''
 
+        def file_arg(x):
+            x = cmd_arg(x)
+            if io_params['storage'] is not None:
+                x = x.replace(io_params['storage'], '<STORAGE_DIR>')
+            return x
+
         replace_next = False
+        output_next = False
         for arg in _args:
             if arg and len(arg) >= 2 and arg.startswith('--'):
                 if arg == '--command':
                     replace_next = True
+                output_next = arg == '--output'
                 self._cmd += ' ' + arg
+            elif output_next:
+                self._cmd += file_arg(arg)
+                output_next = False
             elif replace_next:
-                arg = cmd_arg(arg)
-                if io_params['storage'] is not None:
-                    arg = arg.replace(io_params['storage'], '<STORAGE_DIR>')
+                arg = file_arg(arg)
                 self._cmd += ' "' + arg + '"'
             else:
                 self._cmd += cmd_arg(arg)
+
+        # The data is fed to psql's standard input; show it as a shell would.
+        if io_params.get('stdin_file'):
+            self._cmd += ' <' + file_arg(io_params['stdin_file'])
 
     def get_server_name(self):
         # Fetch the server details like hostname, port, roles etc
@@ -322,6 +337,79 @@ def _identifier_has_unsafe_char(data):
                 'force_quote_columns'):
         names += _identifier_strings(data.get(key))
     return any('\\' in n or '\x00' in n for n in names)
+
+
+def _open_stdin_file(path):
+    """Open the file an import reads, to become psql's standard input.
+    The open does not block, so a FIFO cannot hang the request."""
+    fd = os.open(path, os.O_RDONLY | os.O_NONBLOCK)
+    try:
+        os.set_blocking(fd, True)
+    except BaseException:
+        os.close(fd)
+        raise
+    return fd
+
+
+def _has_non_ascii_text(data):
+    """Whether the query, or any schema, table or column name, in data
+    contains a character outside ASCII. The file name is checked
+    separately by _has_unsafe_non_ascii_filename(), since how much of it
+    is safe to allow depends on who could have supplied it.
+
+    psql's \\copy parser (strtokx) steps through a quoted token by the
+    length of each character in the client encoding, and the server decides
+    that encoding (a role or database default, PGOPTIONS, an event trigger,
+    or a server that simply reports one). Under EUC_JP, SJIS, GBK, BIG5 and
+    the like, a byte of a UTF-8 character can swallow the closing quote that
+    follows it, so psql splits the command differently from the checks made
+    here and can be led to TO/FROM PROGRAM (CWE-78). No multibyte encoding
+    uses an ASCII byte to start a character, so ASCII text is split the same
+    way in all of them. Only Windows still builds a \\copy command; see
+    create_import_export_job().
+
+    A hostile server can supply the schema, table and column names (by
+    hosting a database the user chooses to export from), so those are
+    refused in every mode. The query is the user's own text, not the
+    server's, but is still refused for consistency and defence in depth.
+    """
+    query = data.get('query')
+    texts = [query] if isinstance(query, str) else []
+    texts += _identifier_strings(data.get('schema')) + \
+        _identifier_strings(data.get('table'))
+    for key in ('columns', NOT_NULL_COLUMNS, NULL_COLUMNS,
+                'force_quote_columns'):
+        texts += _identifier_strings(data.get(key))
+    return any(not t.isascii() for t in texts)
+
+
+# At most 3 bytes can follow the lead byte of a UTF-8 character, matching
+# the longest multibyte sequence PQmblen() can swallow under the client
+# encodings this guards against (see _has_non_ascii_text()).
+_NON_ASCII_NEAR_QUOTE_RE = re.compile(r"[^\x00-\x7f][\x00-\x7f]{0,2}(?:'|$)")
+
+
+def _has_unsafe_non_ascii_filename(filename):
+    """Whether filename could lead psql's \\copy parser to swallow its
+    closing quote under a hostile client encoding (see
+    _has_non_ascii_text()).
+
+    In server mode the file path is built from the user's own storage
+    directory or a server-supplied name, which a hostile server could
+    shape, so any non-ASCII byte anywhere in it is refused outright.
+
+    In desktop mode the path is the user's own choice on their own
+    machine, not something a hostile server can plant, so only a
+    non-ASCII byte close enough to a closing quote to swallow it is
+    refused -- this avoids needlessly blocking an otherwise safe,
+    everyday non-ASCII folder name, such as one holding the user's own
+    name.
+    """
+    if not isinstance(filename, str) or filename.isascii():
+        return False
+    if config.SERVER_MODE:
+        return True
+    return bool(_NON_ASCII_NEAR_QUOTE_RE.search(filename))
 
 
 def _is_query_parens_balanced(query):
@@ -583,6 +671,30 @@ def create_import_export_job(sid):
             errormsg=_('A schema, table or column name must not contain a '
                        'backslash or null byte.'))
 
+    # psql is sent a plain COPY ... TO STDOUT or FROM STDIN with --command,
+    # which it passes to the server without parsing, and the data goes
+    # through --output or psql's standard input. It used to be sent a \copy
+    # command, which psql does parse, in a way that depends on the client
+    # encoding the server chooses, so no check made here can be sure how it
+    # would split a name or query containing non-ASCII text (see
+    # _has_non_ascii_text()). On Windows, psql opens an --output file and
+    # reads its standard input in text mode, which would corrupt the data,
+    # so \copy is still used there, so the text must then be ASCII -- in
+    # desktop mode too, since a malicious server could push the same
+    # client-encoding trick to code execution on the user's own machine,
+    # not only on a shared pgAdmin host.
+    stdio = not IS_WIN
+    if not stdio:
+        if _has_non_ascii_text(data):
+            return bad_request(
+                errormsg=_('On Windows, the query and the schema, table '
+                           'and column names must contain only ASCII '
+                           'characters.'))
+        if _has_unsafe_non_ascii_filename(data.get('filename')):
+            return bad_request(
+                errormsg=_("On Windows, the file name must not end in a "
+                           "non-ASCII character."))
+
     # Get required and other columns list
     cols = _get_formatted_column_list(data, 'columns', driver, conn)
     not_null_cols = _get_formatted_column_list(data, NOT_NULL_COLUMNS,
@@ -597,9 +709,10 @@ def create_import_export_job(sid):
     # Remove unwanted keys from data
     update_data_for_import_export(data)
 
-    # Validate the query when this is a query-based export. The raw
-    # query is interpolated into psql's \copy (...) template, so we
-    # must ensure it cannot break out of that context (CWE-78).
+    # Validate the query when this is a query-based export. On Windows
+    # the raw query is interpolated into psql's \copy (...) template, so
+    # we must ensure it cannot break out of that context (CWE-78). The
+    # checks are kept elsewhere too, as a second line of defence.
     if data.get('is_query_export') is True:
         query = data.get('query')
         if not isinstance(query, str) or not query.strip():
@@ -613,9 +726,11 @@ def create_import_export_job(sid):
                 errormsg=_('The query contains invalid characters.')
             )
         # Replace line breaks with space (required for Windows; also
-        # prevents psql metacommand termination on \r or \n).
-        query = query.replace('\r\n', ' ') \
-            .replace('\r', ' ').replace('\n', ' ')
+        # prevents psql metacommand termination on \r or \n). A plain
+        # COPY keeps them, so a -- comment ends where the user ended it.
+        if not stdio:
+            query = query.replace('\r\n', ' ') \
+                .replace('\r', ' ').replace('\n', ' ')
         # Validate that parentheses are balanced. An unbalanced ')'
         # would close the \copy (...) context and allow injection of
         # arbitrary metacommand syntax (e.g. ") TO PROGRAM 'cmd'"
@@ -631,38 +746,79 @@ def create_import_export_job(sid):
     query = render_template(temp_path, conn=conn, data=data, columns=cols,
                             filename=_copy_filename_literal(
                                 data['filename']),
+                            stdio=stdio,
                             not_null_columns=not_null_cols,
                             null_columns=null_cols,
                             force_quote_columns=quote_cols)
 
+    def output_args(filename):
+        if not stdio or data['is_import']:
+            return []
+        # psql treats an --output name starting with '|' as a command to
+        # pipe the output to, rather than a file to open, so a name
+        # starting with it must not reach --output unchanged. This only
+        # runs on POSIX (stdio), where filename_with_file_manager_path()
+        # always returns an absolute path, so 'filename' here is always
+        # absolute (or '/dev/fd/<N>' in Linux server mode) and starts
+        # with '/' -- except in the tests, which pass a relative name.
+        # The './' prefix below guards that case. Keep this true if
+        # either function changes.
+        if not os.path.isabs(filename):
+            filename = os.path.join('.', filename)
+        # --quiet keeps the command tag out of the file on older psql.
+        return ['--quiet', '--output', filename]
+
     # Never pass the user-supplied database name directly: see
     # database_conninfo() for why it is wrapped in a connection string.
-    args = ['--dbname',
-            utility_conninfo(data['database'],
-                             utility_connection_params(manager, server)),
-            '--command', query]
+    conninfo = utility_conninfo(data['database'],
+                                utility_connection_params(manager, server))
+    args = ['--dbname', conninfo] + output_args(data['filename']) + \
+        ['--command', query]
 
     # In server mode, open the file ourselves without following a leaf
-    # symbolic link and hand psql /dev/fd/N in the \copy command, so it
-    # cannot be tricked into using another file between the path check and
-    # its own open. The stored arguments and description keep the real name.
+    # symbolic link and hand psql /dev/fd/N, so it cannot be tricked into
+    # using another file between the path check and its own open. The
+    # stored arguments and description keep the real name.
     utility_file, fd, error = open_utility_file_or_error(
         data['filename'], for_write=not data['is_import'])
     if error:
         return error
 
     launch_args = args
-    if fd is not None:
-        try:
-            launch_query = render_template(
-                temp_path, conn=conn, data=dict(data, filename=utility_file),
-                filename=_copy_filename_literal(utility_file),
-                columns=cols, not_null_columns=not_null_cols,
-                null_columns=null_cols, force_quote_columns=quote_cols)
-        except Exception:
-            os.close(fd)
-            raise
-        launch_args = ['--dbname', args[1], '--command', launch_query]
+    stdin_fd = None
+    pass_fds = ()
+    try:
+        if stdio and data['is_import']:
+            # The file becomes psql's standard input, read by COPY ...
+            # FROM STDIN; no file name reaches psql at all.
+            if fd is None:
+                stdin_fd = _open_stdin_file(data['filename'])
+            else:
+                stdin_fd, fd = fd, None
+        elif fd is not None:
+            pass_fds = (fd,)
+            if stdio:
+                launch_args = ['--dbname', conninfo] + \
+                    output_args(utility_file) + ['--command', query]
+            else:
+                launch_args = ['--dbname', conninfo, '--command',
+                               render_template(
+                                   temp_path, conn=conn,
+                                   data=dict(data, filename=utility_file),
+                                   filename=_copy_filename_literal(
+                                       utility_file),
+                                   stdio=stdio, columns=cols,
+                                   not_null_columns=not_null_cols,
+                                   null_columns=null_cols,
+                                   force_quote_columns=quote_cols)]
+    except Exception as e:
+        for d in (fd, stdin_fd):
+            if d is not None:
+                os.close(d)
+        if isinstance(e, OSError):
+            # strerror only: the path would reveal the storage directory.
+            return bad_request(errormsg=e.strerror or str(e))
+        raise
 
     try:
         io_params = {
@@ -673,7 +829,8 @@ def create_import_export_job(sid):
             'is_import': data['is_import'],
             'filename': data['filename'],
             'storage': storage_dir,
-            'utility': utility
+            'utility': utility,
+            'stdin_file': data['filename'] if stdin_fd is not None else None
         }
 
         p = BatchProcess(
@@ -697,15 +854,15 @@ def create_import_export_job(sid):
                 del env[key]
 
         p.set_env_variables(server, env=env)
-        p.start(args=launch_args,
-                pass_fds=(fd,) if fd is not None else ())
+        p.start(args=launch_args, pass_fds=pass_fds, stdin=stdin_fd)
         jid = p.id
     except Exception as e:
         current_app.logger.exception(e)
         return bad_request(errormsg=str(e))
     finally:
-        if fd is not None:
-            os.close(fd)
+        for d in (fd, stdin_fd):
+            if d is not None:
+                os.close(d)
 
     # Return response
     return make_json_response(

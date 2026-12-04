@@ -43,7 +43,7 @@ class ImportJobTest(BaseTestGenerator):
              ),
              url=import_export_url,
              expected_params=dict(
-                 expected_cmd_opts=['--command', 'copy', 'FROM', 'WITH',
+                 expected_cmd_opts=['--command', 'COPY', 'FROM', 'WITH',
                                     'FORMAT csv', 'QUOTE \'\\"\'',
                                     'ESCAPE \'\'\'\''],
                  not_expected_cmd_opts=['FORCE_QUOTE_COLUMNS'],
@@ -64,7 +64,7 @@ class ImportJobTest(BaseTestGenerator):
                  ),
                  url=import_export_url,
                  expected_params=dict(
-                     expected_cmd_opts=['--command', 'copy', 'TO'],
+                     expected_cmd_opts=['--command', 'COPY', 'TO'],
                      not_expected_cmd_opts=[],
                      expected_exit_code=[0, None]
                  )
@@ -89,7 +89,7 @@ class ImportJobTest(BaseTestGenerator):
              ),
              url=import_export_url,
              expected_params=dict(
-                 expected_cmd_opts=['--command', 'copy', 'FROM', 'WITH',
+                 expected_cmd_opts=['--command', 'COPY', 'FROM', 'WITH',
                                     'FORMAT csv', 'DELIMITER \'|\'',
                                     'HEADER', 'ENCODING \'LATIN1\'',
                                     'QUOTE \'\'\'\'', 'NULL \'test\'',
@@ -115,7 +115,7 @@ class ImportJobTest(BaseTestGenerator):
                  ),
                  url=import_export_url,
                  expected_params=dict(
-                     expected_cmd_opts=['--command', 'copy', 'TO'],
+                     expected_cmd_opts=['--command', 'COPY', 'TO'],
                      not_expected_cmd_opts=[],
                      expected_exit_code=[0, None]
                  )
@@ -140,7 +140,7 @@ class ImportJobTest(BaseTestGenerator):
              skip_msg="Default String supported by PG/EPAS 16 and above.",
              url=import_export_url,
              expected_params=dict(
-                 expected_cmd_opts=['--command', 'copy', 'FROM', 'WITH',
+                 expected_cmd_opts=['--command', 'COPY', 'FROM', 'WITH',
                                     'FORMAT csv', 'DELIMITER \'|\'',
                                     'QUOTE \'\'\'\'', 'DEFAULT \'def_str\'',
                                     'ESCAPE \'\'\'\''],
@@ -162,7 +162,7 @@ class ImportJobTest(BaseTestGenerator):
                  ),
                  url=import_export_url,
                  expected_params=dict(
-                     expected_cmd_opts=['--command', 'copy', 'TO'],
+                     expected_cmd_opts=['--command', 'COPY', 'TO'],
                      not_expected_cmd_opts=[],
                      expected_exit_code=[0, None]
                  )
@@ -189,7 +189,7 @@ class ImportJobTest(BaseTestGenerator):
                       "above.",
              url=import_export_url,
              expected_params=dict(
-                 expected_cmd_opts=['--command', 'copy', 'FROM', 'WITH',
+                 expected_cmd_opts=['--command', 'COPY', 'FROM', 'WITH',
                                     'FORMAT csv', 'DELIMITER \'|\'',
                                     'QUOTE \'\'\'\'', 'ON_ERROR ignore',
                                     'LOG_VERBOSITY verbose'],
@@ -211,7 +211,7 @@ class ImportJobTest(BaseTestGenerator):
                  ),
                  url=import_export_url,
                  expected_params=dict(
-                     expected_cmd_opts=['--command', 'copy', 'TO'],
+                     expected_cmd_opts=['--command', 'COPY', 'TO'],
                      not_expected_cmd_opts=[],
                      expected_exit_code=[0, None]
                  )
@@ -240,7 +240,7 @@ class ImportJobTest(BaseTestGenerator):
                       "above.",
              url=import_export_url,
              expected_params=dict(
-                 expected_cmd_opts=['--command', 'copy', 'FROM', 'WITH',
+                 expected_cmd_opts=['--command', 'COPY', 'FROM', 'WITH',
                                     'FORMAT csv', 'DELIMITER \'|\'',
                                     'QUOTE \'\'\'\''],
                  not_expected_cmd_opts=['FORCE_QUOTE_COLUMNS', 'ON_ERROR',
@@ -262,7 +262,7 @@ class ImportJobTest(BaseTestGenerator):
                  ),
                  url=import_export_url,
                  expected_params=dict(
-                     expected_cmd_opts=['--command', 'copy', 'TO'],
+                     expected_cmd_opts=['--command', 'COPY', 'TO'],
                      not_expected_cmd_opts=[],
                      expected_exit_code=[0, None]
                  )
@@ -288,7 +288,7 @@ class ImportJobTest(BaseTestGenerator):
              skip_msg="REJECT_LIMIT supported by PG/EPAS 18 and above.",
              url=import_export_url,
              expected_params=dict(
-                 expected_cmd_opts=['--command', 'copy', 'FROM', 'WITH',
+                 expected_cmd_opts=['--command', 'COPY', 'FROM', 'WITH',
                                     'FORMAT csv', 'ON_ERROR ignore',
                                     'REJECT_LIMIT 5'],
                  not_expected_cmd_opts=['FORCE_QUOTE_COLUMNS'],
@@ -309,7 +309,7 @@ class ImportJobTest(BaseTestGenerator):
                  ),
                  url=import_export_url,
                  expected_params=dict(
-                     expected_cmd_opts=['--command', 'copy', 'TO'],
+                     expected_cmd_opts=['--command', 'COPY', 'TO'],
                      not_expected_cmd_opts=[],
                      expected_exit_code=[0, None]
                  )
@@ -334,7 +334,7 @@ class ImportJobTest(BaseTestGenerator):
              ),
              url=import_export_url,
              expected_params=dict(
-                 expected_cmd_opts=['--command', 'copy', 'FROM','WITH',
+                 expected_cmd_opts=['--command', 'COPY', 'FROM','WITH',
                                     'FORMAT binary', 'ENCODING \'LATIN1\''],
                  not_expected_cmd_opts=['FORMAT csv', 'FORMAT text', 'HEADER',
                                         'DELIMITER', 'QUOTE', 'ESCAPE',
@@ -359,7 +359,7 @@ class ImportJobTest(BaseTestGenerator):
                  ),
                  url=import_export_url,
                  expected_params=dict(
-                     expected_cmd_opts=['--command', 'copy', 'TO'],
+                     expected_cmd_opts=['--command', 'COPY', 'TO'],
                      not_expected_cmd_opts=[],
                      expected_exit_code=[0, None]
                  )
@@ -383,7 +383,7 @@ class ImportJobTest(BaseTestGenerator):
              ),
              url=import_export_url,
              expected_params=dict(
-                 expected_cmd_opts=['--command', 'copy', 'FROM', 'WITH',
+                 expected_cmd_opts=['--command', 'COPY', 'FROM', 'WITH',
                                     'FORMAT text', 'DELIMITER E\'\\\\t\'',
                                     'ENCODING \'ISO_8859_5\'',
                                     'NULL \'test\''],
@@ -409,7 +409,7 @@ class ImportJobTest(BaseTestGenerator):
                  ),
                  url=import_export_url,
                  expected_params=dict(
-                     expected_cmd_opts=['--command', 'copy', 'TO'],
+                     expected_cmd_opts=['--command', 'COPY', 'TO'],
                      not_expected_cmd_opts=['FORCE_QUOTE_COLUMNS'],
                      expected_exit_code=[0, None]
                  )
