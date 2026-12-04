@@ -30,6 +30,8 @@ from pgadmin.utils.ajax import make_json_response, bad_request, \
 
 import config
 from config import PG_DEFAULT_DRIVER
+from pgadmin.tools.restore.new_database import inspect_archive, \
+    ArchiveInspectionError
 from pgadmin.utils.constants import SERVER_NOT_FOUND, RESTRICT_COMMAND
 from pgadmin.tools.user_management.PgAdminPermissions import AllPermissionTypes
 
@@ -65,7 +67,8 @@ class RestoreModule(PgAdminModule):
         Returns:
             list: URL endpoints for backup module
         """
-        return ['restore.create_job', 'restore.utility_exists']
+        return ['restore.create_job', 'restore.utility_exists',
+                'restore.archive_info']
 
 
 # Create blueprint for RestoreModule class
@@ -654,3 +657,46 @@ def check_utility_exists(sid):
         )
 
     return make_json_response(success=1)
+
+
+@blueprint.route(
+    '/archive_info/<int:sid>', methods=['POST'], endpoint='archive_info'
+)
+@permissions_required(AllPermissionTypes.tools_restore)
+@pga_login_required
+def archive_info(sid):
+    """Report whether a file is an archive or plain SQL, and its dbname."""
+    is_error, errmsg, data, filepath = _get_create_req_data()
+    if is_error:
+        return errmsg
+
+    is_error, errmsg, driver, manager, conn, connected, server = \
+        _connect_server(sid)
+    if is_error:
+        return errmsg
+
+    utility = manager.utility('restore')
+    ret_val = does_utility_exist(utility)
+    if ret_val:
+        return make_json_response(success=0, errormsg=ret_val)
+
+    utility_file, fd, error = open_utility_file_or_error(
+        filepath, for_write=False, is_directory=os.path.isdir(filepath))
+    if error:
+        return error
+
+    try:
+        fmt, dbname = inspect_archive(
+            utility, utility_file,
+            pass_fds=(fd,) if fd is not None else ())
+    except ArchiveInspectionError as e:
+        return make_json_response(success=0, errormsg=str(e))
+    except OSError:
+        return make_json_response(
+            success=0,
+            errormsg=_("The restore utility could not be run."))
+    finally:
+        if fd is not None:
+            os.close(fd)
+
+    return make_json_response(data={'format': fmt, 'dbname': dbname})
