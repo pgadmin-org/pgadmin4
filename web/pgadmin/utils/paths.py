@@ -29,7 +29,37 @@ def preprocess_username(un):
         .replace('/', 'slash') \
         .replace('\\', 'slash')
 
+    # The result is used as a directory name beneath the storage root, so
+    # it must never be '.' or '..'. Usernames from LDAP, OAuth2, Kerberos
+    # and webserver authentication are not validated by pgAdmin, and a
+    # user called '..' would otherwise be given the parent of the storage
+    # root (usually DATA_DIR, holding the configuration database and the
+    # session files) as their storage directory.
+    if ret_un in ('.', '..'):
+        ret_un = 'pga_user_' + ret_un
+
     return ret_un
+
+
+def _is_user_storage_dir(storage_root, storage_dir):
+    """
+    Return True if storage_dir is a directory directly beneath
+    storage_root, so that a username can never resolve to a storage
+    directory outside the storage root, or to the root itself.
+    """
+    root = os.path.normpath(os.path.abspath(storage_root))
+    path = os.path.normpath(os.path.abspath(storage_dir))
+    return os.path.dirname(path) == root and \
+        os.path.basename(path) not in ('', '.', '..')
+
+
+def _check_user_storage_dir(storage_root, storage_dir):
+    """Raise an error unless storage_dir is beneath storage_root."""
+    if not _is_user_storage_dir(storage_root, storage_dir):
+        raise InternalServerError(
+            'The storage directory for this user is not within the '
+            'storage root.'
+        )
 
 
 def get_storage_directory(user=current_user, shared_storage=''):
@@ -80,11 +110,11 @@ def get_storage_directory(user=current_user, shared_storage=''):
         )
     else:
         # Figure out the new style storage directory name
-        storage_dir = os.path.join(
-            storage_dir.decode('utf-8') if hasattr(storage_dir, 'decode')
-            else storage_dir,
-            username
-        )
+        storage_root = storage_dir.decode('utf-8') \
+            if hasattr(storage_dir, 'decode') else storage_dir
+        storage_dir = os.path.join(storage_root, username)
+        _check_user_storage_dir(storage_root, storage_dir)
+        _check_user_storage_dir(storage_root, old_storage_dir)
 
     # Rename an old-style storage directory, if the new style doesn't exist
     if os.path.exists(old_storage_dir) and not os.path.exists(storage_dir):
@@ -169,10 +199,15 @@ def create_users_storage_directory():
         if storage_dir is None:
             return None
 
-        storage_dir = os.path.join(
-            storage_dir.decode('utf-8') if hasattr(storage_dir, 'decode')
-            else storage_dir, username
-        )
+        storage_root = storage_dir.decode('utf-8') \
+            if hasattr(storage_dir, 'decode') else storage_dir
+        storage_dir = os.path.join(storage_root, username)
+        if not _is_user_storage_dir(storage_root, storage_dir):
+            current_app.logger.error(
+                'Not creating a storage directory for user %s, as it '
+                'would not be within the storage root.', usr.username
+            )
+            continue
 
         if not os.path.exists(storage_dir):
             os.makedirs(storage_dir, int('700', 8))
