@@ -23,6 +23,7 @@ import json
 
 from sqlalchemy import or_
 
+import config
 from config import PG_DEFAULT_DRIVER, ALLOW_SAVE_PASSWORD
 from werkzeug.user_agent import UserAgent
 from flask import Response, url_for, render_template, session, current_app, \
@@ -2200,6 +2201,15 @@ def auto_complete(trans_id):
     if len(data) > 0:
         full_sql = data[0]
         text_before_cursor = data[1]
+
+    # Working out the suggestions means parsing both texts in full, which
+    # takes longer the longer they are (and longer still on some crafted
+    # input), so offer no suggestions for very long text rather than let
+    # one request hold up the server.
+    max_len = config.AUTOCOMPLETE_MAX_QUERY_LENGTH
+    if max_len and (len(full_sql) > max_len or
+                    len(text_before_cursor) > max_len):
+        return make_json_response(data={'status': True, 'result': {}})
 
     connect = 'connect' in request.args and request.args['connect'] == '1'
 

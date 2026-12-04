@@ -390,6 +390,19 @@ ALLOW_SAVE_PASSWORD = True
 # Maximum number of history queries stored per user/server/database
 MAX_QUERY_HIST_STORED = 20
 
+# Maximum length, in characters, of the query text the query tool will
+# offer autocomplete suggestions for. Suggestions are worked out by parsing
+# the whole text, which takes longer the larger it is, so beyond this length
+# none are offered -- silently, with no error, so text past the limit just
+# stops getting suggestions as it's typed. Set to 0 or None to remove the
+# limit, which is not recommended in server mode; a negative value instead
+# disables suggestions altogether (every query is "too long"). 50000
+# characters of ordinary text (not specially crafted) can already cost over
+# a second of CPU time to parse on every keystroke; 15000 keeps that well
+# under what feels instant while still covering all but unusually large
+# pasted text.
+AUTOCOMPLETE_MAX_QUERY_LENGTH = 15000
+
 ##########################################################################
 # Server-side session storage path
 #
