@@ -604,7 +604,7 @@ def _validate_new_database_job(data, filepath, server, manager, conn,
         fmt, archive_dbname = info
         target = data['database']
         path = choose_path(fmt, archive_dbname, target)
-        adjusted = adjust_options(data, path, server.maintenance_db)
+        adjusted = adjust_options(data, path, manager.db)
         if fmt == PLAIN:
             adjusted['format'] = 'plain'
             error_msg, utility, args = use_sql_utility(
@@ -619,7 +619,7 @@ def _validate_new_database_job(data, filepath, server, manager, conn,
 
         exclude_pid = _tree_connection_pid(manager, target)
         drop_oid = validate_target(
-            conn, target, server.maintenance_db,
+            conn, target, manager.db,
             bool(data.get('replace')), data.get('confirmed_oid'),
             exclude_pid)
         handed_on = True

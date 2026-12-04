@@ -122,6 +122,15 @@ def count_other_sessions(conn, oid, exclude_pid):
     return int(res)
 
 
+def _as_oid(value):
+    """Return value as a positive oid, or None if it is not one."""
+    if isinstance(value, str) and value.isascii() and value.isdigit():
+        value = int(value)
+    if type(value) is int and value > 0:
+        return value
+    return None
+
+
 def validate_target(conn, target, maintenance_db, replace, confirmed_oid,
                     exclude_pid):
     """Return the oid of the database to drop, or None if the target does
@@ -142,7 +151,7 @@ def validate_target(conn, target, maintenance_db, replace, confirmed_oid,
     if not replace:
         raise Refusal('exists', _(
             'The database "{0}" already exists.').format(target))
-    if confirmed_oid != oid:
+    if _as_oid(confirmed_oid) != oid:
         raise Refusal('needs_confirmation', _(
             'Confirm that the database "{0}" should be dropped and '
             'replaced.').format(target), {'oid': oid})

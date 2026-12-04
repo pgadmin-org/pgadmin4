@@ -11,12 +11,15 @@
 
 import json
 import secrets
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
+
+from psycopg.conninfo import conninfo_to_dict
 
 from pgadmin.browser.server_groups.servers.databases.tests import \
     utils as database_utils
 from pgadmin.tools.restore import new_database as nd
-from pgadmin.tools.restore import use_restore_utility
+from pgadmin.tools.restore import _validate_new_database_job, \
+    use_restore_utility
 from pgadmin.utils import server_utils
 from pgadmin.utils.ajax import bad_request
 from pgadmin.utils.route import BaseTestGenerator
@@ -76,6 +79,17 @@ class ValidateTargetTestCase(BaseTestGenerator):
             row=dict(oid=OID, datistemplate=False), replace=True,
             confirmed=OID - 1, reason='needs_confirmation',
             extra={'oid': OID})),
+        ('A decimal string oid that matches is accepted', dict(
+            row=dict(oid=OID, datistemplate=False), replace=True,
+            confirmed=str(OID), expected=OID)),
+        ('A non-numeric oid needs confirmation', dict(
+            row=dict(oid=OID, datistemplate=False), replace=True,
+            confirmed='abc', reason='needs_confirmation',
+            extra={'oid': OID})),
+        ('A boolean oid needs confirmation', dict(
+            row=dict(oid=1, datistemplate=False), replace=True,
+            confirmed=True, reason='needs_confirmation',
+            extra={'oid': 1})),
         ('Other sessions are refused by count only', dict(
             row=dict(oid=OID, datistemplate=False), replace=True,
             confirmed=OID, sessions=2, reason='sessions',
@@ -113,7 +127,7 @@ class ValidateTargetTestCase(BaseTestGenerator):
             self.assertNotIn('CREATE', sql.upper())
             self.assertNotIn('usename', sql)
             self.assertNotIn('application_name', sql)
-        if getattr(self, 'expected', None) == OID:
+        if getattr(self, 'expected', None) is not None:
             sql, params = conn.calls[-1]
             self.assertIn('pg_stat_activity', sql)
             if exclude is None:
@@ -121,6 +135,57 @@ class ValidateTargetTestCase(BaseTestGenerator):
             else:
                 self.assertIn('%(exclude)s', sql)
                 self.assertEqual(params['exclude'], exclude)
+
+
+class ValidatePhaseOneTestCase(BaseTestGenerator):
+    """Phase 1 uses the manager's own database as the maintenance
+    database, and only a passing plan keeps the descriptor open."""
+
+    scenarios = [
+        ('The manager database is protected, and the fd closed', dict(
+            row=dict(oid=OID, datistemplate=False), target='maint_x',
+            reason='protected')),
+        ('A refusal closes the descriptor', dict(
+            row=dict(oid=OID, datistemplate=False), target='app',
+            reason='exists')),
+        ('A passing plan targets the manager database on path B', dict(
+            row=None, target='app')),
+    ]
+
+    @patch(RESTORE + 'os.close')
+    @patch(RESTORE + 'open_utility_file_or_error',
+           return_value=('/dev/fd/77', 77, None))
+    @patch(RESTORE + 'does_utility_exist', return_value=None)
+    @patch(RESTORE + 'inspect_archive')
+    def runTest(self, inspect_mock, exists_mock, open_mock, close_mock):
+        inspect_mock.return_value = ('archive', self.target)
+        conn = RecordingConn(self.row)
+        manager = MagicMock(version=170000, use_ssh_tunnel=0, db='maint_x',
+                            connections={})
+        server = MagicMock(host='localhost', port=5432, username='postgres',
+                           maintenance_db='other')
+        data = dict(file='rel/x.dump', format='custom',
+                    database=self.target, replace=False)
+
+        with self.app.test_request_context():
+            error, plan = _validate_new_database_job(
+                data, '/some/file', server, manager, conn, MagicMock())
+
+        if hasattr(self, 'reason'):
+            self.assertIsNone(plan)
+            self.assertEqual(error.status_code, 409)
+            self.assertEqual(json.loads(error.data)['data']['reason'],
+                             self.reason)
+            close_mock.assert_called_once_with(77)
+        else:
+            self.assertIsNone(error)
+            close_mock.assert_not_called()
+            self.assertEqual(plan['fd'], 77)
+            self.assertEqual(plan['path'], nd.PATH_CREATE)
+            self.assertIsNone(plan['drop_oid'])
+            args = plan['args']
+            self.assertEqual(conninfo_to_dict(
+                args[args.index('--dbname') + 1])['dbname'], 'maint_x')
 
 
 class NewDatabaseJobEndpointTestCase(BaseTestGenerator):
