@@ -112,8 +112,10 @@ def init_app(app):
             return Response("Unauthorised", 401, headers)
         else:
             source = get_auth_sources(KERBEROS)
-            auth_header = authorization.split()
-            in_token = auth_header[1]
+            in_token = get_negotiate_token(authorization)
+            if in_token is None:
+                headers.add('WWW-Authenticate', 'Negotiate')
+                return Response("Unauthorised", 401, headers)
 
             # Validate the Kerberos ticket
             status, context = source.negotiate_start(in_token)
@@ -149,6 +151,16 @@ def init_app(app):
     app.register_blueprint(blueprint)
 
 
+def get_negotiate_token(authorization):
+    """Return the token of a Negotiate Authorization header, or None for a
+    missing header, another scheme or a Negotiate header without a token.
+    The scheme is case-insensitive (RFC 7235)."""
+    auth_header = (authorization or '').split()
+    if len(auth_header) != 2 or auth_header[0].lower() != 'negotiate':
+        return None
+    return auth_header[1]
+
+
 class KerberosAuthentication(BaseAuthentication):
 
     LOGIN_VIEW = 'kerberos.login'
@@ -171,10 +183,13 @@ class KerberosAuthentication(BaseAuthentication):
                 " GSSAPI module couldn't be loaded."
             ))
 
-        retval = [True, None]
         negotiate = False
         headers = Headers()
-        authorization = request.headers.get("Authorization", None)
+        # Only a Negotiate token verified by GSSAPI authenticates the user:
+        # no header, a header of another scheme, or one without a token is
+        # refused with the Negotiate challenge.
+        in_token = get_negotiate_token(
+            request.headers.get("Authorization", None))
         form_class = _security.forms.get('login_form').cls
         req_json = request.get_json(silent=True)
 
@@ -184,29 +199,27 @@ class KerberosAuthentication(BaseAuthentication):
             form = form_class()
 
         try:
-            if authorization is not None:
-                auth_header = authorization.split()
-                if auth_header[0] == 'Negotiate':
-                    status, negotiate = self.negotiate_start(auth_header[1])
+            if in_token is not None:
+                status, negotiate = self.negotiate_start(in_token)
 
-                    if status:
-                        # Saving the first 15 characters of the kerberos key
-                        # to encrypt/decrypt database password
-                        session['pass_enc_key'] = auth_header[1][0:15]
-                        # Create user
-                        retval = self.__auto_create_user(
-                            str(negotiate.initiator_name))
-                    elif isinstance(negotiate, Exception):
-                        flash(gettext("Kerberos authentication failed."),
-                              MessageType.ERROR)
-                        retval = [status,
-                                  Response(render_template(
-                                      "security/login_user.html",
-                                      login_user_form=form))]
-                    else:
-                        headers.add('WWW-Authenticate', 'Negotiate ' +
-                                    str(base64.b64encode(negotiate), 'utf-8'))
-                        return False, Response("Success", 200, headers)
+                if status:
+                    # Saving the first 15 characters of the kerberos key
+                    # to encrypt/decrypt database password
+                    session['pass_enc_key'] = in_token[0:15]
+                    # Create user
+                    retval = self.__auto_create_user(
+                        str(negotiate.initiator_name))
+                elif isinstance(negotiate, Exception):
+                    flash(gettext("Kerberos authentication failed."),
+                          MessageType.ERROR)
+                    retval = [status,
+                              Response(render_template(
+                                  "security/login_user.html",
+                                  login_user_form=form))]
+                else:
+                    headers.add('WWW-Authenticate', 'Negotiate ' +
+                                str(base64.b64encode(negotiate), 'utf-8'))
+                    return False, Response("Success", 200, headers)
             else:
                 flash(gettext("Kerberos authentication failed. Couldn't find "
                               "kerberos ticket."), MessageType.ERROR)
