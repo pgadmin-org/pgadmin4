@@ -15,14 +15,14 @@
 Authlib==1.6.*; python_version <= '3.9'
 Authlib==1.9.*; python_version > '3.9'
 azure-identity==1.26.0; python_version <= '3.9'
-azure-identity==1.27.0; python_version > '3.9'
+azure-identity==1.27.1; python_version > '3.9'
 azure-mgmt-rdbms==10.1.1
 # Azure CLI (a common companion package on Linux distros) still pins
 # azure-mgmt-resource<25, so keep the lower bound at 24.0.0 to avoid
 # conflicts for distro packagers; see pgadmin-org/pgadmin4#10247.
 azure-mgmt-resource>=24.0.0,<26.0.0
 azure-mgmt-subscription==3.1.1
-bcrypt==5.0.*
+bcrypt==5.1.*
 boto3==1.42.*; python_version <= '3.9'
 boto3==1.44.*; python_version > '3.9'
 certifi==2026.11.20
@@ -39,8 +39,13 @@ Flask-Security-Too==5.6.*; python_version <= '3.9'
 # semantics, so anything earlier in the 5.8 series would refuse all logins.
 # 5.8.3 fixes an open redirect in the default configuration
 # (GHSA-ccgp-pv8r-95wm), and 5.8.4 a missing identity binding
-# (GHSA-xmfm-chhh-ch9j). 5.9 requires Python 3.11 or later.
-Flask-Security-Too>=5.8.4,<5.9; python_version > '3.9'
+# (GHSA-xmfm-chhh-ch9j). 5.9 requires Python 3.11 or later, and changes
+# several defaults (token lifetime, logout methods, secure CSRF cookie), so
+# it is not taken yet.
+# 5.8.4 is yanked on PyPI (pallets-eco/flask-security#1340, a passkey
+# registration regression; pgAdmin does not use WebAuthn). pip skips a yanked
+# release for a version range, so it has to be pinned exactly.
+Flask-Security-Too==5.8.4; python_version > '3.9'
 Flask-SocketIO==5.7.*
 Flask-SQLAlchemy==3.1.*
 Flask-WTF==1.2.*; python_version <= '3.9'
@@ -54,7 +59,7 @@ jsonformatter~=0.3.4
 keyring==25.*
 ldap3==2.*
 libgravatar==1.0.*
-paramiko==3.5.1
+paramiko==5.*
 psutil==7.2.*
 psycopg[c]==3.2.13; python_version < '3.10'
 psycopg[c]==3.3.9; python_version >= '3.10'
@@ -73,7 +78,10 @@ setuptools==84.*; python_version > '3.9'
 SQLAlchemy==2.*
 sqlparse==0.*; python_version <= '3.9'
 sqlparse>=0.6.0,<0.7; python_version > '3.9'
-sshtunnel==0.*
+# 0.4.0 and earlier reference paramiko.DSSKey, which paramiko 4.0 removed,
+# so every tunnel fails with paramiko 4+; 0.5.1 is the first release that
+# copes with its absence.
+sshtunnel>=0.5.1,<0.6
 typer[all]==0.23.*; python_version <= '3.9'
 typer==0.29.*; python_version > '3.9'
 urllib3==1.26.*; python_version <= '3.9'
