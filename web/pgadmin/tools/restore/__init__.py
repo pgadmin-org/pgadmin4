@@ -11,7 +11,9 @@
 
 import json
 import os
+import re
 import secrets
+import subprocess
 
 from flask import render_template, request, current_app, Response
 from flask_babel import gettext as _
@@ -26,6 +28,7 @@ from pgadmin.utils import PgAdminModule, fs_short_path, does_utility_exist, \
 from pgadmin.utils.ajax import make_json_response, bad_request, \
     internal_server_error
 
+import config
 from config import PG_DEFAULT_DRIVER
 from pgadmin.utils.constants import SERVER_NOT_FOUND, RESTRICT_COMMAND
 from pgadmin.tools.user_management.PgAdminPermissions import AllPermissionTypes
@@ -33,6 +36,17 @@ from pgadmin.tools.user_management.PgAdminPermissions import AllPermissionTypes
 # set template path for sql scripts
 MODULE_NAME = 'restore'
 server_info = {}
+
+# The first psql minor release of each major version that stopped expanding
+# backquotes in the argument of \unrestrict (PostgreSQL CVE-2026-18408).
+# Before that, a plain-format file can run a shell command through that
+# argument despite the \restrict that a plain restore starts with. Major
+# version 19 has the fix from its first release (0); majors above this
+# table are presumed fixed too, but only once an actual release number is
+# known -- a development, beta or release candidate build of any major,
+# including one not in this table yet, reports no minor number at all and
+# must still be refused. 13 and older never have the fix.
+PSQL_UNRESTRICT_FIXED_MINOR = {14: 24, 15: 19, 16: 15, 17: 11, 18: 6, 19: 0}
 
 
 class RestoreModule(PgAdminModule):
@@ -443,11 +457,63 @@ def use_restore_utility(data, manager, server, driver, conn, filepath):
     return None, utility, args
 
 
+def get_psql_version(utility):
+    """
+    Return the (major, minor) version of the given psql binary, with minor
+    None for a development, beta or release candidate build, or None if
+    the version cannot be determined.
+    """
+    try:
+        out = subprocess.run([utility, '--version'], shell=False,
+                             capture_output=True, text=True, timeout=30)
+    except (OSError, subprocess.SubprocessError):
+        return None
+
+    match = re.match(r'psql \([^)]*\) (\d+)(?:\.(\d+))?', out.stdout)
+    if out.returncode != 0 or match is None:
+        return None
+
+    return int(match.group(1)), \
+        int(match.group(2)) if match.group(2) is not None else None
+
+
+def is_psql_safe_for_plain_restore(version):
+    """
+    Return True if a psql of the given (major, minor) version cannot be made
+    to run a shell command by the plain-format file it restores.
+    """
+    if version is None:
+        return False
+
+    major, minor = version
+    # A development, beta or release candidate build reports no minor
+    # number, and is never presumed fixed, whatever its major version.
+    if minor is None:
+        return False
+    if major > max(PSQL_UNRESTRICT_FIXED_MINOR):
+        return True
+
+    fixed_minor = PSQL_UNRESTRICT_FIXED_MINOR.get(major)
+    return fixed_minor is not None and minor >= fixed_minor
+
+
 def use_sql_utility(data, manager, server, filepath):
     utility = manager.utility('sql')
     ret_val = does_utility_exist(utility)
     if ret_val:
         return ret_val, None, None
+
+    # In server mode the restore must not hand the user a way to run
+    # commands as the pgAdmin service account, which an affected psql does.
+    if config.SERVER_MODE and \
+            not is_psql_safe_for_plain_restore(get_psql_version(utility)):
+        return _(
+            "A plain-format file cannot be restored with the psql utility "
+            "at '{0}', because that version of psql lets the file run "
+            "operating system commands. Configure the binary path for this "
+            "server to use psql from PostgreSQL 14.24, 15.19, 16.15, 17.11, "
+            "18.6 or later."
+        ).format(utility), None, None
 
     args = get_sql_util_args(data, manager, server, filepath)
 
