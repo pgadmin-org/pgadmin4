@@ -7,7 +7,7 @@
 //
 //////////////////////////////////////////////////////////////
 
-import { waitFor } from '@testing-library/react';
+import { act, waitFor } from '@testing-library/react';
 
 import BaseUISchema from 'sources/SchemaView/base_schema.ui';
 import { getCreateView, typeFastWithoutAct } from '../genericFunctions';
@@ -15,6 +15,7 @@ import { getCreateView, typeFastWithoutAct } from '../genericFunctions';
 class EchoSchema extends BaseUISchema {
   constructor() {
     super({src: '', dst: ''});
+    this.oldStates = [];
   }
 
   get baseFields() {
@@ -22,9 +23,10 @@ class EchoSchema extends BaseUISchema {
       id: 'src', label: 'Source', type: 'text',
     }, {
       id: 'dst', label: 'Destination', type: 'text', deps: ['src'],
-      deferredDepChange: (state)=>Promise.resolve(
-        ()=>({dst: 'from ' + state.src})
-      ),
+      deferredDepChange: (state, source, topState, actionObj)=>{
+        this.oldStates.push(actionObj.oldState);
+        return Promise.resolve(()=>({dst: 'from ' + state.src}));
+      },
     }];
   }
 }
@@ -39,5 +41,35 @@ describe('deferredDepChange', ()=>{
       expect(ctrl.container.querySelector('[name="dst"]').value)
         .toBe('from abcdef');
     });
+  });
+
+  it('keeps earlier queued changes out of the state it hands on', async ()=>{
+    const schema = new EchoSchema();
+    const {ctrl} = await getCreateView(schema);
+    await typeFastWithoutAct(
+      ctrl.container.querySelector('[name="src"]'), 'abcdef'
+    );
+    await waitFor(()=>{
+      expect(ctrl.container.querySelector('[name="dst"]').value)
+        .toBe('from abcdef');
+    });
+    expect(schema.oldStates.length).toBeGreaterThan(1);
+    for(const oldState of schema.oldStates) {
+      expect(oldState).not.toHaveProperty('__deferred__');
+    }
+  });
+
+  it('applies a change made in the same update as a reset', async ()=>{
+    const schema = new EchoSchema();
+    const {ctrl} = await getCreateView(schema);
+    const dst = ()=>ctrl.container.querySelector('[name="dst"]').value;
+    await typeFastWithoutAct(ctrl.container.querySelector('[name="src"]'), 'a');
+    await waitFor(()=>expect(dst()).toBe('from a'));
+
+    await act(async ()=>{
+      schema.state.reset();
+      schema.state.setUnpreparedData(['src'], 'x');
+    });
+    await waitFor(()=>expect(dst()).toBe('from x'));
   });
 });

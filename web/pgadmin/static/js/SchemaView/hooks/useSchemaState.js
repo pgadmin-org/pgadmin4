@@ -76,6 +76,7 @@ export const useSchemaState = ({
   const resetData = () => {
     const initData = _.cloneDeep(state.initData);
     initData.__changeId = sessData.__changeId;
+    initData.__deferredId = sessData.__deferredId;
     sessDispatch({
       type: SCHEMA_STATE_ACTIONS.INIT,
       payload: initData,

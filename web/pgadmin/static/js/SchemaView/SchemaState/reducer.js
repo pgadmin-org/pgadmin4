@@ -19,7 +19,9 @@ const getDeferredDepChange = (currPath, newState, oldState, action) => {
       path: action.path,
       value: action.value,
       depChange: action.depChange,
-      oldState: _.cloneDeep(oldState),
+      /* The queue is kept, and its items carry their own oldState, so
+       * leaving it in would nest every earlier change. */
+      oldState: _.cloneDeep(_.omit(oldState, '__deferred__')),
     });
   }
 };
