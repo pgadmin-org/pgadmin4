@@ -1158,7 +1158,19 @@ SERVER_HEARTBEAT_TIMEOUT = 30  # In seconds
 # user's own. Every user owns their own server groups and can give them any
 # name, so the group name proves nothing unless the owner is checked too.
 # Commands should decide whether to issue a password based on the pgAdmin
-# user and the server owner.
+# user and the server owner, and a command that issues passwords for more
+# than one database role should also check that PGADMIN_PASSEXEC_USERNAME is
+# a role that pgAdmin user may use on that server.
+#
+# Each user also sets their own SSH tunnel on a shared server, and the SSH
+# server decides where a tunnelled connection ends up, so a user who does
+# not own a shared server and whose tunnel host or port differs from the
+# owner's (including using a tunnel when the owner does not, or none when
+# the owner does) is not given any command, whether inherited or chosen by
+# them: a warning is logged and they are prompted for the password instead.
+# The tunnel username is not compared. PGADMIN_PASSEXEC_TUNNEL_HOST and
+# PGADMIN_PASSEXEC_TUNNEL_PORT give the tunnel the connection uses (port 22
+# if none was set), and are empty when there is no tunnel.
 #
 # Names may not start with "__". An empty dictionary (the default) turns the
 # feature off. This setting is applicable only for server mode.

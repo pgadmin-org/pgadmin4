@@ -317,6 +317,21 @@ Use the fields in the *Advanced* tab to configure a connection:
     an OAuth2 user restricted by that claim, it is therefore the group that
     granted access to the server.
 
+  ``PGADMIN_PASSEXEC_TUNNEL_HOST`` and ``PGADMIN_PASSEXEC_TUNNEL_PORT`` give
+  the SSH tunnel the connection is made through (with port 22 if none was
+  set), and are empty when no tunnel is used. On a shared server, these are
+  the tunnel settings of the user making the connection.
+
+  A user who does not own a shared server sets their own SSH tunnel, and the
+  SSH server decides where a tunnelled connection ends up. If that user's
+  tunnel differs from the owner's, because the tunnel host or port is
+  different, or because only one of them uses a tunnel, no password exec
+  command is run for them, whether it is inherited from the owner or one
+  they selected themselves. A warning giving the server id is logged, and
+  they are prompted for the password instead. The tunnel username is not
+  compared, so each user can log in to the owner's SSH server with their own
+  account.
+
   The ``stdout`` of the command is used as the SQL password.
 * Use the *Password exec expiration* field to specify a maximum age, in seconds,
   of the password generated with a *Password exec command*. In server mode, this field is
@@ -379,7 +394,10 @@ Use the fields in the *Advanced* tab to configure a connection:
     name, including the name of an administrator's group, so the server group
     proves nothing on its own: check ``PGADMIN_PASSEXEC_SHARED`` and the owner
     as well. Commands should decide whether to issue a password based on the
-    pgAdmin user and the server owner. When ``PGADMIN_PASSEXEC_SHARED`` is
+    pgAdmin user and the server owner, and a command that issues passwords
+    for more than one database role should also check that
+    ``PGADMIN_PASSEXEC_USERNAME`` is a role that pgAdmin user may use on that
+    server. When ``PGADMIN_PASSEXEC_SHARED`` is
     ``false`` and the owner is the user making the connection, every value
     was set by that user.
 
