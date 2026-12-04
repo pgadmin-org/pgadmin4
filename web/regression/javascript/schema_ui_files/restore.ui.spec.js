@@ -11,7 +11,7 @@
 import pgAdmin from 'sources/pgadmin';
 import RestoreSchema, {getRestoreSaveOptSchema, getRestoreDisableOptionSchema, getRestoreMiscellaneousSchema, getRestoreTypeObjSchema, getRestoreSectionSchema, confirmReplaceOnSaveError, refreshWhenJobEnds, ARCHIVE_INFO_DELAY} from '../../../pgadmin/tools/restore/static/js/restore.ui';
 import {BgProcessManagerEvents, BgProcessManagerProcessState} from '../../../pgadmin/misc/bgprocess/static/js/BgProcessConstants';
-import {getCreateView} from '../genericFunctions';
+import {getCreateView, typeFastWithoutAct} from '../genericFunctions';
 import {waitFor} from '@testing-library/react';
 
 describe('RestoreSchema', ()=>{
@@ -110,6 +110,11 @@ describe('RestoreSchema restoring into a new database', ()=>{
   it('fills the database name in the rendered dialog when a file is typed', async ()=>{
     const archiveInfo = jest.fn().mockResolvedValue({format: 'archive', dbname: 'app'});
     const {ctrl, user} = await getCreateView(createSchemaObj('new_database', archiveInfo));
+    /* The dialog focuses its first input after a delay; typing must not
+     * race it, or the rest of the path lands in Database name. */
+    await waitFor(()=>{
+      expect(document.activeElement).toBe(ctrl.container.querySelector('[name="database"]'));
+    });
     const fileInput = ctrl.container.querySelector('[name="file"]');
     await user.type(fileInput, 'a.dump');
     await waitFor(()=>{
@@ -117,6 +122,20 @@ describe('RestoreSchema restoring into a new database', ()=>{
     });
     expect(archiveInfo).toHaveBeenCalledTimes(1);
     expect(archiveInfo).toHaveBeenCalledWith('a.dump');
+  });
+
+  it('fills the database name in the rendered dialog after a fast typed path', async ()=>{
+    const archiveInfo = jest.fn().mockResolvedValue({format: 'archive', dbname: 'hc_src'});
+    const {ctrl} = await getCreateView(createSchemaObj('new_database', archiveInfo));
+    await typeFastWithoutAct(ctrl.container.querySelector('[name="file"]'), '/tmp/hc_src.dump');
+    await waitFor(()=>{
+      expect(ctrl.container.querySelector('[name="database"]').value).toBe('hc_src');
+    }, {timeout: ARCHIVE_INFO_DELAY + 1000});
+    expect(archiveInfo).toHaveBeenCalledTimes(1);
+    expect(archiveInfo).toHaveBeenCalledWith('/tmp/hc_src.dump');
+    /* setup-jest spies on console.error; React reports an update loop there. */
+    const messages = console.error.mock.calls.map((args)=>String(args[0]));
+    expect(messages.filter((m)=>m.includes('Maximum update depth'))).toEqual([]);
   });
 
   it('hides the options that cannot apply in new database mode', ()=>{

@@ -68,6 +68,11 @@ export const sessDataReducer = (state, action) => {
       action.path, _.cloneDeep(data), state, action
     );
     data.__deferred__ = deferredList || [];
+    /* The queue's length can stay the same across changes, so this tells
+     * useSchemaState that a new queue needs its promises handled. */
+    if(data.__deferred__.length > 0) {
+      data.__deferredId = (data.__deferredId || 0) + 1;
+    }
     break;
 
   case SCHEMA_STATE_ACTIONS.ADD_ROW:
@@ -109,10 +114,6 @@ export const sessDataReducer = (state, action) => {
 
     break;
   }
-  case SCHEMA_STATE_ACTIONS.CLEAR_DEFERRED_QUEUE:
-    data.__deferred__ = [];
-    return data;
-
   case SCHEMA_STATE_ACTIONS.DEFERRED_DEPCHANGE:
     data = getDepChange(action.path, _.cloneDeep(data), state, action);
     break;
