@@ -690,7 +690,14 @@ def archive_info(sid):
             utility, utility_file,
             pass_fds=(fd,) if fd is not None else ())
     except ArchiveInspectionError as e:
-        return make_json_response(success=0, errormsg=str(e))
+        # pg_restore's message names the file it was given; show the
+        # user's own relative name instead of the storage path.
+        message = str(e)
+        for absolute in {filepath, utility_file}:
+            message = message.replace(absolute, data['file'])
+        return make_json_response(
+            success=0,
+            errormsg=message or _("The backup file could not be read."))
     except OSError:
         return make_json_response(
             success=0,
