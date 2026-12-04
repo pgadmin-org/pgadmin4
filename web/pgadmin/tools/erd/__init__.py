@@ -32,7 +32,8 @@ from pgadmin.utils.constants import PREF_LABEL_KEYBOARD_SHORTCUTS, \
     PREF_LABEL_OPTIONS
 from .utils import ERDHelper
 from pgadmin.utils.exception import ConnectionLost
-from pgadmin.authenticate import socket_permissions_required
+from pgadmin.authenticate import socket_login_required, \
+    socket_permissions_required
 from pgadmin.tools.user_management.PgAdminPermissions import AllPermissionTypes
 from ... import socketio
 
@@ -774,6 +775,7 @@ def sql(trans_id, sgid, sid, did):
 
 
 @socketio.on('connect', namespace=SOCKETIO_NAMESPACE)
+@socket_login_required
 def connect():
     """
     Connect to the server through socket.

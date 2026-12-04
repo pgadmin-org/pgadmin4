@@ -8,8 +8,8 @@
 ##########################################################################
 
 from flask import Blueprint, render_template, g, request
-from flask_security import login_required
 from flask_babel import gettext
+from pgadmin.user_login_check import pga_login_required
 import json
 
 from .precondition import check_precondition
@@ -45,7 +45,7 @@ blueprint = PGDReplicationDashboard('pgd', __name__, url_prefix='/pgd')
 
 
 @blueprint.route('/cluster_nodes/<int:sid>', endpoint='cluster_nodes')
-@login_required
+@pga_login_required
 @check_precondition
 def cluster_nodes(sid=None):
     """
@@ -68,7 +68,7 @@ def cluster_nodes(sid=None):
 
 
 @blueprint.route('/raft_status/<int:sid>', endpoint='raft_status')
-@login_required
+@pga_login_required
 @check_precondition
 def raft_status(sid=None):
     """
@@ -91,7 +91,7 @@ def raft_status(sid=None):
 
 
 @blueprint.route('/charts/<int:sid>', endpoint='charts')
-@login_required
+@pga_login_required
 @check_precondition
 def charts(sid=None):
     """
@@ -127,7 +127,7 @@ def charts(sid=None):
 
 
 @blueprint.route('/outgoing/<int:sid>', endpoint='outgoing')
-@login_required
+@pga_login_required
 @check_precondition
 def outgoing(sid=None):
     """
@@ -150,7 +150,7 @@ def outgoing(sid=None):
 
 
 @blueprint.route('/incoming/<int:sid>', endpoint='incoming')
-@login_required
+@pga_login_required
 @check_precondition
 def incoming(sid=None):
     """

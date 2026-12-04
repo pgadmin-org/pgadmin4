@@ -655,6 +655,7 @@ def check_corrupted_db_file():
 
 @blueprint.route("/master_password", endpoint="check_master_password",
                  methods=["GET"])
+@pga_login_required
 def check_master_password():
     """
     Checks if the master password is available in the memory
@@ -665,6 +666,7 @@ def check_master_password():
 
 @blueprint.route("/master_password", endpoint="reset_master_password",
                  methods=["DELETE"])
+@pga_login_required
 def reset_master_password():
     """
     Removes the master password and remove all saved passwords
@@ -684,6 +686,7 @@ def reset_master_password():
 
 @blueprint.route("/master_password", endpoint="set_master_password",
                  methods=["POST"])
+@pga_login_required
 def set_master_password():
     """
     Set the master password and store in the memory

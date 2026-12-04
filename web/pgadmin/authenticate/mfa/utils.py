@@ -354,6 +354,35 @@ def mfa_required(wrapped):
     return inner
 
 
+def is_mfa_satisfied() -> bool:
+    """
+    Checks whether the current session has passed the multi-factor
+    authentication requirement, following the same rules as the
+    'mfa_required' decorator.
+
+    It is meant for the contexts that cannot redirect the user to the
+    validation or the registration page (i.e. Socket.IO event handlers),
+    which must refuse the request instead.
+
+    Returns:
+        bool: True if MFA is disabled, the session has completed MFA, or the
+              user has neither registered an MFA method nor been forced to,
+              otherwise False.
+    """
+    return mfa_enabled(
+        lambda: mfa_session_authenticated(
+            lambda: True,
+            lambda: mfa_user_registered(
+                lambda: False,
+                lambda: mfa_user_force_registration_required(
+                    lambda: False, lambda: True
+                )
+            )
+        ),
+        lambda: True
+    )
+
+
 def is_mfa_enabled() -> bool:
     """
     Returns True if MFA is enabled otherwise False

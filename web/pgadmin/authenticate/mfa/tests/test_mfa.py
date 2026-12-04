@@ -16,6 +16,7 @@ from .test_mfa_view import validation_view_scenarios
 from .test_email_retry import email_retry_scenarios
 from .test_email_unavailable import email_unavailable_scenarios
 from .test_totp_window import totp_window_scenarios
+from .test_socket_mfa import socket_mfa_scenarios
 from .utils import init_dummy_auth_class
 
 
@@ -26,6 +27,7 @@ test_scenarios += validation_view_scenarios
 test_scenarios += email_retry_scenarios
 test_scenarios += email_unavailable_scenarios
 test_scenarios += totp_window_scenarios
+test_scenarios += socket_mfa_scenarios
 
 
 class TestMFATests(BaseTestGenerator):

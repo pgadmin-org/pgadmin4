@@ -23,6 +23,7 @@ from pgadmin.utils.ajax import make_json_response, precondition_required,\
 from pgadmin.utils.exception import ConnectionLost, SSHTunnelConnectionLost,\
     CryptKeyMissing
 from pgadmin.utils.constants import DATABASE_LAST_SYSTEM_OID
+from pgadmin.user_login_check import pga_login_required
 
 
 def underscore_escape(text):
@@ -230,6 +231,14 @@ class NodeView(View, metaclass=type(MethodView)):
     In order to identify the TABLE object, we need server -> database -> schema
     information.
     """
+
+    # Applied to every route of every object type (about 1,000 routes).
+    # Without it a session that had passed only the password could use the
+    # whole object browser: connect to a server with its saved password, read
+    # and change objects, and clear the saved password. The decorators of a
+    # View class are applied to its view function by as_view().
+    decorators = [pga_login_required]
+
     operations = dict({
         'obj': [
             {'get': 'properties', 'delete': 'delete', 'put': 'update'},
