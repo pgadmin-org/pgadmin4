@@ -10,6 +10,7 @@
     "@babel/core": "^7.29.17",
     "@babel/plugin-syntax-jsx": "^7.29.17",
     "@babel/plugin-transform-class-properties": "^7.29.17",
+    "@babel/plugin-transform-class-static-block": "^7.29.17",
     "@babel/plugin-transform-object-rest-spread": "^7.29.17",
     "@babel/plugin-transform-private-methods": "^7.29.17",
     "@babel/preset-env": "^7.29.17",

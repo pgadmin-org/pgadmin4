@@ -13156,6 +13156,7 @@ __metadata:
     "@babel/core": "npm:^7.29.17"
     "@babel/plugin-syntax-jsx": "npm:^7.29.17"
     "@babel/plugin-transform-class-properties": "npm:^7.29.17"
+    "@babel/plugin-transform-class-static-block": "npm:^7.29.17"
     "@babel/plugin-transform-object-rest-spread": "npm:^7.29.17"
     "@babel/plugin-transform-private-methods": "npm:^7.29.17"
     "@babel/preset-env": "npm:^7.29.17"
