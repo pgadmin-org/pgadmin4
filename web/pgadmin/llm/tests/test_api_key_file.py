@@ -307,47 +307,57 @@ class ValidateApiKeyPathDesktopModeTestCase(BaseTestGenerator):
                 self.assertIsNone(result)
 
 
-class ValidateApiKeyPathOldStyleStorageTestCase(BaseTestGenerator):
-    """Test that old-style storage directories (username split at @)
-    are accepted in server mode."""
+class ValidateApiKeyPathRejectsOldStyleStorageTestCase(BaseTestGenerator):
+    """Test that only the user's own storage directory is accepted in
+    server mode, not the old-style name (username split at @), which is
+    another user's storage directory."""
 
     scenarios = [
-        ('File in old-style storage dir accepted', dict()),
+        ('Key file in own storage dir accepted', dict(
+            owner_dir='jdoe_example.com',
+            accepted=True,
+        )),
+        ('Key file in old-style storage dir of user jdoe rejected', dict(
+            owner_dir='jdoe',
+            accepted=False,
+        )),
     ]
 
     def setUp(self):
         pass
 
     def runTest(self):
-        from pgadmin.llm.utils import validate_api_key_path
+        from types import SimpleNamespace
+        from pgadmin.llm.utils import (
+            validate_api_key_path, _read_api_key_from_file
+        )
 
-        tmpdir = tempfile.mkdtemp()
+        tmpdir = os.path.realpath(tempfile.mkdtemp())
         try:
-            # Old-style: username split at @
-            old_storage = os.path.join(
-                tmpdir, 'storage', 'testuser'
-            )
-            # New-style: full username with @ replaced
-            new_storage = os.path.join(
-                tmpdir, 'storage', 'testuser_example.com'
-            )
-            os.makedirs(old_storage)
-
-            file_path = os.path.join(old_storage, 'key.txt')
+            storage = os.path.join(tmpdir, 'storage')
+            owner_storage = os.path.join(storage, self.owner_dir)
+            os.makedirs(owner_storage)
+            file_path = os.path.join(owner_storage, 'key.txt')
             with open(file_path, 'w') as f:
-                f.write('test')
+                f.write('sk-abc123')
 
             with patch(
                 'config.SERVER_MODE', True
             ), patch(
-                'pgadmin.llm.utils._get_user_storage_dirs',
-                return_value=[new_storage, old_storage]
+                'config.STORAGE_DIR', storage
+            ), patch(
+                'flask_security.current_user',
+                SimpleNamespace(username='jdoe@example.com')
             ):
                 result = validate_api_key_path(file_path)
-                self.assertIsNotNone(result)
-                self.assertEqual(
-                    result, os.path.realpath(file_path)
-                )
+                key = _read_api_key_from_file(file_path)
+
+            if self.accepted:
+                self.assertEqual(result, file_path)
+                self.assertEqual(key, 'sk-abc123')
+            else:
+                self.assertIsNone(result)
+                self.assertIsNone(key)
         finally:
             shutil.rmtree(tmpdir, ignore_errors=True)
 
