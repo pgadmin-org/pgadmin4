@@ -13,6 +13,7 @@ import os
 import re
 import subprocess
 
+from flask import render_template
 from flask_babel import gettext as _
 
 ARCHIVE = 'archive'
@@ -164,3 +165,40 @@ def validate_target(conn, target, maintenance_db, replace, confirmed_oid,
             'them and try again.').format(target, sessions),
             {'sessions': sessions})
     return oid
+
+
+def _template_path(manager):
+    return 'databases/sql/#{0}#'.format(manager.version)
+
+
+def drop_target(conn, manager, oid, name):
+    """Drop the database the user confirmed, by oid and name.
+
+    Raises Refusal if it is gone or has a different oid since phase 1, and
+    RuntimeError with the server's message if DROP fails.
+    """
+    found = lookup_target(conn, name)
+    if found is None or found['oid'] != oid:
+        raise Refusal('needs_confirmation', _(
+            'The database "{0}" changed since it was checked. Confirm '
+            'again.').format(name),
+            {'oid': found['oid']} if found else {})
+
+    # DROP fails while pgAdmin's own Object Explorer connection is open.
+    manager.release(database=name)
+
+    status, res = conn.execute_scalar(render_template(
+        '/'.join([_template_path(manager), 'delete.sql']),
+        datname=name, conn=conn))
+    if not status:
+        raise RuntimeError(res)
+
+
+def create_target(conn, manager, name):
+    """Create an empty database from template0; RuntimeError on failure."""
+    status, res = conn.execute_scalar(render_template(
+        '/'.join([_template_path(manager), 'create.sql']),
+        data={'name': name, 'template': 'template0', 'is_template': False},
+        conn=conn))
+    if not status:
+        raise RuntimeError(res)

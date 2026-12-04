@@ -32,7 +32,8 @@ import config
 from config import PG_DEFAULT_DRIVER
 from pgadmin.tools.restore.new_database import inspect_archive, \
     ArchiveInspectionError, CatalogQueryError, Refusal, PLAIN, \
-    TARGET_MODE_NEW, adjust_options, choose_path, validate_target
+    PATH_PRECREATE, TARGET_MODE_NEW, adjust_options, choose_path, \
+    create_target, drop_target, validate_target
 from pgadmin.utils.driver.psycopg3.server_manager import DB_STRING
 from pgadmin.utils.constants import SERVER_NOT_FOUND, RESTRICT_COMMAND
 from pgadmin.tools.user_management.PgAdminPermissions import AllPermissionTypes
@@ -549,9 +550,11 @@ def _open_and_inspect(data, filepath, manager):
         info = inspect_archive(
             utility, utility_file,
             pass_fds=(fd,) if fd is not None else ())
-    except (ArchiveInspectionError, OSError) as e:
+    except BaseException as e:
         if fd is not None:
             os.close(fd)
+        if not isinstance(e, (ArchiveInspectionError, OSError)):
+            raise
         if isinstance(e, OSError):
             message = _("The restore utility could not be run.")
         else:
@@ -620,7 +623,7 @@ def _validate_new_database_job(data, filepath, server, manager, conn,
         exclude_pid = _tree_connection_pid(manager, target)
         drop_oid = validate_target(
             conn, target, manager.db,
-            bool(data.get('replace')), data.get('confirmed_oid'),
+            data.get('replace') is True, data.get('confirmed_oid'),
             exclude_pid)
         handed_on = True
         return None, dict(
@@ -638,16 +641,75 @@ def _validate_new_database_job(data, filepath, server, manager, conn,
             os.close(fd)
 
 
+def _start_restore(server, manager, data, utility, args, utility_file, fd,
+                   database):
+    """Start the restore in the background and return its BatchProcess.
+    The caller closes fd."""
+    # The file is the value of psql's --file option, or pg_restore's final
+    # positional argument.
+    launch_args = list(args)
+    if fd is not None:
+        idx = args.index('--file') + 1 \
+            if data['format'] == 'plain' else len(args) - 1
+        launch_args[idx] = utility_file
+
+    p = BatchProcess(
+        desc=RestoreMessage(
+            server.id,
+            data['file'].encode('utf-8') if hasattr(
+                data['file'], 'encode'
+            ) else data['file'],
+            *args,
+            database=database
+        ),
+        cmd=utility, args=args, manager_obj=manager
+    )
+    p.set_env_variables(server)
+    p.start(args=launch_args,
+            pass_fds=(fd,) if fd is not None else ())
+    return p
+
+
+def _job_response(p):
+    return make_json_response(
+        data={'job_id': p.id, 'desc': p.desc.message, 'Success': 1}
+    )
+
+
 def _new_database_job(data, filepath, server, manager, conn, driver):
     """Restore into a new database: validate, then act."""
     error, plan = _validate_new_database_job(
         data, filepath, server, manager, conn, driver)
     if error:
         return error
-    if plan['fd'] is not None:
-        os.close(plan['fd'])
-    return make_json_response(
-        status=501, success=0, errormsg=_("Not implemented"))
+
+    adjusted = plan['data']
+    target = adjusted['target_database']
+    dropped = False
+    try:
+        if plan['drop_oid'] is not None:
+            drop_target(conn, manager, plan['drop_oid'], target)
+            dropped = True
+        if plan['path'] == PATH_PRECREATE:
+            create_target(conn, manager, target)
+        p = _start_restore(
+            server, manager, adjusted, plan['utility'], plan['args'],
+            plan['utility_file'], plan['fd'], target)
+    except Refusal as e:
+        return make_json_response(
+            status=409, success=0, errormsg=e.message,
+            data={'reason': e.reason, **e.extra})
+    except Exception as e:
+        current_app.logger.exception(e)
+        message = str(e)
+        if dropped:
+            message = _('The original database "%s" has been dropped.') \
+                % target + ' ' + message
+        return make_json_response(status=410, success=0, errormsg=message)
+    finally:
+        if plan['fd'] is not None:
+            os.close(plan['fd'])
+    return _job_response(p)
 
 
 @blueprint.route('/job/<int:sid>', methods=['POST'], endpoint='create_job')
@@ -710,30 +772,9 @@ def create_restore_job(sid):
     if error:
         return error
 
-    # The file is the value of psql's --file option, or pg_restore's final
-    # positional argument.
-    launch_args = list(args)
-    if fd is not None:
-        idx = args.index('--file') + 1 \
-            if data['format'] == 'plain' else len(args) - 1
-        launch_args[idx] = utility_file
-
     try:
-        p = BatchProcess(
-            desc=RestoreMessage(
-                server.id,
-                data['file'].encode('utf-8') if hasattr(
-                    data['file'], 'encode'
-                ) else data['file'],
-                *args,
-                database=data['database']
-            ),
-            cmd=utility, args=args, manager_obj=manager
-        )
-        p.set_env_variables(server)
-        p.start(args=launch_args,
-                pass_fds=(fd,) if fd is not None else ())
-        jid = p.id
+        p = _start_restore(server, manager, data, utility, args,
+                           utility_file, fd, data['database'])
     except Exception as e:
         current_app.logger.exception(e)
         return make_json_response(
@@ -744,10 +785,7 @@ def create_restore_job(sid):
     finally:
         if fd is not None:
             os.close(fd)
-    # Return response
-    return make_json_response(
-        data={'job_id': jid, 'desc': p.desc.message, 'Success': 1}
-    )
+    return _job_response(p)
 
 
 @blueprint.route(

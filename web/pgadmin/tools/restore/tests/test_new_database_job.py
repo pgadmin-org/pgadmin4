@@ -18,8 +18,8 @@ from psycopg.conninfo import conninfo_to_dict
 from pgadmin.browser.server_groups.servers.databases.tests import \
     utils as database_utils
 from pgadmin.tools.restore import new_database as nd
-from pgadmin.tools.restore import _validate_new_database_job, \
-    use_restore_utility
+from pgadmin.tools.restore import _open_and_inspect, \
+    _validate_new_database_job, use_restore_utility
 from pgadmin.utils import server_utils
 from pgadmin.utils.ajax import bad_request
 from pgadmin.utils.route import BaseTestGenerator
@@ -148,6 +148,9 @@ class ValidatePhaseOneTestCase(BaseTestGenerator):
         ('A refusal closes the descriptor', dict(
             row=dict(oid=OID, datistemplate=False), target='app',
             reason='exists')),
+        ('Replace sent as the text false does not replace', dict(
+            row=dict(oid=OID, datistemplate=False), target='app',
+            replace='false', confirmed=OID, reason='exists')),
         ('A passing plan targets the manager database on path B', dict(
             row=None, target='app')),
     ]
@@ -165,7 +168,9 @@ class ValidatePhaseOneTestCase(BaseTestGenerator):
         server = MagicMock(host='localhost', port=5432, username='postgres',
                            maintenance_db='other')
         data = dict(file='rel/x.dump', format='custom',
-                    database=self.target, replace=False)
+                    database=self.target,
+                    replace=getattr(self, 'replace', False),
+                    confirmed_oid=getattr(self, 'confirmed', None))
 
         with self.app.test_request_context():
             error, plan = _validate_new_database_job(
@@ -188,13 +193,34 @@ class ValidatePhaseOneTestCase(BaseTestGenerator):
                 args[args.index('--dbname') + 1])['dbname'], 'maint_x')
 
 
+class InspectUnexpectedErrorTestCase(BaseTestGenerator):
+    """An unexpected error while inspecting still closes the file."""
+
+    scenarios = [
+        ('An unexpected inspection error closes the fd and propagates',
+         dict()),
+    ]
+
+    @patch(RESTORE + 'os.close')
+    @patch(RESTORE + 'open_utility_file_or_error',
+           return_value=('/dev/fd/77', 77, None))
+    @patch(RESTORE + 'does_utility_exist', return_value=None)
+    @patch(RESTORE + 'inspect_archive', side_effect=ValueError('odd'))
+    def runTest(self, inspect_mock, exists_mock, open_mock, close_mock):
+        with self.app.test_request_context(), \
+                self.assertRaises(ValueError):
+            _open_and_inspect(dict(file='rel/x.dump'), '/some/file',
+                              MagicMock())
+        close_mock.assert_called_once_with(77)
+
+
 class NewDatabaseJobEndpointTestCase(BaseTestGenerator):
     """The job endpoint checks everything before acting, using its own
     reading of the file."""
 
     scenarios = [
         ('The file decides the path, not the client', dict(
-            kind='path', expected_status=501)),
+            kind='path', expected_status=200)),
         ('A missing utility is reported before any lookup', dict(
             kind='utility', expected_status=200)),
         ('A file that fails to open is reported before any lookup', dict(
@@ -223,6 +249,11 @@ class NewDatabaseJobEndpointTestCase(BaseTestGenerator):
             (None, None, bad_request(errormsg='cannot open')) \
             if self.kind == 'open' else ('/some/file', None, None)
 
+        if self.kind == 'path':
+            process_mock.side_effect = None
+            process_mock.return_value.id = 1
+            process_mock.return_value.desc.message = 'started'
+
         server_id = self.server_information['server_id']
         server_utils.connect_server(self, server_id)
         body = dict(file='rel/x.dump', format='plain', database=target,
@@ -241,15 +272,19 @@ class NewDatabaseJobEndpointTestCase(BaseTestGenerator):
 
         self.assertEqual(response.status_code, self.expected_status)
         result = json.loads(response.data.decode('utf-8'))
-        self.assertEqual(result['success'], 0)
-        process_mock.assert_not_called()
 
         if self.kind == 'path':
             path_mock.assert_called_once_with('archive', target, target)
             util_mock.assert_called_once()
             self.assertTrue(
                 util_mock.call_args.args[0]['include_create_database'])
-        elif self.kind in ('utility', 'open'):
+            process_mock.assert_called_once()
+            self.assertEqual(result['data']['job_id'], 1)
+            return
+
+        self.assertEqual(result['success'], 0)
+        process_mock.assert_not_called()
+        if self.kind in ('utility', 'open'):
             lookup_mock.assert_not_called()
         else:
             self.assertEqual(result['data']['reason'], 'protected')
@@ -258,7 +293,8 @@ class NewDatabaseJobEndpointTestCase(BaseTestGenerator):
 
 class NewDatabaseJobExistingTargetTestCase(BaseTestGenerator):
     """Against a real database: refusals, confirmation, the tree
-    connection, and that nothing is dropped."""
+    connection, and that only a confirmed idle target reaches the (mocked)
+    drop."""
 
     scenarios = [
         ('Existing target goes through every check', dict()),
@@ -270,7 +306,7 @@ class NewDatabaseJobExistingTargetTestCase(BaseTestGenerator):
         self.did = utils.create_database(self.server, self.db_name)
         self.extra = None
 
-    def _post(self, **kwargs):
+    def _post(self, drops=False, **kwargs):
         body = dict(file='rel/x.dump', format='custom',
                     database=self.db_name, target_mode='new_database',
                     replace=False, confirmed_oid=None)
@@ -282,12 +318,21 @@ class NewDatabaseJobExistingTargetTestCase(BaseTestGenerator):
                 patch(RESTORE + 'does_utility_exist', return_value=None), \
                 patch(RESTORE + 'inspect_archive',
                       return_value=('archive', self.db_name)), \
-                patch(RESTORE + 'BatchProcess',
-                      side_effect=AssertionError('started')) as process_mock:
+                patch(RESTORE + 'drop_target') as drop_mock, \
+                patch(RESTORE + 'BatchProcess') as process_mock:
+            process_mock.return_value.id = 1
+            process_mock.return_value.desc.message = 'started'
             response = self.tester.post(
                 JOB_URL.format(self.server_id), data=json.dumps(body),
                 content_type='html/json')
-        process_mock.assert_not_called()
+        if drops:
+            drop_mock.assert_called_once()
+            self.assertEqual(drop_mock.call_args.args[2:],
+                             (self.did, self.db_name))
+            process_mock.assert_called_once()
+        else:
+            drop_mock.assert_not_called()
+            process_mock.assert_not_called()
         return response.status_code, json.loads(response.data.decode('utf-8'))
 
     def runTest(self):
@@ -304,8 +349,9 @@ class NewDatabaseJobExistingTargetTestCase(BaseTestGenerator):
 
         database_utils.connect_database(
             self, utils.SERVER_GROUP, self.server_id, self.did)
-        status, result = self._post(replace=True, confirmed_oid=self.did)
-        self.assertEqual(status, 501)
+        status, result = self._post(drops=True, replace=True,
+                                    confirmed_oid=self.did)
+        self.assertEqual(status, 200)
 
         self.extra = utils.get_db_connection(
             self.db_name, self.server['username'],
