@@ -24,19 +24,31 @@ class ArchiveInspectionError(Exception):
     """pg_restore could not read the file; the message says why."""
 
 
-def parse_list_output(text):
-    """Return the dbname from a pg_restore --list header, or None."""
+def _list_header_field(text, field):
     header = []
     for line in text.splitlines():
         if not line.startswith(';'):
             break
         header.append(line)
-    match = re.search(r'^;\s+dbname: (.*?)\r?$', '\n'.join(header), re.M)
+    match = re.search(r'^;\s+' + field + r': (.*?)\r?$', '\n'.join(header),
+                      re.M)
     return match.group(1) if match else None
 
 
+def parse_list_output(text):
+    """Return the dbname from a pg_restore --list header, or None."""
+    return _list_header_field(text, 'dbname')
+
+
+def parse_list_format(text):
+    """Return the archive format (CUSTOM, TAR or DIRECTORY) from a
+    pg_restore --list header, or None."""
+    return _list_header_field(text, 'Format')
+
+
 def inspect_archive(utility, file_arg, pass_fds=(), timeout=10):
-    """Return (ARCHIVE, dbname) or (PLAIN, None) for a backup file."""
+    """Return (ARCHIVE, dbname, archive format) or (PLAIN, None, None) for
+    a backup file."""
     try:
         result = subprocess.run(
             [utility, '--list', file_arg], capture_output=True, text=True,
@@ -46,9 +58,10 @@ def inspect_archive(utility, file_arg, pass_fds=(), timeout=10):
         raise ArchiveInspectionError(
             _('Timed out reading the backup file.'))
     if result.returncode == 0:
-        return ARCHIVE, parse_list_output(result.stdout)
+        return ARCHIVE, parse_list_output(result.stdout), \
+            parse_list_format(result.stdout)
     if 'text format dump' in result.stderr:
-        return PLAIN, None
+        return PLAIN, None, None
     raise ArchiveInspectionError(result.stderr.strip())
 
 
@@ -89,11 +102,113 @@ class CatalogQueryError(Exception):
 class Refusal(Exception):
     """The target database cannot be restored into as requested."""
 
-    def __init__(self, reason, message, extra=None):
+    def __init__(self, reason, message, extra=None, status=409):
         super().__init__(message)
         self.reason = reason
         self.message = message
         self.extra = extra or {}
+        self.status = status
+
+
+def _job_count(value):
+    """Return the requested number of jobs, 1 if none, or None if it is
+    not a whole number of 1 or more."""
+    if value is None or value == '':
+        return 1
+    if isinstance(value, str) and value.isascii() and value.isdigit():
+        value = int(value)
+    if type(value) is int and value > 0:
+        return value
+    return None
+
+
+def check_options(data, archive_format, version):
+    """Refuse options pg_restore would reject, or that would restore no
+    schema into the new, empty database. data is adjust_options() output.
+    """
+    def refuse(message):
+        raise Refusal('options', message, status=400)
+
+    jobs = _job_count(data.get('no_of_jobs'))
+    if jobs is None:
+        refuse(_('Number of jobs must be a whole number of 1 or more.'))
+    if jobs > 1 and archive_format == 'TAR':
+        refuse(_('A tar format backup cannot be restored with more than one '
+                 'job. Set Number of jobs to 1 or leave it empty.'))
+    if jobs > 1 and data.get('single_transaction'):
+        refuse(_('Single transaction cannot be used with more than one '
+                 'job. Turn off Single transaction, or set Number of jobs '
+                 'to 1.'))
+
+    if (data.get('data') or data.get('post_data')) and \
+            not data.get('pre_data'):
+        refuse(_('A new database needs the Pre-data section. Turn on '
+                 'Pre-data, or turn off every section to restore them '
+                 'all.'))
+    if version >= 180000:
+        if data.get('only_statistics'):
+            refuse(_('Only statistics cannot be restored into a new '
+                     'database. Turn off Only statistics.'))
+        if data.get('no_schema'):
+            refuse(_('A new database needs the schema. Turn off Do not '
+                     'save Schema.'))
+
+
+# pg_dump -C writes CREATE DATABASE and \connect, -c adds DROP DATABASE,
+# all before the first object; pg_dumpall labels its output. Reading the
+# head of the file is enough for those, not for a hand-made file.
+PLAIN_SCAN_BYTES = 1024 * 1024
+_CLUSTER_DUMP = '-- PostgreSQL database cluster dump'
+_DATABASE_STATEMENT = re.compile(r'\s*(CREATE|DROP)\s+DATABASE\b', re.I)
+_CONNECT = re.compile(r'\s*\\(connect|c)(\s|$)')
+_COPY_FROM_STDIN = re.compile(r'\s*COPY\b.*\bFROM\s+stdin\b', re.I)
+
+
+def plain_head_changes_database(head):
+    """True if the bytes at the start of a plain SQL file create, drop or
+    connect to a database. Comment lines and COPY data are skipped."""
+    in_copy = False
+    for line in head.decode('utf-8', errors='replace').splitlines():
+        if in_copy:
+            in_copy = line != '\\.'
+        elif line.startswith(_CLUSTER_DUMP):
+            return True
+        elif line.lstrip().startswith('--'):
+            continue
+        elif _DATABASE_STATEMENT.match(line) or _CONNECT.match(line):
+            return True
+        else:
+            in_copy = bool(_COPY_FROM_STDIN.match(line))
+    return False
+
+
+def read_plain_head(utility_file, fd, size=PLAIN_SCAN_BYTES):
+    """Read the start of the file the restore will use: from the open
+    descriptor if there is one, without moving its offset, or by name."""
+    if fd is not None:
+        return os.pread(fd, size, 0)
+    own_fd = os.open(utility_file, os.O_RDONLY | os.O_NONBLOCK)
+    try:
+        return os.read(own_fd, size)
+    finally:
+        os.close(own_fd)
+
+
+def check_plain_file(utility_file, fd):
+    """Refuse a plain SQL file that creates, drops or connects to a
+    database: psql would run those statements before \\restrict stopped
+    the \\connect, against whichever database they name."""
+    try:
+        head = read_plain_head(utility_file, fd)
+    except OSError as e:
+        raise Refusal('unreadable', e.strerror or _(
+            'The backup file could not be read.'), status=400)
+    if plain_head_changes_database(head):
+        raise Refusal('plain_database', _(
+            'This plain SQL file creates, drops or connects to its own '
+            'database, so it cannot be restored into a new database. '
+            'Restore it with psql instead, or make the backup without '
+            'Include CREATE DATABASE statement.'), status=400)
 
 
 def lookup_target(conn, name):
@@ -110,9 +225,12 @@ def lookup_target(conn, name):
 
 
 def count_other_sessions(conn, oid, exclude_pid):
-    """Count sessions on a database other than ours and exclude_pid."""
+    """Count client sessions on a database other than ours and
+    exclude_pid."""
+    # DROP DATABASE stops autovacuum workers itself.
     sql = 'SELECT count(*) FROM pg_catalog.pg_stat_activity ' \
-        'WHERE datid = %(oid)s AND pid <> pg_catalog.pg_backend_pid()'
+        "WHERE datid = %(oid)s AND backend_type = 'client backend' " \
+        'AND pid <> pg_catalog.pg_backend_pid()'
     params = {'oid': oid}
     if exclude_pid is not None:
         sql += ' AND pid <> %(exclude)s'

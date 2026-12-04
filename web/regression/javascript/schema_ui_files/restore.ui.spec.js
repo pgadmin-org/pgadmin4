@@ -52,9 +52,9 @@ describe('RestoreSchema', ()=>{
 describe('RestoreSchema restoring into a new database', ()=>{
 
   const createSchemaObj = (targetMode, archiveInfo=jest.fn()) => new RestoreSchema(
-    ()=>getRestoreSectionSchema({selectedNodeType: 'coll-database'}),
+    ()=>getRestoreSectionSchema({selectedNodeType: 'coll-database', targetMode}),
     ()=>getRestoreTypeObjSchema({selectedNodeType: 'coll-database', targetMode}),
-    ()=>getRestoreSaveOptSchema({nodeInfo: {server: {version: 11000}}}),
+    ()=>getRestoreSaveOptSchema({nodeInfo: {server: {version: 11000}}, targetMode}),
     ()=>getRestoreDisableOptionSchema({nodeInfo: {server: {version: 11000}}}),
     ()=>getRestoreMiscellaneousSchema({nodeInfo: {server: {version: 11000}}}),
     {
@@ -151,6 +151,24 @@ describe('RestoreSchema restoring into a new database', ()=>{
     const schema = createSchemaObj('new_database');
     expect(field(schema, 'only_data').disabled({})).toBe(true);
     expect(field(schema, 'only_schema').disabled({})).toBeFalsy();
+  });
+
+  it('disables the options that restore no schema in new database mode', ()=>{
+    const schema = createSchemaObj('new_database');
+    for(const id of ['only_statistics', 'no_schema']) {
+      expect(field(schema, id).disabled({})).toBe(true);
+    }
+    for(const id of ['data', 'post_data']) {
+      const state = {[id]: true};
+      expect(field(schema, id).disabled(state)).toBe(true);
+      expect(state[id]).toBe(false);
+      expect(field(schema, id).disabled({pre_data: true, [id]: true})).toBeFalsy();
+    }
+    expect(field(schema, 'pre_data').disabled({})).toBeFalsy();
+
+    const existing = createSchemaObj(undefined);
+    expect(field(existing, 'data').disabled({})).toBeFalsy();
+    expect(field(existing, 'no_schema').disabled({})).toBeFalsy();
   });
 
   it('disables single transaction only when restoring under the backup\'s own name', ()=>{

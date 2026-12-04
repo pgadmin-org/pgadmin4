@@ -97,9 +97,9 @@ define('tools.restore', [
       let itemNodeData = pgBrowser.tree.findNodeByDomElement(selectedNode).getData();
 
       return new RestoreSchema(
-        ()=>getRestoreSectionSchema({selectedNodeType: itemNodeData._type}),
+        ()=>getRestoreSectionSchema({selectedNodeType: itemNodeData._type, targetMode}),
         ()=>getRestoreTypeObjSchema({selectedNodeType: itemNodeData._type, targetMode}),
-        ()=>getRestoreSaveOptSchema({nodeInfo: treeNodeInfo}),
+        ()=>getRestoreSaveOptSchema({nodeInfo: treeNodeInfo, targetMode}),
         ()=>getRestoreDisableOptionSchema({nodeInfo: treeNodeInfo}),
         ()=>getRestoreMiscellaneousSchema({nodeInfo: treeNodeInfo}),
         {

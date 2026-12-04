@@ -24,6 +24,7 @@ export class RestoreSectionSchema extends BaseUISchema {
 
     this.fieldOptions = {
       selectedNodeType: undefined,
+      targetMode: undefined,
       ...fieldOptions,
     };
 
@@ -40,6 +41,15 @@ export class RestoreSectionSchema extends BaseUISchema {
           this.selectedNodeType !== 'trigger' &&
           this.selectedNodeType !== 'trigger_function' &&
           (state.only_data || state.only_schema);
+  }
+
+  /* A new, empty database has no tables for Data or Post-data alone. */
+  needsPreData(state, id) {
+    if(this.fieldOptions.targetMode && !state.pre_data) {
+      state[id] = false;
+      return true;
+    }
+    return false;
   }
 
   get baseFields() {
@@ -60,9 +70,9 @@ export class RestoreSectionSchema extends BaseUISchema {
       type: 'switch',
       group: gettext('Sections'),
       inlineGroup: 'sections',
-      deps: ['only_data', 'only_schema'],
+      deps: ['only_data', 'only_schema', 'pre_data'],
       disabled: function(state) {
-        return obj.isDisabled(state);
+        return obj.needsPreData(state, 'data') || obj.isDisabled(state);
       },
     }, {
       id: 'post_data',
@@ -70,9 +80,9 @@ export class RestoreSectionSchema extends BaseUISchema {
       type: 'switch',
       group: gettext('Sections'),
       inlineGroup: 'sections',
-      deps: ['only_data', 'only_schema'],
+      deps: ['only_data', 'only_schema', 'pre_data'],
       disabled: function(state) {
-        return obj.isDisabled(state);
+        return obj.needsPreData(state, 'post_data') || obj.isDisabled(state);
       },
     }];
   }
@@ -158,6 +168,10 @@ export class RestoreTypeObjSchema extends BaseUISchema {
       min_version: 180000,
       deps: ['pre_data', 'data', 'post_data', 'only_data', 'only_schema'],
       disabled: function(state) {
+        // Statistics alone leave a new database empty.
+        if(obj.fieldOptions.targetMode) {
+          return true;
+        }
         return !obj.isDatabaseLevel() ||
           (state.pre_data ||
             state.data ||
@@ -183,6 +197,7 @@ export class RestoreSaveOptSchema extends BaseUISchema {
 
     this.fieldOptions = {
       nodeInfo: null,
+      targetMode: undefined,
       ...fieldOptions,
     };
   }
@@ -193,6 +208,7 @@ export class RestoreSaveOptSchema extends BaseUISchema {
 
 
   get baseFields() {
+    let obj = this;
     return [{
       id: 'dns_owner',
       label: gettext('Owner'),
@@ -284,7 +300,8 @@ export class RestoreSaveOptSchema extends BaseUISchema {
       min_version: 180000,
       deps: ['only_schema'],
       disabled: function(state) {
-        return state.only_schema;
+        // A new database needs the schema.
+        return Boolean(obj.fieldOptions.targetMode) || state.only_schema;
       },
     }, {
       id: 'no_statistics',

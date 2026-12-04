@@ -10,6 +10,7 @@
 """Tests for the checks made before restoring into a new database."""
 
 import json
+import os
 import secrets
 from unittest.mock import MagicMock, patch
 
@@ -161,7 +162,7 @@ class ValidatePhaseOneTestCase(BaseTestGenerator):
     @patch(RESTORE + 'does_utility_exist', return_value=None)
     @patch(RESTORE + 'inspect_archive')
     def runTest(self, inspect_mock, exists_mock, open_mock, close_mock):
-        inspect_mock.return_value = ('archive', self.target)
+        inspect_mock.return_value = ('archive', self.target, 'CUSTOM')
         conn = RecordingConn(self.row)
         manager = MagicMock(version=170000, use_ssh_tunnel=0, db='maint_x',
                             connections={})
@@ -191,6 +192,93 @@ class ValidatePhaseOneTestCase(BaseTestGenerator):
             args = plan['args']
             self.assertEqual(conninfo_to_dict(
                 args[args.index('--dbname') + 1])['dbname'], 'maint_x')
+
+
+class CountOtherSessionsTestCase(BaseTestGenerator):
+    """Only client backends block a replace: DROP DATABASE stops
+    autovacuum workers itself."""
+
+    scenarios = [
+        ('Without a tree connection', dict(exclude=None)),
+        ('With a tree connection', dict(exclude=4242)),
+    ]
+
+    def runTest(self):
+        conn = RecordingConn(sessions=3)
+        self.assertEqual(
+            nd.count_other_sessions(conn, OID, self.exclude), 3)
+        sql, params = conn.calls[0]
+        self.assertIn("backend_type = 'client backend'", sql)
+        self.assertIn('pg_catalog.pg_backend_pid()', sql)
+        self.assertEqual(params['oid'], OID)
+        self.assertEqual(params.get('exclude'), self.exclude)
+
+
+FIXTURES = os.path.join(os.path.dirname(__file__), 'plain_fixtures')
+
+
+class PhaseOneFileAndOptionsTestCase(BaseTestGenerator):
+    """Options pg_restore rejects and plain files that change databases
+    are refused before any catalog query, so before any DROP or CREATE."""
+
+    scenarios = [
+        ('Two jobs on a tar archive', dict(
+            inspect=('archive', 'app', 'TAR'), options=dict(no_of_jobs=2),
+            reason='options')),
+        ('Jobs with a single transaction under a new name', dict(
+            inspect=('archive', 'other', 'CUSTOM'),
+            options=dict(no_of_jobs=2, single_transaction=True),
+            reason='options')),
+        ('Data section alone', dict(
+            inspect=('archive', 'app', 'CUSTOM'), options=dict(data=True),
+            reason='options')),
+        ('A plain dump made with CREATE DATABASE and clean', dict(
+            inspect=('plain', None, None), fixture='create_clean.sql',
+            reason='plain_database')),
+        ('A plain pg_dumpall file', dict(
+            inspect=('plain', None, None), fixture='dumpall.sql',
+            reason='plain_database')),
+        ('An ordinary plain dump goes on to the target checks', dict(
+            inspect=('plain', None, None), fixture='plain.sql')),
+    ]
+
+    def runTest(self):
+        fixture = getattr(self, 'fixture', 'plain.sql')
+        fd = os.open(os.path.join(FIXTURES, fixture), os.O_RDONLY)
+        conn = RecordingConn(dict(oid=OID, datistemplate=False))
+        manager = MagicMock(version=170000, use_ssh_tunnel=0, db='postgres',
+                            connections={})
+        server = MagicMock(host='localhost', port=5432, username='postgres')
+        data = dict(file='rel/x.dump', format='custom', database='app',
+                    replace=True, confirmed_oid=OID,
+                    **getattr(self, 'options', {}))
+        try:
+            with patch(RESTORE + 'os.close') as close_mock, \
+                    patch(RESTORE + 'open_utility_file_or_error',
+                          return_value=('/dev/fd/{0}'.format(fd), fd,
+                                        None)), \
+                    patch(RESTORE + 'does_utility_exist',
+                          return_value=None), \
+                    patch(RESTORE + 'inspect_archive',
+                          return_value=self.inspect), \
+                    self.app.test_request_context():
+                error, plan = _validate_new_database_job(
+                    data, '/some/file', server, manager, conn, MagicMock())
+        finally:
+            os.close(fd)
+
+        if hasattr(self, 'reason'):
+            self.assertIsNone(plan)
+            self.assertEqual(error.status_code, 400)
+            result = json.loads(error.data)
+            self.assertEqual(result['data']['reason'], self.reason)
+            self.assertNotIn(FIXTURES, result['errormsg'])
+            self.assertEqual(conn.calls, [])
+            close_mock.assert_called_once_with(fd)
+        else:
+            self.assertIsNone(error)
+            self.assertEqual(plan['data']['format'], 'plain')
+            self.assertEqual(plan['drop_oid'], OID)
 
 
 class InspectUnexpectedErrorTestCase(BaseTestGenerator):
@@ -241,7 +329,7 @@ class NewDatabaseJobEndpointTestCase(BaseTestGenerator):
         target = 'restore_t4_{0}'.format(secrets.token_hex(4))
         if self.kind == 'maintenance':
             target = maintenance
-        inspect_mock.return_value = ('archive', target)
+        inspect_mock.return_value = ('archive', target, 'CUSTOM')
         exists_mock.return_value = \
             'pg_restore is gone' if self.kind == 'utility' else None
         resolve_mock.return_value = '/some/file'
@@ -317,7 +405,7 @@ class NewDatabaseJobExistingTargetTestCase(BaseTestGenerator):
                       return_value=('/some/file', None, None)), \
                 patch(RESTORE + 'does_utility_exist', return_value=None), \
                 patch(RESTORE + 'inspect_archive',
-                      return_value=('archive', self.db_name)), \
+                      return_value=('archive', self.db_name, 'CUSTOM')), \
                 patch(RESTORE + 'drop_target') as drop_mock, \
                 patch(RESTORE + 'BatchProcess') as process_mock:
             process_mock.return_value.id = 1

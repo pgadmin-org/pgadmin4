@@ -100,7 +100,7 @@ class NewDatabasePhaseTwoTestCase(BaseTestGenerator):
     def runTest(self, process_mock, inspect_mock, exists_mock, close_mock):
         events = []
         inspect_mock.return_value = \
-            None, ('archive', self.archive), '/dev/fd/77', 77
+            None, ('archive', self.archive, 'CUSTOM'), '/dev/fd/77', 77
         row = dict(oid=OID, datistemplate=False)
         later_oid = getattr(self, 'later_oid', OID)
         later = dict(oid=later_oid, datistemplate=False) \
@@ -202,6 +202,10 @@ class NewDatabaseRoundTripTestCase(BaseTestGenerator):
             kind='sessions', dump_format='c')),
         ('A plain dump restores into a new database', dict(
             kind='plain', dump_format='p')),
+        ('Two jobs on a tar archive are refused before the drop', dict(
+            kind='tar_jobs', dump_format='t')),
+        ('A plain dump made with CREATE DATABASE is refused', dict(
+            kind='plain_create', dump_format='p', dump_args=['-C', '-c'])),
     ]
 
     def setUp(self):
@@ -239,6 +243,7 @@ class NewDatabaseRoundTripTestCase(BaseTestGenerator):
         self.dump = os.path.join(self.tmpdir, 'rt.dump')
         subprocess.run(
             [os.path.join(bin_dir, 'pg_dump'), '-F', self.dump_format,
+             *getattr(self, 'dump_args', []),
              '-f', self.dump, '--dbname', self._conninfo(self.source)],
             check=True, capture_output=True,
             env={**os.environ, 'PGPASSWORD': self.server['db_password']})
@@ -370,6 +375,27 @@ class NewDatabaseRoundTripTestCase(BaseTestGenerator):
         self._restore(target)
         self.assertEqual(self._run(
             target, 'SELECT x FROM new_marker'), [(1,)])
+
+    def _test_tar_jobs(self):
+        target = self._create_old_target()
+        oid = self._oid(target)
+        status, result = self._post(target, replace=True, confirmed_oid=oid,
+                                    no_of_jobs=2)
+        self.assertEqual(status, 400)
+        self.assertEqual(result['data'], {'reason': 'options'})
+        self.assertEqual(self._oid(target), oid)
+        self.assertEqual(self._tables(target), {'old_marker'})
+
+    def _test_plain_create(self):
+        target = 'rt_plain_c_{0}'.format(self.suffix)
+        self.created.append(target)
+        source_oid = self._oid(self.source)
+        status, result = self._post(target)
+        self.assertEqual(status, 400)
+        self.assertEqual(result['data'], {'reason': 'plain_database'})
+        self.assertNotIn(self.tmpdir, result['errormsg'])
+        self.assertIsNone(self._oid(target))
+        self.assertEqual(self._oid(self.source), source_oid)
 
     def _clean_up(self):
         if self.extra is not None:

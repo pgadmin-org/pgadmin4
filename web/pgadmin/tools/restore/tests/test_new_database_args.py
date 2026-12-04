@@ -87,3 +87,88 @@ class AdjustOptionsTestCase(BaseTestGenerator):
             self.assertNotIn(opt, args)
         conninfo = conninfo_to_dict(args[args.index('--dbname') + 1])
         self.assertEqual(conninfo['dbname'], self.dbname)
+
+
+class CheckOptionsTestCase(BaseTestGenerator):
+    """Options pg_restore would reject, or that restore no schema into the
+    new database, are refused before anything runs."""
+
+    scenarios = [
+        ('Two jobs on a tar archive', dict(
+            archive_format='TAR', options=dict(no_of_jobs=2),
+            refused='tar')),
+        ('Two jobs on a tar archive under its own name', dict(
+            path=nd.PATH_CREATE, archive_format='TAR',
+            options=dict(no_of_jobs='2'), refused='tar')),
+        ('One job on a tar archive', dict(
+            archive_format='TAR', options=dict(no_of_jobs=1),
+            emitted=['--jobs'])),
+        ('Four jobs on a custom archive', dict(
+            options=dict(no_of_jobs=4), emitted=['--jobs'])),
+        ('Four jobs on a directory', dict(
+            archive_format='DIRECTORY', options=dict(no_of_jobs='4'),
+            emitted=['--jobs'])),
+        ('No jobs given', dict(options=dict(no_of_jobs=''))),
+        ('Jobs that are not a whole number', dict(
+            options=dict(no_of_jobs='two'), refused='whole number')),
+        ('Zero jobs', dict(options=dict(no_of_jobs=0),
+                           refused='whole number')),
+        ('Jobs with a single transaction under a new name', dict(
+            options=dict(no_of_jobs=2, single_transaction=True),
+            refused='Single transaction')),
+        ('Jobs with a single transaction under its own name: stripped', dict(
+            path=nd.PATH_CREATE,
+            options=dict(no_of_jobs=2, single_transaction=True),
+            emitted=['--jobs', '--create'],
+            not_emitted=['--single-transaction'])),
+        ('Data section alone', dict(
+            options=dict(data=True), refused='Pre-data')),
+        ('Post-data section alone', dict(
+            options=dict(post_data=True), refused='Pre-data')),
+        ('Data and post-data under its own name', dict(
+            path=nd.PATH_CREATE, options=dict(data=True, post_data=True),
+            refused='Pre-data')),
+        ('Pre-data and data', dict(
+            options=dict(pre_data=True, data=True),
+            emitted=['--section=pre-data', '--section=data'])),
+        ('Only statistics on PostgreSQL 18', dict(
+            version=180000, options=dict(only_statistics=True),
+            refused='Only statistics')),
+        ('Only statistics is not sent before PostgreSQL 18', dict(
+            options=dict(only_statistics=True),
+            not_emitted=['--statistics-only'])),
+        ('Do not save Schema on PostgreSQL 18', dict(
+            version=180000, options=dict(no_schema=True),
+            refused='Schema')),
+        ('Do not save Data is allowed', dict(
+            version=180000, options=dict(no_data=True),
+            emitted=['--no-data'])),
+    ]
+
+    def runTest(self):
+        version = getattr(self, 'version', 170000)
+        data = dict(format='custom', database='target_db', **self.options)
+        adjusted = nd.adjust_options(
+            data, getattr(self, 'path', nd.PATH_PRECREATE), 'postgres')
+
+        with self.app.test_request_context():
+            if hasattr(self, 'refused'):
+                with self.assertRaises(nd.Refusal) as ctx:
+                    nd.check_options(
+                        adjusted, getattr(self, 'archive_format', 'CUSTOM'),
+                        version)
+                self.assertEqual(ctx.exception.reason, 'options')
+                self.assertEqual(ctx.exception.status, 400)
+                self.assertIn(self.refused, ctx.exception.message)
+                return
+            nd.check_options(
+                adjusted, getattr(self, 'archive_format', 'CUSTOM'), version)
+            args = get_restore_util_args(
+                adjusted, MagicMock(version=version, use_ssh_tunnel=0),
+                MagicMock(host='localhost', port=5432, username='postgres'),
+                MagicMock(), MagicMock(), 'f')
+
+        for opt in getattr(self, 'emitted', []):
+            self.assertIn(opt, args)
+        for opt in getattr(self, 'not_emitted', []):
+            self.assertNotIn(opt, args)

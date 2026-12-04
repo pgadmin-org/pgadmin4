@@ -9,12 +9,14 @@
 
 """Unit tests for reading the database name out of a backup."""
 
+import os
 import subprocess
+import tempfile
 from unittest.mock import patch, MagicMock
 
 from pgadmin.tools.restore.new_database import (
-    ARCHIVE, PLAIN, ArchiveInspectionError, parse_list_output,
-    inspect_archive)
+    ARCHIVE, PLAIN, ArchiveInspectionError, Refusal, check_plain_file,
+    parse_list_format, parse_list_output, inspect_archive)
 from pgadmin.utils.route import BaseTestGenerator
 
 HEADER = ';\n; Archive created at 2026-12-03 13:48:35 EST\n'
@@ -56,13 +58,14 @@ class InspectArchiveTestCase(BaseTestGenerator):
 
     scenarios = [
         ('Archive', dict(
-            result=_completed(0, HEADER + ';     dbname: app_prod\n;\n'),
-            expected=(ARCHIVE, 'app_prod'), error=None)),
+            result=_completed(
+                0, HEADER + ';     dbname: app_prod\n;     Format: TAR\n;\n'),
+            expected=(ARCHIVE, 'app_prod', 'TAR'), error=None)),
         ('Plain SQL file', dict(
             result=_completed(
                 1, stderr='pg_restore: error: input file appears to be a '
                           'text format dump. Please use psql.\n'),
-            expected=(PLAIN, None), error=None)),
+            expected=(PLAIN, None, None), error=None)),
         ('Other failure', dict(
             result=_completed(1, stderr='pg_restore: error: bad file\n'),
             expected=None, error='bad file')),
@@ -101,3 +104,70 @@ class InspectForcesCLocaleTestCase(BaseTestGenerator):
         self.assertEqual(args[0], ['pg_restore', '--list', '/dev/fd/5'])
         self.assertEqual(kwargs['env']['LC_ALL'], 'C')
         self.assertEqual(kwargs['pass_fds'], (5,))
+
+
+class ParseListFormatTestCase(BaseTestGenerator):
+    """The archive format is read from the header comments only."""
+
+    scenarios = [
+        ('Custom', dict(
+            text=HEADER + ';     Format: CUSTOM\n;\n' + TOC,
+            expected='CUSTOM')),
+        ('Tar', dict(text=';     Format: TAR\r\n', expected='TAR')),
+        ('No Format line', dict(text=HEADER + ';\n' + TOC, expected=None)),
+    ]
+
+    def runTest(self):
+        self.assertEqual(parse_list_format(self.text), self.expected)
+
+
+FIXTURES = os.path.join(os.path.dirname(__file__), 'plain_fixtures')
+
+
+class CheckPlainFileTestCase(BaseTestGenerator):
+    """A plain file that creates, drops or connects to a database is
+    refused, whether read through a descriptor or by name."""
+
+    scenarios = [
+        ('pg_dump -C', dict(fixture='create.sql', refused=True)),
+        ('pg_dump -C -c', dict(fixture='create_clean.sql', refused=True)),
+        ('pg_dumpall', dict(fixture='dumpall.sql', refused=True)),
+        ('An ordinary plain dump', dict(fixture='plain.sql', refused=False)),
+    ]
+
+    def runTest(self):
+        path = os.path.join(FIXTURES, self.fixture)
+        fd = os.open(path, os.O_RDONLY)
+        try:
+            for utility_file, use_fd in (('/dev/fd/{0}'.format(fd), fd),
+                                         (path, None)):
+                with self.app.test_request_context():
+                    if self.refused:
+                        with self.assertRaises(Refusal) as ctx:
+                            check_plain_file(utility_file, use_fd)
+                        self.assertEqual(ctx.exception.reason,
+                                         'plain_database')
+                        self.assertEqual(ctx.exception.status, 400)
+                        self.assertNotIn(FIXTURES, ctx.exception.message)
+                    else:
+                        self.assertIsNone(
+                            check_plain_file(utility_file, use_fd))
+            # The restore reads the same descriptor from the start.
+            self.assertEqual(os.lseek(fd, 0, os.SEEK_CUR), 0)
+        finally:
+            os.close(fd)
+
+
+class CheckPlainFileUnreadableTestCase(BaseTestGenerator):
+    """A file that cannot be opened by name is refused without its path."""
+
+    scenarios = [('Missing file', dict())]
+
+    def runTest(self):
+        missing = os.path.join(tempfile.mkdtemp(), 'gone.sql')
+        with self.app.test_request_context(), \
+                self.assertRaises(Refusal) as ctx:
+            check_plain_file(missing, None)
+        self.assertEqual(ctx.exception.reason, 'unreadable')
+        self.assertNotIn(missing, ctx.exception.message)
+        os.rmdir(os.path.dirname(missing))

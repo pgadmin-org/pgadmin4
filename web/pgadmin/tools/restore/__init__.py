@@ -32,8 +32,9 @@ import config
 from config import PG_DEFAULT_DRIVER
 from pgadmin.tools.restore.new_database import inspect_archive, \
     ArchiveInspectionError, CatalogQueryError, Refusal, PLAIN, \
-    PATH_PRECREATE, TARGET_MODE_NEW, adjust_options, choose_path, \
-    create_target, drop_target, validate_target
+    PATH_PRECREATE, TARGET_MODE_NEW, adjust_options, check_options, \
+    check_plain_file, choose_path, create_target, drop_target, \
+    validate_target
 from pgadmin.utils.driver.psycopg3.server_manager import DB_STRING
 from pgadmin.utils.constants import SERVER_NOT_FOUND, RESTRICT_COMMAND
 from pgadmin.tools.user_management.PgAdminPermissions import AllPermissionTypes
@@ -604,15 +605,17 @@ def _validate_new_database_job(data, filepath, server, manager, conn,
 
     handed_on = False
     try:
-        fmt, archive_dbname = info
+        fmt, archive_dbname, archive_format = info
         target = data['database']
         path = choose_path(fmt, archive_dbname, target)
         adjusted = adjust_options(data, path, manager.db)
         if fmt == PLAIN:
+            check_plain_file(utility_file, fd)
             adjusted['format'] = 'plain'
             error_msg, utility, args = use_sql_utility(
                 adjusted, manager, server, filepath)
         else:
+            check_options(adjusted, archive_format, manager.version)
             adjusted['format'] = 'directory' if os.path.isdir(filepath) \
                 else 'custom'
             error_msg, utility, args = use_restore_utility(
@@ -632,7 +635,7 @@ def _validate_new_database_job(data, filepath, server, manager, conn,
             exclude_pid=exclude_pid)
     except Refusal as e:
         return make_json_response(
-            status=409, success=0, errormsg=e.message,
+            status=e.status, success=0, errormsg=e.message,
             data={'reason': e.reason, **e.extra}), None
     except CatalogQueryError as e:
         return internal_server_error(errormsg=str(e)), None
@@ -697,7 +700,7 @@ def _new_database_job(data, filepath, server, manager, conn, driver):
             plan['utility_file'], plan['fd'], target)
     except Refusal as e:
         return make_json_response(
-            status=409, success=0, errormsg=e.message,
+            status=e.status, success=0, errormsg=e.message,
             data={'reason': e.reason, **e.extra})
     except Exception as e:
         current_app.logger.exception(e)
