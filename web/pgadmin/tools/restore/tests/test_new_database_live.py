@@ -66,7 +66,7 @@ class NewDatabasePhaseTwoTestCase(BaseTestGenerator):
 
     scenarios = [
         ('Drop fails: its error is returned and nothing else runs', dict(
-            archive=NAME, existing=True, drop=(False, 'drop refused'),
+            archive='other', existing=True, drop=(False, 'drop refused'),
             status=410, text='drop refused', dropped=False,
             creates=False, launches=False)),
         ('Oid changed before the drop: confirm again, drop nothing', dict(
@@ -110,7 +110,7 @@ class NewDatabasePhaseTwoTestCase(BaseTestGenerator):
             drop=getattr(self, 'drop', (True, None)),
             create=getattr(self, 'create', (True, None)))
         manager = MagicMock(version=170000, use_ssh_tunnel=0, db='postgres',
-                            connections={})
+                            connections={}, db_info={OID: {}, 1: {}})
         manager.utility.return_value = '/bin/pg_restore'
         manager.release.side_effect = \
             lambda **kw: events.append(('release', kw)) or False
@@ -133,6 +133,10 @@ class NewDatabasePhaseTwoTestCase(BaseTestGenerator):
         result = json.loads(response.data.decode('utf-8'))
         close_mock.assert_called_once_with(77)
         statements = [e[1] for e in events if e[0] == 'sql']
+        dropped_ok = self.existing and getattr(self, 'drops', True) and \
+            getattr(self, 'drop', (True,))[0]
+        self.assertEqual(OID not in manager.db_info, bool(dropped_ok))
+        self.assertIn(1, manager.db_info)
         drops = [s for s in statements if 'DROP DATABASE' in s]
         creates = [s for s in statements if 'CREATE DATABASE' in s]
 

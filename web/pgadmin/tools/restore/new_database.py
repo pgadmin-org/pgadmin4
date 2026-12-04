@@ -192,6 +192,7 @@ def drop_target(conn, manager, oid, name):
         datname=name, conn=conn))
     if not status:
         raise RuntimeError(res)
+    manager.db_info.pop(oid, None)
 
 
 def create_target(conn, manager, name):
