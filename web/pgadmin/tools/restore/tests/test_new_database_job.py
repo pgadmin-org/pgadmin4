@@ -208,7 +208,10 @@ class CountOtherSessionsTestCase(BaseTestGenerator):
         self.assertEqual(
             nd.count_other_sessions(conn, OID, self.exclude), 3)
         sql, params = conn.calls[0]
-        self.assertIn("backend_type <> 'autovacuum worker'", sql)
+        # Other users' backend_type is NULL to a role without
+        # pg_read_all_stats; they must still count.
+        self.assertIn(
+            "backend_type IS DISTINCT FROM 'autovacuum worker'", sql)
         self.assertNotIn('client backend', sql)
         self.assertIn('pg_catalog.pg_backend_pid()', sql)
         self.assertEqual(params['oid'], OID)

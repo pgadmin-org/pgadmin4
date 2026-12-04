@@ -12,6 +12,7 @@
 import os
 import re
 import subprocess
+import sys
 
 from flask import render_template
 from flask_babel import gettext as _
@@ -132,6 +133,10 @@ def check_options(data, archive_format, version):
     jobs = _job_count(data.get('no_of_jobs'))
     if jobs is None:
         refuse(_('Number of jobs must be a whole number of 1 or more.'))
+    # pg_restore's own limit, on the host pgAdmin runs it on.
+    max_jobs = 64 if sys.platform == 'win32' else 2147483647
+    if jobs > max_jobs:
+        refuse(_('Number of jobs cannot be more than {0}.').format(max_jobs))
     if jobs > 1 and archive_format == 'TAR':
         refuse(_('A tar format backup cannot be restored with more than one '
                  'job. Set Number of jobs to 1 or leave it empty.'))
@@ -226,9 +231,11 @@ def lookup_target(conn, name):
 
 def count_other_sessions(conn, oid, exclude_pid):
     """Count sessions on a database other than ours and exclude_pid."""
-    # DROP DATABASE stops autovacuum workers itself.
+    # DROP DATABASE stops autovacuum workers itself. backend_type is NULL
+    # for other users' sessions without pg_read_all_stats.
     sql = 'SELECT count(*) FROM pg_catalog.pg_stat_activity ' \
-        "WHERE datid = %(oid)s AND backend_type <> 'autovacuum worker' " \
+        'WHERE datid = %(oid)s ' \
+        "AND backend_type IS DISTINCT FROM 'autovacuum worker' " \
         'AND pid <> pg_catalog.pg_backend_pid()'
     params = {'oid': oid}
     if exclude_pid is not None:

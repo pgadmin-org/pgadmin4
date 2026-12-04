@@ -10,7 +10,7 @@
 """Tests for choosing how to restore into a new database, and for the
 options that cannot apply on each path."""
 
-from unittest.mock import MagicMock
+from unittest.mock import MagicMock, patch
 
 from psycopg.conninfo import conninfo_to_dict
 
@@ -113,6 +113,18 @@ class CheckOptionsTestCase(BaseTestGenerator):
             options=dict(no_of_jobs='two'), refused='whole number')),
         ('Zero jobs', dict(options=dict(no_of_jobs=0),
                            refused='whole number')),
+        ('65 jobs where pgAdmin runs on Windows', dict(
+            platform='win32', options=dict(no_of_jobs=65),
+            refused='64')),
+        ('64 jobs where pgAdmin runs on Windows', dict(
+            platform='win32', options=dict(no_of_jobs='64'),
+            emitted=['--jobs'])),
+        ('More jobs than pg_restore accepts elsewhere', dict(
+            platform='linux', options=dict(no_of_jobs=2147483648),
+            refused='2147483647')),
+        ('65 jobs elsewhere', dict(
+            platform='darwin', options=dict(no_of_jobs=65),
+            emitted=['--jobs'])),
         ('Jobs with a single transaction under a new name', dict(
             options=dict(no_of_jobs=2, single_transaction=True),
             refused='Single transaction')),
@@ -146,6 +158,11 @@ class CheckOptionsTestCase(BaseTestGenerator):
     ]
 
     def runTest(self):
+        with patch.object(nd.sys, 'platform',
+                          getattr(self, 'platform', 'linux')):
+            self._run()
+
+    def _run(self):
         version = getattr(self, 'version', 170000)
         data = dict(format='custom', database='target_db', **self.options)
         adjusted = nd.adjust_options(
