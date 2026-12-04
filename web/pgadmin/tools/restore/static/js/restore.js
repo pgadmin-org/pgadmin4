@@ -10,7 +10,7 @@
 import { getNodeListByName } from '../../../../browser/static/js/node_ajax';
 import getApiInstance from 'sources/api_instance';
 import {retrieveAncestorOfTypeServer} from 'sources/tree/tree_utils';
-import RestoreSchema, {getRestoreSaveOptSchema, getRestoreDisableOptionSchema, getRestoreMiscellaneousSchema, getRestoreTypeObjSchema, getRestoreSectionSchema} from './restore.ui';
+import RestoreSchema, {getRestoreSaveOptSchema, getRestoreDisableOptionSchema, getRestoreMiscellaneousSchema, getRestoreTypeObjSchema, getRestoreSectionSchema, confirmReplaceOnSaveError, refreshWhenJobEnds, TARGET_MODE_NEW_DATABASE} from './restore.ui';
 import pgAdmin from 'sources/pgadmin';
 import { AllPermissionTypes } from '../../../../browser/static/js/constants';
 
@@ -34,6 +34,11 @@ define('tools.restore', [
 
       this.initialized = true;
 
+      const toolsMenuNodes = [
+        ...menuUtils.restoreSupportedNodes,
+        ...menuUtils.restoreNewDatabaseNodes,
+      ];
+
       // Define the nodes on which the menus to be appear
       let menus = [{
         name: 'restore_object',
@@ -45,7 +50,7 @@ define('tools.restore', [
         icon: 'fa fa-upload',
         below: true,
         enable: supportedNodes.enabled.bind(
-          null, pgBrowser.tree, menuUtils.restoreSupportedNodes
+          null, pgBrowser.tree, toolsMenuNodes
         ),
         data: {
           data_disabled: gettext('Please select any schema or table from the object explorer to Restore data.'),
@@ -69,29 +74,58 @@ define('tools.restore', [
         });
       }
 
+      menus.push({
+        name: 'restore_coll_database',
+        node: 'coll-database',
+        module: this,
+        applies: ['context'],
+        callback: 'restoreObjects',
+        priority: 2,
+        label: gettext('Restore...'),
+        enable: supportedNodes.enabled.bind(
+          null, pgBrowser.tree, menuUtils.restoreNewDatabaseNodes
+        ),
+        permission: AllPermissionTypes.TOOLS_RESTORE,
+      });
+
       pgBrowser.add_menus(menus);
       return this;
     },
-    getUISchema: function(treeItem) {
+    getUISchema: function(treeItem, targetMode, sid) {
       let treeNodeInfo = pgBrowser.tree.getTreeNodeHierarchy(treeItem);
       const selectedNode = pgBrowser.tree.selected();
       let itemNodeData = pgBrowser.tree.findNodeByDomElement(selectedNode).getData();
 
       return new RestoreSchema(
         ()=>getRestoreSectionSchema({selectedNodeType: itemNodeData._type}),
-        ()=>getRestoreTypeObjSchema({selectedNodeType: itemNodeData._type}),
+        ()=>getRestoreTypeObjSchema({selectedNodeType: itemNodeData._type, targetMode}),
         ()=>getRestoreSaveOptSchema({nodeInfo: treeNodeInfo}),
         ()=>getRestoreDisableOptionSchema({nodeInfo: treeNodeInfo}),
         ()=>getRestoreMiscellaneousSchema({nodeInfo: treeNodeInfo}),
         {
           role: ()=>getNodeListByName('role', treeNodeInfo, itemNodeData),
           nodeType: itemNodeData._type,
+          targetMode,
+          archiveInfo: targetMode ? (file)=>this.archiveInfo(sid, file) : null,
         },
         treeNodeInfo,
         pgBrowser
       );
     },
-    setExtraParameters: function(treeInfo, nodeData) {
+    archiveInfo: function(sid, file) {
+      return getApiInstance().post(
+        url_for('restore.archive_info', {'sid': sid}), {file}
+      ).then((res)=>{
+        if(!res.data.success) {
+          throw new Error(res.data.errormsg);
+        }
+        return res.data.data;
+      });
+    },
+    setExtraParameters: function(treeInfo, nodeData, targetMode) {
+      if(targetMode) {
+        return {target_mode: targetMode, save_btn_icon: 'upload'};
+      }
       let extraData = {};
       extraData['database'] = treeInfo.database._label;
 
@@ -114,12 +148,30 @@ define('tools.restore', [
         'sid': id,
       });
     },
+    /* As UtilityView's default onSave, then refresh Databases once the job
+     * ends so the restored database appears. */
+    startNewDatabaseJob: function(res, collItem) {
+      if(res.errormsg) {
+        pgAdmin.Browser.notifier.alertText(gettext('Error'), gettext(res.errormsg));
+        return;
+      }
+      if(!res.data?.job_id) {
+        return;
+      }
+      const bgProcessManager = pgAdmin.Browser.BgProcessManager;
+      bgProcessManager.startProcess(res.data.job_id, res.data.desc);
+      refreshWhenJobEnds(bgProcessManager, res.data.job_id, ()=>{
+        pgBrowser.Events.trigger('pgadmin:browser:tree:refresh', collItem);
+      });
+    },
     restoreObjects: function(_action, treeItem) {
       let that = this,
         tree = pgBrowser.tree,
         i = treeItem || tree.selected(),
         data = i ? tree.itemData(i) : undefined,
-        treeNodeInfo = pgBrowser.tree.getTreeNodeHierarchy(treeItem);
+        treeNodeInfo = pgBrowser.tree.getTreeNodeHierarchy(treeItem),
+        targetMode = menuUtils.restoreNewDatabaseNodes.includes(data?._type) ?
+          TARGET_MODE_NEW_DATABASE : undefined;
 
       const serverInformation = retrieveAncestorOfTypeServer(pgBrowser, treeItem, gettext('Restore Error')),
         sid = serverInformation._type == 'database' ? serverInformation._pid : serverInformation._id,
@@ -138,21 +190,33 @@ define('tools.restore', [
           return;
         }
 
-        let schema = that.getUISchema(treeItem);
+        let schema = that.getUISchema(treeItem, targetMode, sid);
         let urlShortcut = 'restore.create_job',
           urlBase =  url_for(urlShortcut, {
             'sid': sid,
           }),
-          extraData = that.setExtraParameters(treeNodeInfo, data);
+          extraData = that.setExtraParameters(treeNodeInfo, data, targetMode);
 
         let sqlHelpUrl = 'backup.html',
           helpUrl = url_for('help.static', {
             'filename': 'restore_dialog.html',
           });
 
+        let title = gettext(`Restore (${pgBrowser.Nodes[data._type].label}: ${data.label})`),
+          targetProps = {};
+        if(targetMode) {
+          title = gettext('Restore to New Database (Server: %s)', treeNodeInfo.server.label);
+          targetProps = {
+            onSaveError: confirmReplaceOnSaveError(
+              pgAdmin.Browser.notifier, treeNodeInfo.server.label),
+            onSave: (res)=>that.startNewDatabaseJob(res, i),
+          };
+        }
+
         pgAdmin.Browser.Events.trigger('pgadmin:utility:show', treeItem,
-          gettext(`Restore (${pgBrowser.Nodes[data._type].label}: ${data.label})`),{
-            schema, extraData, urlBase, sqlHelpUrl, helpUrl, saveBtnName: gettext('Restore')
+          title, {
+            schema, extraData, urlBase, sqlHelpUrl, helpUrl, saveBtnName: gettext('Restore'),
+            ...targetProps,
           }, pgAdmin.Browser.stdW.md
         );
       }).catch(()=>{
