@@ -15,7 +15,7 @@ import time
 from flask import url_for, session, Response, render_template, current_app, \
     flash
 from flask_babel import gettext as _
-from flask_login import current_user
+from flask_login import current_user, login_required
 from flask_security import send_mail
 
 import config
@@ -52,7 +52,8 @@ def __generate_otp() -> str:
     return str(res).zfill(6)
 
 
-def _send_code_to_email(_email: str = None) -> (bool, int, str):
+def _send_code_to_email(_email: str = None, codes: dict = None) \
+        -> (bool, int, str):
     """
     Send the code to the email address, provided in the argument or to the
     email address of the current user, provided during the registration.
@@ -60,6 +61,10 @@ def _send_code_to_email(_email: str = None) -> (bool, int, str):
     Args:
         _email (str, optional): Email Address, where to send the OTP code.
                                 Defaults to None.
+        codes (dict, optional): The store to record the sent code in. The
+                                validation store is used by default; the
+                                registration path passes its own, separate
+                                store so the code can never pass validation.
 
     Returns:
         (bool, int, str): Returns a set as (failed?, HTTP Code, message string)
@@ -67,6 +72,9 @@ def _send_code_to_email(_email: str = None) -> (bool, int, str):
                           message for the user, else it contains the success
                           message for the user to consume.
     """
+
+    if codes is None:
+        codes = _email_codes
 
     if not current_user.is_authenticated:
         return False, 401, _("Not accessible")
@@ -83,8 +91,11 @@ def _send_code_to_email(_email: str = None) -> (bool, int, str):
         )
 
     try:
-        session["mfa_email_code"] = __generate_otp()
-        _remember_email_code(session.sid, session["mfa_email_code"])
+        # The code is held only in the server-side store, not in the
+        # session, so it cannot leak through the session and is scoped to
+        # the store it was sent for.
+        code = __generate_otp()
+        _remember_email_code(session.sid, code, codes)
         subject = getattr(config, 'MFA_EMAIL_SUBJECT', None)
 
         if subject is None:
@@ -95,7 +106,7 @@ def _send_code_to_email(_email: str = None) -> (bool, int, str):
             _email,
             "send_email_otp",
             user=current_user,
-            code=session["mfa_email_code"]
+            code=code
         )
     except OSError as ose:
         current_app.logger.exception(ose)
@@ -152,9 +163,15 @@ def _mask_email(_email: str) -> str:
         '.'.join(domain_back_list)
 
 
+@login_required
 def send_email_code() -> Response:
     """
     Send the code to the users' email address, stored during the registration.
+
+    The route is reached during validation, before the second factor has
+    been passed, so it needs a login check (not the MFA-aware one) rather
+    than running for anyone: without it an unauthenticated request could
+    make pgAdmin send email to a user's address.
 
     Raises:
         ValidationException: Raise this exception when user is not registered
@@ -211,12 +228,21 @@ _DEFAULT_EMAIL_CODE_MAX_ATTEMPTS = 5
 # within the process, which is sufficient as pgAdmin runs as one process.
 # Entries are removed on success, on too many failures, when a new code is
 # sent, and once older than _EMAIL_CODE_LIFETIME seconds.
+# Validation codes: the codes that /mfa/validate accepts to pass the second
+# factor, keyed by session id.
 _email_codes = {}
+# Registration codes are kept in a separate store that /mfa/validate never
+# reads. The registration "send code" step can mail a code to an address
+# the user has just typed, so if it shared the validation store a session
+# that had passed only the password could send a code to its own address
+# and use it to pass the second factor.
+_registration_email_codes = {}
 _email_codes_lock = threading.Lock()
 _EMAIL_CODE_LIFETIME = 60 * 60
 
 
-def _remember_email_code(sid: str, code: str) -> None:
+def _remember_email_code(sid: str, code: str, codes: dict = _email_codes) \
+        -> None:
     """
     Record the code sent to the user as the only valid code for the
     session, with no failed attempts, and discard any expired entries.
@@ -224,40 +250,73 @@ def _remember_email_code(sid: str, code: str) -> None:
     Args:
         sid (str): Session id
         code (str): The code sent to the user
+        codes (dict): The store to record it in (validation by default)
     """
     now = time.time()
     with _email_codes_lock:
-        for key in [k for k, v in _email_codes.items()
+        for key in [k for k, v in codes.items()
                     if now - v['sent'] > _EMAIL_CODE_LIFETIME]:
-            del _email_codes[key]
-        _email_codes[sid] = dict(code=code, attempts=0, sent=now)
+            del codes[key]
+        codes[sid] = dict(code=code, attempts=0, sent=now)
 
 
-def _forget_email_code(sid: str) -> None:
+def _forget_email_code(sid: str, codes: dict = _email_codes) -> None:
     """
     Discard the valid code for the session, if any.
 
     Args:
         sid (str): Session id
+        codes (dict): The store to discard it from (validation by default)
     """
     with _email_codes_lock:
-        _email_codes.pop(sid, None)
+        codes.pop(sid, None)
 
 
-def _has_email_code(sid: str) -> bool:
+def _has_email_code(sid: str, codes: dict = _email_codes) -> bool:
     """
     Check whether the session has a code that can still be entered.
 
     Args:
         sid (str): Session id
+        codes (dict): The store to check (validation by default)
 
     Returns:
         bool: True if a valid code exists for the session
     """
     with _email_codes_lock:
-        entry = _email_codes.get(sid, None)
+        entry = codes.get(sid, None)
         return entry is not None and \
             time.time() - entry['sent'] <= _EMAIL_CODE_LIFETIME
+
+
+def _email_code_matches(sid: str, code: str, codes: dict) -> bool:
+    """
+    Constant-time check of a submitted code against the one stored for the
+    session, consuming it (and any expired entry) on a match. Used for the
+    registration store, which validate() must never read.
+
+    Args:
+        sid (str): Session id
+        code (str): The code the user submitted
+        codes (dict): The store to check against
+
+    Returns:
+        bool: True if the submitted code matches the stored one
+    """
+    now = time.time()
+    with _email_codes_lock:
+        entry = codes.get(sid, None)
+        if entry is not None and now - entry['sent'] > _EMAIL_CODE_LIFETIME:
+            del codes[sid]
+            entry = None
+        if entry is None:
+            return False
+        # compare_digest() rejects non-ASCII str, so compare UTF-8 bytes.
+        if isinstance(code, str) and hmac.compare_digest(
+                code.encode('utf-8'), entry['code'].encode('utf-8')):
+            del codes[sid]
+            return True
+        return False
 
 
 def _email_code_max_attempts() -> int:
@@ -311,7 +370,6 @@ class EmailAuthentication(BaseMFAuth):
                 entry = None
 
             if entry is None:
-                session.pop("mfa_email_code", None)
                 raise ValidationException(_("Invalid code"))
 
             # Compare in constant time; compare_digest() rejects non-ASCII
@@ -320,7 +378,6 @@ class EmailAuthentication(BaseMFAuth):
                     hmac.compare_digest(code.encode('utf-8'),
                                         entry['code'].encode('utf-8')):
                 del _email_codes[sid]
-                session.pop("mfa_email_code", None)
                 session.pop(_EMAIL_CODE_RETRY, None)
                 return
 
@@ -330,7 +387,6 @@ class EmailAuthentication(BaseMFAuth):
             entry['attempts'] += 1
             if entry['attempts'] >= _email_code_max_attempts():
                 del _email_codes[sid]
-                session.pop("mfa_email_code", None)
                 raise ValidationException(_(
                     "Invalid code. Too many failed attempts; please request "
                     "a new code."
@@ -350,14 +406,12 @@ class EmailAuthentication(BaseMFAuth):
         # After a failed attempt, the code already sent remains valid, so
         # let the user enter it again rather than forcing a new one.
         if session.pop(_EMAIL_CODE_RETRY, False) is True and \
-                session.get("mfa_email_code", None) is not None and \
                 _has_email_code(session.sid):
             options, found = fetch_auth_option(EMAIL_AUTH_METHOD)
             if found is True and options:
                 view['sent_message'] = _code_sent_message(options)
                 return view
 
-        session.pop("mfa_email_code", None)
         _forget_email_code(session.sid)
         return view
 
@@ -380,8 +434,10 @@ class EmailAuthentication(BaseMFAuth):
     def _registration_view_after_code_sent(self, _form_data):
 
         session['mfa_email_id'] = _form_data.get('send_to', None)
+        # Send through the registration store, which /mfa/validate never
+        # reads, so this code can only complete registration.
         success, http_code, message = _send_code_to_email(
-            session['mfa_email_id']
+            session['mfa_email_id'], _registration_email_codes
         )
 
         if success is False:
@@ -404,16 +460,16 @@ class EmailAuthentication(BaseMFAuth):
 
             code = _form_data.get('code', 'unknown')
 
-            if code is not None and \
-                    code == session.get("mfa_email_code", None) and \
-                    session.get("mfa_email_id", None) is not None:
+            # Match against the registration store only; a code accepted
+            # here must never be one that /mfa/validate would take.
+            if session.get("mfa_email_id", None) is not None and \
+                    _email_code_matches(
+                        session.sid, code, _registration_email_codes):
                 mfa_add(EMAIL_AUTH_METHOD, session['mfa_email_id'])
 
                 flash(_(
                     "Email Authentication registered successfully."
                 ), MessageType.SUCCESS)
-
-                session.pop('mfa_email_code', None)
 
                 return None
 

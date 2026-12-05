@@ -18,11 +18,12 @@ from flask_babel import gettext as _
 from flask_login import current_user, login_required
 from flask_login.utils import login_url
 
-from pgadmin.utils.csrf import pgCSRFProtect
 from pgadmin.utils.ajax import bad_request
+from pgadmin.utils.csrf import pgCSRFProtect
 from .utils import user_supported_mfa_methods, mfa_user_registered, \
     mfa_suppored_methods, ValidationException, mfa_delete, is_mfa_enabled, \
-    is_mfa_session_authenticated, user_unavailable_mfa_methods
+    is_mfa_session_authenticated, user_unavailable_mfa_methods, \
+    user_has_registered_mfa_method
 from pgadmin.utils.constants import MessageType
 
 
@@ -112,6 +113,13 @@ def validate_view() -> Response:
                   otherwise - a view with listing down all the supported auth
                   methods, and it's supporting views.
     """
+
+    # The view is exempt from the automatic CSRF check because pgAdmin
+    # checks GET requests too, and a browser can't add the token header when
+    # it is redirected here after the login. The POST that submits the code
+    # carries the token in the form, so check it here.
+    if request.method == 'POST':
+        pgCSRFProtect.protect()
 
     # Load at runtime to avoid circular dependency
     from pgadmin.authenticate import get_logout_url
@@ -371,6 +379,13 @@ def registration_view() -> Response:
         Response: A response object with list of auth methods, a registration
                   view, or redirect to 'next' url
     """
+    # Exempt from the automatic CSRF check for the same reason as
+    # validate_view: opening the page is a plain navigation that can't carry
+    # the token header. The POSTs that change the methods carry it in the
+    # form, so check it before anything is done.
+    if request.method == 'POST':
+        pgCSRFProtect.protect()
+
     next_url = request.args.get("next", None)
 
     # The 'next' value is rendered into the registration page as a hidden
@@ -390,6 +405,29 @@ def registration_view() -> Response:
 
     mfa_auths = mfa_suppored_methods()
     mfa_list = list()
+
+    # Seeing or changing the registered methods needs the second factor
+    # too, or a session that knows only the password could remove the
+    # methods (and with them the second factor), or add one of its own. A
+    # user with no registered method yet is let through, so that they can
+    # register one when MFA_FORCE_REGISTRATION sends them here.
+    #
+    # This checks the stored methods directly and fails closed: a method
+    # that is registered but unavailable right now (e.g. email while email
+    # is off) still protects the account, so mfa_auths (available methods
+    # only) must not be used for this test.
+    if is_mfa_enabled() is True and \
+            is_mfa_session_authenticated() is False and \
+            user_has_registered_mfa_method():
+        if request.method == 'POST':
+            next_url = request.form.get('next', None)
+        if next_url is None or next_url == 'internal' or \
+                not _is_safe_redirect_url(next_url):
+            next_url = url_for(_INDEX_URL)
+        flash(_("Complete the authentication process first. If none of your "
+                "methods is available, contact your administrator."),
+              MessageType.ERROR)
+        return redirect(login_url("mfa.validate", next_url=next_url))
 
     if request.method == 'POST':
         next_url, response, mfa_auths = \
@@ -417,11 +455,6 @@ def registration_view() -> Response:
                 "Can't access this page, when multi factor authentication is "
                 "disabled."
             )
-        elif is_mfa_session_authenticated() is False and \
-                found_one_mfa is True:
-            flash(_("Complete the authentication process first"),
-                  MessageType.ERROR)
-            return redirect(login_url("mfa.validate", next_url=next_url))
         elif found_one_mfa is False:
             _flash_unavailable_mfa_methods(len(mfa_list) > 0)
 

@@ -137,6 +137,11 @@ def _setup_mfa_app_with_routes(test):
     config.SERVER_MODE = True
     try:
         setup_mfa_app(test)
+        # The dummy app has no CSRF setup. The views check the token on POST
+        # with pgCSRFProtect.protect(), which reads this setting; an empty
+        # list turns the check off here. CSRF itself is covered against the
+        # real app by test_mfa_routes_guard.
+        test.app.config['WTF_CSRF_METHODS'] = []
     finally:
         config.SERVER_MODE = prior_server_mode
 
@@ -298,9 +303,15 @@ def check_register_view_post_rejects_unsafe_next(test):
             mock_user_mfa.query.filter_by.return_value \
                 .all.return_value = [MockUserMFA(1, "dummy", "")]
 
+            # The second factor must already be passed, otherwise the gate
+            # added for the method-change fix redirects every POST to
+            # /mfa/validate before the 'Continue' redirect this test covers.
             with patch(
                 __MFA_PACKAGE + ".views.current_user",
                 new=_mock_authenticated_user()
+            ), patch(
+                __MFA_PACKAGE + ".utils.session",
+                new={'mfa_authenticated': True}
             ):
                 for target in _UNSAFE_NEXT_TARGETS:
                     response = test.tester.post(
@@ -340,6 +351,166 @@ def check_register_view_get_drops_unsafe_next(test):
             rendered.clear()
             test.tester.get("/mfa/register?next=" + quote(target, safe=""))
             test.assertEqual(rendered, [target], repr(target))
+
+
+def _post_to_register_view(test, form, registered, mfa_authenticated,
+                           stored_method="dummy"):
+    """POST *form* to /mfa/register for a user who has *stored_method*
+    registered or not, from a session that has passed the second factor or
+    not. Returns the response and the mocked mfa_delete(). The dummy app
+    has no Babel, so the messages are not translated.
+    """
+    user_mfa_test_data = [
+        MockUserMFA(1, stored_method, "")
+    ] if registered else []
+
+    mock_user = MagicMock()
+    mock_user.is_authenticated = True
+    mock_user.id = 1
+
+    with patch(__MFA_PACKAGE + ".utils.current_user", new=mock_user), \
+            patch(__MFA_PACKAGE + ".views.current_user", new=mock_user), \
+            patch(__MFA_PACKAGE + ".utils.UserMFA") as mock_user_mfa, \
+            patch(__MFA_PACKAGE + ".utils.session",
+                  new={'mfa_authenticated': mfa_authenticated}), \
+            patch(__MFA_PACKAGE + ".views._", new=lambda msg: msg), \
+            patch(__MFA_PACKAGE + ".views.mfa_delete",
+                  return_value=True) as mock_mfa_delete:
+        mock_user_mfa.query.filter_by.return_value \
+            .all.return_value = user_mfa_test_data
+
+        response = test.tester.post(
+            "/mfa/register", data=form, follow_redirects=False
+        )
+
+    return response, mock_mfa_delete
+
+
+def check_register_post_requires_second_factor(test):
+    """A session that has passed the password but not the second factor
+    must not be able to remove (or replace) a registered method, as removing
+    the last one would let it skip the second factor altogether.
+    """
+    for form in (
+        {'dummy': 'DELETE'},
+        {'dummy': 'SETUP'},
+        {'continue': 'Continue', 'next': '/tools'},
+    ):
+        response, mock_mfa_delete = _post_to_register_view(
+            test, form, registered=True, mfa_authenticated=False
+        )
+
+        test.assertEqual(response.status_code, 302, form)
+        test.assertIn(
+            "/mfa/validate", response.headers.get("Location", ""), form
+        )
+        mock_mfa_delete.assert_not_called()
+
+    # The 'next' page from the form is kept for after the validation.
+    test.assertIn("tools", response.headers.get("Location", ""))
+
+
+def check_register_post_after_second_factor(test):
+    """Once the second factor has been passed, a registered method can be
+    removed."""
+    response, mock_mfa_delete = _post_to_register_view(
+        test, {'dummy': 'DELETE'}, registered=True, mfa_authenticated=True
+    )
+
+    test.assertEqual(response.status_code, 200)
+    mock_mfa_delete.assert_called_once_with('dummy')
+
+
+def check_register_post_with_only_unsupported_method(test):
+    """A user whose only stored method is no longer in MFA_SUPPORTED_METHODS
+    has no usable second factor, so they must be able to register a
+    supported one rather than being sent to /mfa/validate for good."""
+    response, mock_mfa_delete = _post_to_register_view(
+        test, {'dummy': 'SETUP'}, registered=True, mfa_authenticated=False,
+        stored_method="no-longer-supported"
+    )
+
+    test.assertEqual(response.status_code, 200)
+    test.assertIn(b"Registration", response.data)
+    mock_mfa_delete.assert_not_called()
+
+
+def check_register_post_without_registered_method(test):
+    """A user with no registered method must be able to register one
+    before passing the second factor, which is what MFA_FORCE_REGISTRATION
+    relies on."""
+    response, mock_mfa_delete = _post_to_register_view(
+        test, {'dummy': 'SETUP'}, registered=False, mfa_authenticated=False
+    )
+
+    test.assertEqual(response.status_code, 200)
+    test.assertIn(b"Registration", response.data)
+    mock_mfa_delete.assert_not_called()
+
+
+def check_register_fails_closed_on_unavailable_method(test):
+    """A method that is registered but unavailable right now (e.g. email
+    while email is off) still protects the account. A password-only session
+    must be redirected to validate even though the available-methods view
+    lists no registered method, or it could remove that method and skip the
+    second factor. This is the fail-closed fix.
+    """
+    mock_user = MagicMock()
+    mock_user.is_authenticated = True
+    mock_user.id = 1
+
+    with patch(__MFA_PACKAGE + ".utils.current_user", new=mock_user), \
+            patch(__MFA_PACKAGE + ".views.current_user", new=mock_user), \
+            patch(__MFA_PACKAGE + ".utils.UserMFA") as mock_user_mfa, \
+            patch(__MFA_PACKAGE + ".utils.MultiFactorAuthRegistry") \
+            as mock_registry, \
+            patch(__MFA_PACKAGE + ".utils.session",
+                  new={'mfa_authenticated': False}), \
+            patch(__MFA_PACKAGE + ".views._", new=lambda msg: msg):
+        # The user has a stored 'email' method, and 'email' is still a
+        # supported method, but it is unavailable right now (mail is off).
+        # The old gate used the available-only view and let the request
+        # through; the fail-closed gate must not.
+        mock_user_mfa.query.filter_by.return_value.all.return_value = [
+            MockUserMFA(1, "email", "")]
+        unavailable_email = MagicMock()
+        unavailable_email.name = "email"
+        unavailable_email.is_available = False
+        mock_registry.get.return_value = unavailable_email
+        # mfa_enabled() checks that the configured methods are registered.
+        mock_registry._registry = {m: None for m in
+                                   config.MFA_SUPPORTED_METHODS}
+
+        response = test.tester.post(
+            "/mfa/register", data={'email': 'SETUP'},
+            follow_redirects=False)
+
+    test.assertEqual(response.status_code, 302)
+    test.assertIn("/mfa/validate", response.headers.get("Location", ""))
+
+
+def check_register_get_requires_second_factor(test):
+    """The gate applies to GET too: a password-only session must not even
+    see the registered methods, or it learns which ones to attack. Making
+    the route POST-only would miss this."""
+    mock_user = MagicMock()
+    mock_user.is_authenticated = True
+    mock_user.id = 1
+
+    with patch(__MFA_PACKAGE + ".utils.current_user", new=mock_user), \
+            patch(__MFA_PACKAGE + ".views.current_user", new=mock_user), \
+            patch(__MFA_PACKAGE + ".utils.UserMFA") as mock_user_mfa, \
+            patch(__MFA_PACKAGE + ".utils.session",
+                  new={'mfa_authenticated': False}), \
+            patch(__MFA_PACKAGE + ".views._", new=lambda msg: msg):
+        mock_user_mfa.query.filter_by.return_value.all.return_value = [
+            MockUserMFA(1, "dummy", "")]
+
+        response = test.tester.get(
+            "/mfa/register", follow_redirects=False)
+
+    test.assertEqual(response.status_code, 302)
+    test.assertIn("/mfa/validate", response.headers.get("Location", ""))
 
 
 validation_view_scenarios = [
@@ -384,5 +555,41 @@ validation_view_scenarios = [
         "/mfa/register GET must not render an unsafe 'next'",
         dict(start=_setup_mfa_app_with_routes,
              check=check_register_view_get_drops_unsafe_next),
+    ),
+    (
+        "/mfa/register POST must not change the registered methods before "
+        "the second factor is passed",
+        dict(start=_setup_mfa_app_with_routes,
+             check=check_register_post_requires_second_factor),
+    ),
+    (
+        "/mfa/register POST can remove a method after the second factor is "
+        "passed",
+        dict(start=_setup_mfa_app_with_routes,
+             check=check_register_post_after_second_factor),
+    ),
+    (
+        "/mfa/register POST can register a method when the only stored one "
+        "is no longer supported",
+        dict(start=_setup_mfa_app_with_routes,
+             check=check_register_post_with_only_unsupported_method),
+    ),
+    (
+        "/mfa/register POST can register the first method before the "
+        "second factor is passed",
+        dict(start=_setup_mfa_app_with_routes,
+             check=check_register_post_without_registered_method),
+    ),
+    (
+        "/mfa/register fails closed when the only registered method is "
+        "unavailable right now",
+        dict(start=_setup_mfa_app_with_routes,
+             check=check_register_fails_closed_on_unavailable_method),
+    ),
+    (
+        "/mfa/register GET also requires the second factor for a registered "
+        "user",
+        dict(start=_setup_mfa_app_with_routes,
+             check=check_register_get_requires_second_factor),
     ),
 ]

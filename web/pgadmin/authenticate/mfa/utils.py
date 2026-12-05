@@ -151,6 +151,36 @@ def user_unavailable_mfa_methods() -> list:
     return res
 
 
+def user_has_registered_mfa_method() -> bool:
+    """
+    Returns True if the current user has registered for a method that is
+    still in MFA_SUPPORTED_METHODS, whether or not it can be used at present
+    (e.g. email registered while email is turned off).
+
+    This is the fail-closed check for the method-change gate: a method that
+    is unavailable right now (email with mail off) still protects the
+    account, so it keeps counting. But a method that has been dropped from
+    MFA_SUPPORTED_METHODS altogether must NOT count -- the user can no longer
+    use it or validate with it, so counting it would send every visit to
+    /mfa/validate (which does not offer it either) and lock the user out for
+    good. Such a stored row is treated as no method, so the user can register
+    a currently-supported one.
+
+    Returns:
+        bool: Has the current user registered for a still-supported MFA
+              method?
+    """
+    supported_names = set()
+    for auth_method in config.MFA_SUPPORTED_METHODS:
+        supported_names.add(MultiFactorAuthRegistry.get(auth_method).name)
+
+    return any(
+        auth.mfa_auth in supported_names
+        for auth in
+        UserMFA.query.filter_by(user_id=current_user.id).all()
+    )
+
+
 def is_mfa_session_authenticated() -> bool:
     """
     Checks if this session is authenticated, or not.

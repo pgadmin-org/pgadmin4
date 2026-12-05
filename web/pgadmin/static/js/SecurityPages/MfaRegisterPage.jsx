@@ -74,10 +74,11 @@ AuthenticatorRegisterView.propTypes = {
   mfaView: PropTypes.object,
 };
 
-export default function MfaRegisterPage({actionUrl, mfaList, nextUrl, mfaView, ...props}) {
+export default function MfaRegisterPage({actionUrl, mfaList, nextUrl, mfaView, csrfToken, ...props}) {
   return (
     <BasePage title={gettext('Authentication Registration')} pageImage={<LoginImage style={{height: '100%', width: '100%'}} />} {...props}>
       <form style={{display:'flex', gap:'15px', flexDirection:'column', minHeight: 0}} action={actionUrl} method="POST">
+        <input name="csrf_token" defaultValue={csrfToken} hidden/>
         {mfaView ? <>
           {mfaView.auth_method == 'email' && <EmailRegisterView mfaView={mfaView} />}
           {mfaView.auth_method == 'authenticator' && <AuthenticatorRegisterView mfaView={mfaView} />}
@@ -114,5 +115,6 @@ MfaRegisterPage.propTypes = {
   actionUrl: PropTypes.string,
   mfaList: PropTypes.arrayOf(PropTypes.object),
   nextUrl: PropTypes.string,
-  mfaView: PropTypes.object
+  mfaView: PropTypes.object,
+  csrfToken: PropTypes.string,
 };

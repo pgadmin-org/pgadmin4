@@ -128,6 +128,26 @@ describe('MfaRegisterPage', ()=>{
     expect(ctrl.container.querySelectorAll('button[value="SETUP"]').length).toBe(0);
   });
 
+  it('includes the CSRF token in the form', ()=>{
+    const ctrl = ctrlMount({
+      actionUrl: '/mfa/register',
+      mfaList: [{
+        label: 'Email',
+        icon: '',
+        registered: true,
+      }],
+      nextUrl: '',
+      mfaView: null,
+      csrfToken: 'some-token',
+    });
+    // The register form is CSRF-protected, so it must carry the token;
+    // without it the POST would be rejected.
+    const csrfInput =
+      ctrl.container.querySelector('input[name="csrf_token"]');
+    expect(csrfInput).not.toBeNull();
+    expect(csrfInput.value).toBe('some-token');
+  });
+
   it('authenticator view register', ()=>{
     const ctrl = ctrlMount({
       actionUrl: '/mfa/register',

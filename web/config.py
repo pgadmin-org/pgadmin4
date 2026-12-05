@@ -1092,11 +1092,13 @@ MFA_FORCE_REGISTRATION = False
 MFA_SUPPORTED_METHODS = ["email", "authenticator"]
 
 # NOTE: Please set the 'Mail server settings' to use 'email' as two-factor
-#       authentication method. When email is turned off, a user registered
-#       only for 'email' must set up another method at their next login.
-#       That applies only whilst 'email' is in MFA_SUPPORTED_METHODS: if it
-#       is removed from the list, such a user is not asked for a second
-#       factor unless MFA_FORCE_REGISTRATION is True.
+#       authentication method. When email is turned off while 'email' is
+#       still in MFA_SUPPORTED_METHODS, a user registered only for 'email'
+#       keeps MFA enforced and can neither log in nor change their methods on
+#       their own: an administrator must re-enable mail, or remove 'email' from
+#       MFA_SUPPORTED_METHODS. Once 'email' is removed from the list, such a
+#       user is treated as having no second factor and is asked to set one
+#       up only if MFA_FORCE_REGISTRATION is True.
 
 # Subject for the email verification code
 # Default: <APP_NAME> - Verification Code

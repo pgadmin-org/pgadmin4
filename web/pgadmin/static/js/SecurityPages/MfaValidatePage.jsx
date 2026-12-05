@@ -105,6 +105,7 @@ export default function MfaValidatePage({actionUrl, views, logoutUrl, sendEmailU
   return (
     <BasePage title={gettext('Authentication')} pageImage={<LoginImage style={{height: '100%', width: '100%'}} />} {...props}>
       <form style={{display:'flex', gap:'15px', flexDirection:'column', minHeight: 0}} action={actionUrl} method="POST">
+        <input name="csrf_token" defaultValue={csrfToken} hidden/>
         <InputSelect value={method} options={Object.keys(views).map((k)=>({
           label: views[k].label,
           value: views[k].id,
