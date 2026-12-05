@@ -318,6 +318,10 @@ class _BatchCallSiteBase(_CallSiteBase):
         driver = MagicMock()
         driver.connection_manager.return_value = manager
         view = inspect.unwrap(import_export.create_import_export_job)
+        # On POSIX an import opens the file itself, to become psql's
+        # standard input, so it must exist.
+        csv_file = os.path.join(self.storage, 'f.csv')
+        open(csv_file, 'w').close()
 
         data = json.dumps({'database': database, 'filename': 'f.csv',
                            'format': 'csv', 'is_import': True,
@@ -331,8 +335,8 @@ class _BatchCallSiteBase(_CallSiteBase):
                 stack, import_export,
                 dict(get_server=server, does_utility_exist=None,
                      get_storage_directory=self.storage,
-                     filename_with_file_manager_path='/tmp/f.csv',
-                     open_utility_file_or_error=('/tmp/f.csv', None, None),
+                     filename_with_file_manager_path=csv_file,
+                     open_utility_file_or_error=(csv_file, None, None),
                      render_template='COPY t FROM STDIN;',
                      _get_formatted_column_list='',
                      _get_force_quote_column_list=''),
@@ -412,7 +416,12 @@ class _BatchCallSiteBase(_CallSiteBase):
                 dict(get_server=server, does_utility_exist=None,
                      filename_with_file_manager_path='/tmp/f.backup',
                      open_utility_file_or_error=('/tmp/f.backup', None,
-                                                 None)),
+                                                 None),
+                     # The mocked psql path need not exist: report a psql
+                     # with the \unrestrict fix, so a plain-format restore
+                     # in server mode is not refused before the code under
+                     # test runs. The version check has its own tests.
+                     get_psql_version=(18, 6)),
                 ('RestoreMessage', 'make_json_response'))
             self._run(view, 1, request_data=data)
         return mock, self._errors(mocks['make_json_response'])
