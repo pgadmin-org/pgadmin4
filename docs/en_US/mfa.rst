@@ -33,6 +33,16 @@ modify the values for the following parameters.
    "MFA_EMAIL_CODE_MAX_ATTEMPTS", "The number of wrong entries allowed for one
    emailed verification code, after which the code is discarded and a new one
    must be sent. The default value is 5. Values below 1 are treated as 1."
+   "MFA_MAX_ATTEMPTS", "The number of wrong verification codes, with any
+   method, that a user may enter in a row before being logged out and made to
+   wait. A correct code starts the count again, and so does a pause of
+   MFA_LOCKOUT_PERIOD seconds without an attempt. The default value is 5.
+   Values below 1 are treated as 1."
+   "MFA_LOCKOUT_PERIOD", "The number of seconds a user must wait, after
+   MFA_MAX_ATTEMPTS wrong codes, before entering a code again. Until then every
+   code is refused, even the right one, and logging in again does not help.
+   The default value is 300. Values below 1 are treated as 1, so a value of 0
+   is a wait of one second, which is hardly a limit at all."
    "MFA_FORCE_REGISTRATION", "Force the user to configure the authentication
    method on login (if no authentication is already configured)."
 
@@ -46,6 +56,13 @@ methods, on their own, and an administrator must either re-enable mail or remove
 MFA_SUPPORTED_METHODS. Once 'email' is removed from the list, such a user is
 treated as having no second factor and is asked to set one up only if
 MFA_FORCE_REGISTRATION is True.*
+
+*NOTE: The count of wrong verification codes is kept in the memory of the
+pgAdmin process, for each user. It is lost when pgAdmin restarts, and if
+pgAdmin runs as more than one process, each process keeps its own count. Anyone
+who knows a user's password can also use up that user's attempts by entering
+wrong codes, which stops the user logging in with two-factor authentication
+until MFA_LOCKOUT_PERIOD has passed.*
 
 
 Configure two-factor authentication

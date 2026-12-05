@@ -17,13 +17,16 @@ from flask import Response, render_template, request, flash, \
 from flask_babel import gettext as _
 from flask_login import current_user, login_required
 from flask_login.utils import login_url
+from flask_security.utils import logout_user
 
+from pgadmin.utils import get_safe_post_logout_redirect
 from pgadmin.utils.ajax import bad_request
 from pgadmin.utils.csrf import pgCSRFProtect
 from .utils import user_supported_mfa_methods, mfa_user_registered, \
     mfa_suppored_methods, ValidationException, mfa_delete, is_mfa_enabled, \
     is_mfa_session_authenticated, user_unavailable_mfa_methods, \
-    user_has_registered_mfa_method
+    user_has_registered_mfa_method, TooManyAttemptsException, \
+    mfa_start_attempt, mfa_attempt_succeeded, mfa_attempts_exhausted
 from pgadmin.utils.constants import MessageType
 
 
@@ -79,9 +82,14 @@ def __handle_mfa_validation_request(
         user_mfa_auths (dict): List of the user supported authentication method
         form_data (dict)     : Form data in the request
 
+    Every attempt is counted against the user, whatever the method, so
+    that the codes cannot be guessed: see mfa_start_attempt().
+
     Raises:
         ValidationException: Raise the exception when user is not registered
                              for the given method, or not a valid MFA method.
+        TooManyAttemptsException: Raise the exception when the user has made
+                                  too many failed attempts.
     """
 
     if mfa_method is None:
@@ -94,7 +102,14 @@ def __handle_mfa_validation_request(
             "No user supported authentication method provided"
         ))
 
-    mfa_auth.validate(**form_data)
+    mfa_start_attempt(current_user.id)
+    try:
+        mfa_auth.validate(**form_data)
+    except ValidationException:
+        if mfa_attempts_exhausted(current_user.id):
+            raise TooManyAttemptsException('Too many failed attempts.')
+        raise
+    mfa_attempt_succeeded(current_user.id)
 
 
 @pgCSRFProtect.exempt
@@ -154,6 +169,19 @@ def validate_view() -> Response:
 
             return redirect(next_url)
 
+        except TooManyAttemptsException:
+            # Make the user log in again, as well as wait, before the next
+            # attempt.
+            current_app.logger.warning((
+                "MFA validation refused for the user '{}': too many failed "
+                "attempts."
+            ).format(current_user.username))
+            flash(_(
+                "Too many failed attempts to verify the code. Please wait "
+                "a few minutes, and log in again."
+            ), MessageType.ERROR)
+            logout_user()
+            return redirect(get_safe_post_logout_redirect())
         except ValidationException as ve:
             current_app.logger.warning((
                 "MFA validation failed for the user '{}' with an error: "

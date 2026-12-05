@@ -1111,6 +1111,21 @@ MFA_EMAIL_SUBJECT = None
 # after the first wrong entry), so the number of attempts is never unlimited.
 MFA_EMAIL_CODE_MAX_ATTEMPTS = 5
 
+# Number of consecutive wrong verification codes a user may enter, with any
+# two-factor authentication method, before being logged out and made to wait
+# MFA_LOCKOUT_PERIOD seconds before trying again. A correct code resets the
+# count, and so does a pause of MFA_LOCKOUT_PERIOD seconds without an attempt.
+# Values below 1 are treated as 1, so the number of attempts is never
+# unlimited. The count is kept in memory by each pgAdmin process, so it is
+# lost when pgAdmin restarts. Anyone who knows a user's password can use up
+# that user's attempts, and so stop them logging in for MFA_LOCKOUT_PERIOD.
+MFA_MAX_ATTEMPTS = 5
+
+# Number of seconds a user must wait, after MFA_MAX_ATTEMPTS wrong codes,
+# before entering a verification code again. Values below 1 are treated as 1,
+# so 0 is a wait of one second, which is hardly a limit at all.
+MFA_LOCKOUT_PERIOD = 300
+
 ##########################################################################
 # PSQL tool settings
 ##########################################################################

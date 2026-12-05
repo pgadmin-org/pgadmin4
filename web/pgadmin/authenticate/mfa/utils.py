@@ -8,6 +8,8 @@
 ##############################################################################
 """Multi-factor Authentication (MFA) utility functions"""
 
+import threading
+import time
 from collections.abc import Callable
 from functools import wraps
 
@@ -28,6 +30,123 @@ class ValidationException(Exception):
     An exception class for raising validation issue.
     """
     pass
+
+
+class TooManyAttemptsException(ValidationException):
+    """
+    class: TooManyAttemptsException
+    Base class: ValidationException
+
+    Raised when the user has entered too many invalid codes, and must wait
+    before trying again.
+    """
+    pass
+
+
+_DEFAULT_MFA_MAX_ATTEMPTS = 5
+_DEFAULT_MFA_LOCKOUT_PERIOD = 5 * 60
+
+# The number of consecutive failed MFA validations for each user, when the
+# user last tried, and when the user may try again after reaching the limit,
+# keyed by user id. It is kept per user rather than per session, as logging
+# in again gives a new session, and in memory rather than in the session, as
+# concurrent requests with the same session cookie would each see the same
+# count. The lock makes the check and update atomic within the process.
+#
+# Being in memory, the count is lost when pgAdmin restarts, and each pgAdmin
+# process keeps its own. A count that has not been added to for
+# MFA_LOCKOUT_PERIOD seconds is forgotten, so a few mistyped codes made long
+# ago do not count against a user who makes one today.
+_mfa_attempts = {}
+_mfa_attempts_lock = threading.Lock()
+
+
+def _config_int(name: str, default: int) -> int:
+    """
+    Read a positive integer setting from the configuration. Invalid values
+    are replaced by the default, and values below 1 are treated as 1, so
+    that the limit can never be switched off.
+    """
+    try:
+        value = int(getattr(config, name, default))
+    except (TypeError, ValueError):
+        value = default
+    return max(1, value)
+
+
+def mfa_start_attempt(user_id) -> None:
+    """
+    Count an attempt at MFA validation by the user, before the code is
+    checked, so that concurrent requests cannot make more attempts than
+    allowed. The count is cleared by mfa_attempt_succeeded().
+
+    Once MFA_MAX_ATTEMPTS consecutive attempts have been made, further
+    attempts are refused for MFA_LOCKOUT_PERIOD seconds, whatever the code.
+    Attempts that were made more than MFA_LOCKOUT_PERIOD seconds before the
+    latest one are not counted.
+
+    Args:
+        user_id: Id of the user validating the code
+
+    Raises:
+        TooManyAttemptsException: Raised when the user must wait before
+                                  trying again.
+    """
+    now = time.time()
+    lockout_period = _config_int(
+        'MFA_LOCKOUT_PERIOD', _DEFAULT_MFA_LOCKOUT_PERIOD
+    )
+    with _mfa_attempts_lock:
+        # Forget a lock that has ended, and failures that were not followed
+        # by another attempt for a whole lockout period.
+        for key in [k for k, v in _mfa_attempts.items()
+                    if (v['locked_until'] is not None and
+                        v['locked_until'] <= now) or
+                    (v['locked_until'] is None and
+                     now - v['last_attempt'] > lockout_period)]:
+            del _mfa_attempts[key]
+
+        entry = _mfa_attempts.setdefault(
+            user_id, dict(attempts=0, last_attempt=now, locked_until=None)
+        )
+        if entry['locked_until'] is not None:
+            raise TooManyAttemptsException(
+                'Too many failed attempts.'
+            )
+
+        entry['attempts'] += 1
+        entry['last_attempt'] = now
+        if entry['attempts'] >= _config_int(
+                'MFA_MAX_ATTEMPTS', _DEFAULT_MFA_MAX_ATTEMPTS):
+            entry['locked_until'] = now + lockout_period
+
+
+def mfa_attempt_succeeded(user_id) -> None:
+    """
+    Clear the count of failed MFA validations for the user.
+
+    Args:
+        user_id: Id of the user who has validated the code
+    """
+    with _mfa_attempts_lock:
+        _mfa_attempts.pop(user_id, None)
+
+
+def mfa_attempts_exhausted(user_id) -> bool:
+    """
+    Check whether the user has no MFA validation attempts left, and must
+    wait before trying again.
+
+    Args:
+        user_id: Id of the user
+
+    Returns:
+        bool: True if further attempts will be refused for now
+    """
+    with _mfa_attempts_lock:
+        entry = _mfa_attempts.get(user_id, None)
+        return entry is not None and entry['locked_until'] is not None \
+            and entry['locked_until'] > time.time()
 
 
 def segregate_valid_and_invalid_mfa_methods(
