@@ -134,6 +134,12 @@ class PgadminPage:
             "name", server_config['name'], input_keys=True)
         self.find_by_xpath(
             PropertyDialogueLocators.server_connection_tab).click()
+        # Selecting a tab focuses its first input 200ms later (FormView).
+        # Wait for that, or it can pull the focus back to the host field
+        # after we have moved on and the next key typed lands there.
+        WebDriverWait(self.driver, 5).until(
+            lambda d: d.switch_to.active_element.get_attribute('name') ==
+            'host')
         self.fill_input_by_field_name(
             "host", server_config['host'], input_keys=True)
         self.fill_input_by_field_name(
