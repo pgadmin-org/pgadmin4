@@ -992,8 +992,13 @@ WHERE db.oid = {0}""".format(did))
                     value = connection_param_bool_to_int(value)
 
                 dsn_args[key] = value
-                display_dsn_args[key] = orig_value if with_complete_path else \
-                    value
+                # Secret values must never appear in the displayed string
+                # (the main password is already masked above).
+                if key in ('password', 'sslpassword', 'oauth_client_secret'):
+                    display_dsn_args[key] = 'xxxxxxx'
+                else:
+                    display_dsn_args[key] = \
+                        orig_value if with_complete_path else value
 
         # Enable TCP keepalive so that stale/half-open connections are
         # detected by the OS within a reasonable time instead of hanging

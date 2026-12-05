@@ -7,6 +7,7 @@
 #
 ##########################################################################
 
+import copy
 import hashlib
 import hmac
 import json
@@ -61,18 +62,20 @@ from pgadmin.utils.server_access import get_server, \
     get_user_server_query, get_server_group
 
 
-# File-path keys in connection_params that are per-user and must
-# not be copied from the owner to a new SharedServer or leaked
-# through the property merge. These are credentials, or paths to
-# them, so they are treated like the owner's password, SSH tunnel
-# password and identity file: a non-owner never inherits them and
-# must supply their own in their own SharedServer row. 'passfile'
-# is deliberately in this set, even though a shared server's owner
-# might wish to use it to hand out passwords (#10137).
+# Keys in connection_params that are per-user and must not be
+# copied from the owner to a new SharedServer or leaked through the
+# property merge. These are credentials, or paths to them, so they
+# are treated like the owner's password, SSH tunnel password and
+# identity file: a non-owner never inherits them and must supply
+# their own in their own SharedServer row. 'passfile' is deliberately
+# in this set, even though a shared server's owner might wish to use
+# it to hand out passwords (#10137), 'sslpassword' is the passphrase
+# for the owner's own sslkey, and 'oauth_client_secret' and 'password'
+# are secrets in their own right.
 SENSITIVE_CONN_KEYS = frozenset({
-    'passfile', 'sslcert', 'sslkey',
+    'passfile', 'sslcert', 'sslkey', 'sslpassword',
     'sslrootcert', 'sslcrl', 'sslcrldir',
-    'sslkeylogfile',
+    'sslkeylogfile', 'oauth_client_secret', 'password',
 })
 
 
@@ -703,7 +706,9 @@ class ServerModule(sg.ServerGroupPluginModule):
             # their login token is not sent to a host they did not
             # choose.
             auth_method=AUTH_METHOD_PASSWORD,
-            tags=data.tags,
+            # Deep copy so the SharedServer gets its own tags and never
+            # shares the owner's live list object.
+            tags=copy.deepcopy(data.tags),
             post_connection_sql=None
         )
 
@@ -1601,16 +1606,10 @@ class ServerNode(PGChildNodeView):
             id=server.servergroup_id
         ).first()
 
-        driver = get_driver(PG_DEFAULT_DRIVER)
-
-        manager = driver.connection_manager(sid)
-        conn = manager.connection()
-        connected = conn.connected()
-
-        # Get updated connection string to show on UI, if user change host,
-        # port and user when server is connected
-        display_connection_str = self.update_connection_string(manager, server)
-
+        # A non-owner's SharedServer record must exist before the
+        # connection manager is fetched, otherwise a new manager is built
+        # from the owner's row and its connection string, shown below,
+        # carries the owner's credentials and credential file names.
         shared_server = None
         endpoint_hash = None
         non_owner = bool(_is_non_owner(server))
@@ -1620,6 +1619,16 @@ class ServerNode(PGChildNodeView):
             server = ServerModule.get_shared_server_properties(server,
                                                                shared_server)
             server_owner = server.server_owner
+
+        driver = get_driver(PG_DEFAULT_DRIVER)
+
+        manager = driver.connection_manager(sid)
+        conn = manager.connection()
+        connected = conn.connected()
+
+        # Get updated connection string to show on UI, if user change host,
+        # port and user when server is connected
+        display_connection_str = self.update_connection_string(manager, server)
 
         use_ssh_tunnel = False
         tunnel_host = None

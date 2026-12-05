@@ -392,6 +392,57 @@ class TestManagerSourceOwnerUsesServerRow(
             self.assertEqual(server_data.password, b'owner-secret')
 
 
+class TestManagerSourceWithoutSharedServerHidesOwnerSecrets(
+        _PureUnitTestSetupMixin, BaseTestGenerator):
+    """A non-owner with no SharedServer record yet gets the record they
+    would be given overlaid, not the owner's row: a manager built from
+    the owner's row is not replaced once the record exists if the owner
+    shared their own username, and would carry the owner's password,
+    credentials and credential file names."""
+
+    scenarios = [('default', dict())]
+
+    def runTest(self):
+        from pgadmin.browser.server_groups import servers as servers_module
+        server_data = make_shared_server_row(
+            shared_username='owner-user', password=b'owner-encrypted',
+            tunnel_username='owner-tunnel-user',
+            tunnel_identity_file='owner-id', tunnel_authentication=1,
+            post_connection_sql='SET role owner',
+            connection_params={'sslmode': 'require',
+                               'sslkey': 'owner.key',
+                               'sslpassword': 'owner-passphrase',
+                               'oauth_client_secret': 'owner-secret'})
+        shared_model = MagicMock()
+        shared_model.query.filter_by.return_value.first.return_value = None
+        user_model = MagicMock()
+        user_model.query.filter_by.return_value.first.return_value = \
+            SimpleNamespace(username='owner')
+        module = 'pgadmin.utils.driver.psycopg3'
+        user = SimpleNamespace(id=2)
+        with patch(module + '.config.SERVER_MODE', True), \
+                patch(module + '.current_user', user), \
+                patch.object(servers_module, 'current_user', user), \
+                patch.object(servers_module, 'User', user_model), \
+                patch(module + '.SharedServer', shared_model):
+            source = Driver._manager_source(server_data)
+
+        self.assertIsNot(source, server_data)
+        self.assertTrue(sa_inspect(source).transient)
+        self.assertEqual(source.id, 7)
+        self.assertEqual(source.username, 'owner-user')
+        self.assertEqual(source.connection_params, {'sslmode': 'require'})
+        self.assertIsNone(source.password)
+        self.assertIsNone(source.tunnel_username)
+        self.assertIsNone(source.tunnel_identity_file)
+        self.assertFalse(source.tunnel_authentication)
+        self.assertIsNone(source.post_connection_sql)
+        # The owner's row itself is unchanged.
+        self.assertEqual(server_data.password, b'owner-encrypted')
+        self.assertEqual(server_data.connection_params['sslkey'],
+                         'owner.key')
+
+
 class TestManagerSourceDoesNotShareOwnerJsonColumns(
         _PureUnitTestSetupMixin, BaseTestGenerator):
     """The overlay must not share the owner row's connection_params (a

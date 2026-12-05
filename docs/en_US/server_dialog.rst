@@ -60,9 +60,12 @@ Use the fields in the *General* tab to identify the server:
   connection parameters (such as *connect_timeout* or *sslmode*) always
   come from the owner's server definition, so a change the owner makes
   to them is seen by every user. The owner's password, SSH tunnel
-  credentials, SSL certificate, key and CRL paths, and password file
-  (*passfile*) are never shared: each user must supply their own in the
-  server dialog if they need them.
+  credentials, SSL certificate, key and CRL paths, SSL key password
+  (*sslpassword*), OAuth client secret (*oauth_client_secret*), any
+  *password* connection parameter and password file (*passfile*) are
+  never shared: each user must supply their own if they need them. Most
+  are entered in the server dialog; the connection password is entered
+  when pgAdmin prompts for it on connecting.
 
   Please note that once the server is shared, it's icon is changed in the
   object explorer.

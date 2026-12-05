@@ -2699,7 +2699,11 @@ def get_new_connection_data(sgid=None, sid=None):
             manager = driver.connection_manager(server.id)
             conn = manager.connection()
             connected = conn.connected()
-            server_group_data[server.servergroup.name].append({
+            group_name = server.servergroup.name
+            # A user who does not own a shared server is shown their own
+            # view of it, never the owner's credentials.
+            server = driver._manager_source(server)
+            server_group_data[group_name].append({
                 'label': server.name,
                 "value": server.id,
                 'image': server_icon_and_background(connected, manager,
