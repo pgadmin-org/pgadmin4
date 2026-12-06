@@ -104,6 +104,10 @@ class _CallSiteBase:
     def _server(self, **kwargs):
         # A real dict, as the server row holds; a bare MagicMock attribute
         # would be taken for no parameters and hide a missing fallback.
+        # shared is a real False: an unset MagicMock attribute is truthy, which
+        # would wrongly classify this ordinary server as shared and strip the
+        # owner-row credentials on the fallback.
+        kwargs.setdefault('shared', False)
         return MagicMock(
             connection_params=dict(CONNECTION_PARAMS, **self.extra_params),
             service=self.service, **kwargs)
@@ -191,7 +195,10 @@ class ConnectionParamsSourceTestCase(_CallSiteBase, BaseTestGenerator):
     def runTest(self):
         manager = self._manager()
         manager.connection_params = {}
-        server = MagicMock(connection_params=dict(CONNECTION_PARAMS))
+        # shared is a real False: see _server(). This is an ordinary server,
+        # so the empty-manager fallback returns the row's parameters as-is.
+        server = MagicMock(connection_params=dict(CONNECTION_PARAMS),
+                           shared=False)
         self.assertEqual(utility_connection_params(manager, server),
                          CONNECTION_PARAMS)
         manager.connection_params = {'passfile': 'other'}
