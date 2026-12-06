@@ -552,3 +552,64 @@ class ServiceAllowlistCallSitesTestCase(_BatchCallSiteBase,
         self.assertTrue(
             any(conninfo_to_dict(v).get('dbname') == 'service=forbidden'
                 for v in values), values)
+
+
+class NonOwnerRoleCallSitesTestCase(_BatchCallSiteBase, BaseTestGenerator):
+    """A utility job connects as the current user's own role (manager.user),
+    never the shared server owner's. get_server() returns the owner's row for
+    a shared server, so server.username is the owner's; the manager carries
+    the current user's own role. Backup already used manager.user; restore,
+    maintenance, import/export and the materialized-view refresh now do too.
+    """
+
+    OWNER_ROLE = 'owner_role'
+    OWN_ROLE = 'nonowner_role'
+    DB = 'postgres'
+
+    # in_env: the role is carried in PGUSER (import/export) rather than a
+    # --username argument.
+    scenarios = [
+        ('Object backup (pg_dump)', dict(
+            server_mode=True, in_env=False,
+            invoke=lambda t, b: t._invoke_backup('objects', t.DB, b))),
+        ('Restore, custom format (pg_restore)', dict(
+            server_mode=True, in_env=False,
+            invoke=lambda t, b: t._invoke_restore('custom', t.DB, b))),
+        ('Restore, plain format (psql)', dict(
+            server_mode=True, in_env=False,
+            invoke=lambda t, b: t._invoke_restore('plain', t.DB, b))),
+        ('Maintenance (psql)', dict(
+            server_mode=True, in_env=False,
+            invoke=lambda t, b: t._invoke_maintenance(t.DB, b))),
+        ('Materialized view refresh (psql)', dict(
+            server_mode=True, in_env=False,
+            invoke=lambda t, b: t._invoke_mview(t.DB, b))),
+        ('Import/export (psql, PGUSER)', dict(
+            server_mode=True, in_env=True,
+            invoke=lambda t, b: t._invoke_import_export(t.DB, b))),
+    ]
+
+    def _server_and_manager(self):
+        # The row the tools receive from get_server() is the owner's, so its
+        # username is the owner's role; the manager carries the user's own.
+        server = self._server(host='localhost', port=5432,
+                              username=self.OWNER_ROLE, id=1)
+        manager = self._manager()
+        manager.user = self.OWN_ROLE
+        manager.utility.return_value = '/usr/bin/psql'
+        manager.connection.return_value.connected.return_value = True
+        return server, manager
+
+    def runTest(self):
+        start, errors = self.invoke(self, False)
+        started = start.call_args[0][0] if start.called else None
+        self.assertIsNotNone(started, errors)
+
+        if self.in_env:
+            self.assertEqual(started.env.get('PGUSER'), self.OWN_ROLE)
+            self.assertNotEqual(started.env.get('PGUSER'), self.OWNER_ROLE)
+        else:
+            args = started.args
+            self.assertIn('--username', args)
+            self.assertEqual(args[args.index('--username') + 1], self.OWN_ROLE)
+            self.assertNotIn(self.OWNER_ROLE, args)

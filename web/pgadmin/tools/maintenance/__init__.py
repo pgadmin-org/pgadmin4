@@ -272,7 +272,8 @@ def create_maintenance_job(sid, did):
         '--port',
         str(manager.local_bind_port) if manager.use_ssh_tunnel
         else str(server.port),
-        '--username', server.username,
+        # Connect as the user's own role, not the owner's.
+        '--username', manager.user,
         '--dbname', utility_conninfo(
             data['database'], utility_connection_params(manager, server)),
         '--command', query

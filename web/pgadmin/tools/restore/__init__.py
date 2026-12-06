@@ -322,8 +322,9 @@ def get_restore_util_args(data, manager, server, driver, conn, filepath):
             args.extend(['--host', host])
         if port:
             args.extend(['--port', str(port)])
-        if server.username:
-            args.extend(['--username', server.username])
+        # Connect as the user's own role, not the owner's.
+        if manager.user:
+            args.extend(['--username', manager.user])
 
         args.append('--no-password')
 
@@ -440,8 +441,9 @@ def get_sql_util_args(data, manager, server, filepath):
     if port:
         args.extend(['--port', str(port)])
 
-    if server.username:
-        args.extend(['--username', server.username])
+    # Connect as the user's own role, not the owner's.
+    if manager.user:
+        args.extend(['--username', manager.user])
 
     return args
 

@@ -846,7 +846,8 @@ def create_import_export_job(sid):
         env['PGPORT'] = \
             str(manager.local_bind_port) if manager.use_ssh_tunnel else str(
                 server.port)
-        env['PGUSER'] = server.username
+        # Connect as the user's own role, not the owner's.
+        env['PGUSER'] = manager.user
 
         # Delete the empty keys
         for key, value in dict(env).items():

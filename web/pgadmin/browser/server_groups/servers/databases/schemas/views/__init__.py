@@ -2513,7 +2513,8 @@ class MViewNode(ViewNode, VacuumSettings):
                 '--port',
                 str(manager.local_bind_port) if manager.use_ssh_tunnel
                 else str(server.port),
-                '--username', server.username, '--dbname',
+                # Connect as the user's own role, not the owner's.
+                '--username', manager.user, '--dbname',
                 utility_conninfo(data['database'],
                                  utility_connection_params(manager, server)),
                 '--command', SQL
