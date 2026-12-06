@@ -77,6 +77,11 @@ def _add_own_choice(test, email, name, expiration):
     with test.app.app_context():
         owner = Server.query.filter_by(id=test.shared_sid).first()
         user = User.query.filter_by(username=email).first()
+        # Deleting a shared server does not delete its SharedServer rows,
+        # and SQLite reuses the Server id, so an earlier test can leave a
+        # row for this (osid, user_id). Clear it to be order-independent.
+        SharedServer.query.filter_by(
+            osid=owner.id, user_id=user.id).delete()
         db.session.add(SharedServer(
             osid=owner.id, user_id=user.id, server_owner='owner',
             servergroup_id=owner.servergroup_id, name=owner.name,
