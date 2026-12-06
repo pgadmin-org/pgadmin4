@@ -46,6 +46,15 @@ class PgdReplicationRequiresMfaTestCase(BaseTestGenerator):
                 'MFA enforcement is only exercisable in server mode; '
                 'desktop mode auto-authenticates every request.')
 
+        # Other tests switch MFA off and do not restore it (the MFA suite
+        # does, in tearDownClass, and it runs before this package), so set
+        # what this test needs and put the previous values back afterwards.
+        for name, value in (('MFA_ENABLED', True),
+                            ('MFA_SUPPORTED_METHODS', ['authenticator'])):
+            patcher = patch.object(config, name, value)
+            patcher.start()
+            self.addCleanup(patcher.stop)
+
     def runTest(self):
         # The test client is logged in, but has not passed the second
         # factor. With MFA enabled and a method registered, the MFA-aware
