@@ -60,5 +60,14 @@ The configuration files are as follows:
 
 The default ``config.py`` file is shown below for reference:
 
+.. The file is included in two parts, as the PDF build fails ("Dimension too
+   large") when the whole of it is one code block. Both parts must stay under
+   about 1300 lines; move the marker if either grows beyond that.
+
 .. literalinclude:: ../../web/config.py
    :language: python
+   :end-before: Master password is used to encrypt/decrypt saved server passwords
+
+.. literalinclude:: ../../web/config.py
+   :language: python
+   :start-at: Master password is used to encrypt/decrypt saved server passwords
