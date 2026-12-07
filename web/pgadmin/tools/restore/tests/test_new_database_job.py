@@ -35,9 +35,10 @@ RESTORE = 'pgadmin.tools.restore.'
 class RecordingConn:
     """A connection that records every statement it is asked to run."""
 
-    def __init__(self, row=None, sessions=0):
+    def __init__(self, row=None, sessions=0, can_create=True):
         self.row = row
         self.sessions = sessions
+        self.can_create = can_create
         self.calls = []
 
     def execute_dict(self, sql, params=None, **kwargs):
@@ -46,6 +47,8 @@ class RecordingConn:
 
     def execute_scalar(self, sql, params=None, **kwargs):
         self.calls.append((sql, params))
+        if 'rolcreatedb' in sql:
+            return True, self.can_create
         return True, self.sessions
 
     def execute_void(self, sql, params=None, **kwargs):
@@ -152,6 +155,13 @@ class ValidatePhaseOneTestCase(BaseTestGenerator):
         ('Replace sent as the text false does not replace', dict(
             row=dict(oid=OID, datistemplate=False), target='app',
             replace='false', confirmed=OID, reason='exists')),
+        ('A role that cannot create databases is refused', dict(
+            row=None, target='app', can_create=False,
+            reason='privilege', status=403)),
+        ('A replace by a role that cannot create is refused', dict(
+            row=dict(oid=OID, datistemplate=False), target='app',
+            replace=True, confirmed=OID, can_create=False,
+            reason='privilege', status=403)),
         ('A passing plan targets the manager database on path B', dict(
             row=None, target='app')),
     ]
@@ -163,7 +173,8 @@ class ValidatePhaseOneTestCase(BaseTestGenerator):
     @patch(RESTORE + 'inspect_archive')
     def runTest(self, inspect_mock, exists_mock, open_mock, close_mock):
         inspect_mock.return_value = ('archive', self.target, 'CUSTOM')
-        conn = RecordingConn(self.row)
+        conn = RecordingConn(self.row,
+                             can_create=getattr(self, 'can_create', True))
         manager = MagicMock(version=170000, use_ssh_tunnel=0, db='maint_x',
                             connections={})
         server = MagicMock(host='localhost', port=5432, username='postgres',
@@ -179,7 +190,8 @@ class ValidatePhaseOneTestCase(BaseTestGenerator):
 
         if hasattr(self, 'reason'):
             self.assertIsNone(plan)
-            self.assertEqual(error.status_code, 409)
+            self.assertEqual(error.status_code,
+                             getattr(self, 'status', 409))
             self.assertEqual(json.loads(error.data)['data']['reason'],
                              self.reason)
             close_mock.assert_called_once_with(77)
@@ -192,6 +204,32 @@ class ValidatePhaseOneTestCase(BaseTestGenerator):
             args = plan['args']
             self.assertEqual(conninfo_to_dict(
                 args[args.index('--dbname') + 1])['dbname'], 'maint_x')
+
+
+class CheckCreatePrivilegeTestCase(BaseTestGenerator):
+    """Creating the target needs CREATEDB or superuser, checked before
+    anything is dropped."""
+
+    scenarios = [
+        ('A role that can create passes', dict(value=True)),
+        ('A role that cannot create is refused', dict(value=False)),
+        ('A role missing from pg_roles is refused', dict(value=None)),
+    ]
+
+    def runTest(self):
+        conn = RecordingConn(can_create=self.value)
+        with self.app.test_request_context():
+            if self.value:
+                self.assertIsNone(nd.check_create_privilege(conn, NAME))
+            else:
+                with self.assertRaises(nd.Refusal) as ctx:
+                    nd.check_create_privilege(conn, NAME)
+                self.assertEqual(ctx.exception.reason, 'privilege')
+                self.assertEqual(ctx.exception.status, 403)
+                self.assertIn(NAME, ctx.exception.message)
+        sql, params = conn.calls[0]
+        self.assertIn('rolsuper', sql)
+        self.assertIn('current_user', sql)
 
 
 class CountOtherSessionsTestCase(BaseTestGenerator):

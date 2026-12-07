@@ -158,6 +158,38 @@ class CheckPlainFileTestCase(BaseTestGenerator):
             os.close(fd)
 
 
+class CheckPlainFileWindowsFlagsTestCase(BaseTestGenerator):
+    """On Windows a file read by name is opened without os.O_NONBLOCK,
+    which it lacks, and with os.O_BINARY, so that a Ctrl-Z byte does not
+    end the scan early."""
+
+    scenarios = [('Windows open flags', dict())]
+
+    def runTest(self):
+        saved = {name: getattr(os, name)
+                 for name in ('O_NONBLOCK', 'O_BINARY') if hasattr(os, name)}
+        real_open = os.open
+        flags = []
+
+        def fake_open(path, flag, *args):
+            flags.append(flag)
+            return real_open(path, os.O_RDONLY)
+
+        if 'O_NONBLOCK' in saved:
+            del os.O_NONBLOCK
+        os.O_BINARY = 0x8000
+        try:
+            with self.app.test_request_context(), \
+                    patch('os.open', side_effect=fake_open):
+                self.assertIsNone(check_plain_file(
+                    os.path.join(FIXTURES, 'plain.sql'), None))
+        finally:
+            del os.O_BINARY
+            for name, value in saved.items():
+                setattr(os, name, value)
+        self.assertEqual(flags, [os.O_RDONLY | 0x8000])
+
+
 class CheckPlainFileUnreadableTestCase(BaseTestGenerator):
     """A file that cannot be opened by name is refused without its path."""
 

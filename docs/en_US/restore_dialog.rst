@@ -228,6 +228,8 @@ and has the same tabs as above, plus a *Target* group on the *General* tab:
 * Move the switch next to *Replace existing database* to the *Yes* position to
   restore over a database that already exists. If the database exists and this
   switch is set to *No*, the restore is refused.
+* The role pgAdmin connects with must have the *CREATEDB* privilege or be a
+  superuser; otherwise the restore is refused before anything runs.
 
 **Database settings**
 

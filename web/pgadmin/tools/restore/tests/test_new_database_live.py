@@ -53,6 +53,8 @@ class PhaseTwoConn:
         return True, {'rows': [row] if row else []}
 
     def execute_scalar(self, query, params=None, **kwargs):
+        if 'rolcreatedb' in query:
+            return True, True
         self.events.append(('sql', query))
         if 'DROP DATABASE' in query:
             return self.drop

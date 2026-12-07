@@ -68,7 +68,7 @@ class AdjustOptionsTestCase(BaseTestGenerator):
             format='custom', database='target_db', clean=True,
             if_exists=True, single_transaction=True, only_data=True,
             include_create_database=True, dns_owner=True,
-            dns_privilege=True, dns_comments=True)
+            dns_privilege=True, dns_comments=True, list=True)
         original = dict(data)
 
         adjusted = nd.adjust_options(data, self.path, 'postgres')
@@ -83,7 +83,7 @@ class AdjustOptionsTestCase(BaseTestGenerator):
 
         for opt in self.expected:
             self.assertIn(opt, args)
-        for opt in self.not_expected:
+        for opt in self.not_expected + ['--list']:
             self.assertNotIn(opt, args)
         conninfo = conninfo_to_dict(args[args.index('--dbname') + 1])
         self.assertEqual(conninfo['dbname'], self.dbname)

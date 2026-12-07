@@ -81,6 +81,8 @@ def choose_path(fmt, archive_dbname, target):
 def adjust_options(data, path, maintenance_db):
     """Return a copy of data with the options that cannot apply removed."""
     adjusted = dict(data)
+    # 'list' would turn the restore into pg_restore --list.
+    adjusted.pop('list', None)
     target = data['database']
     on_create = path == PATH_CREATE
     adjusted.update(
@@ -192,7 +194,10 @@ def read_plain_head(utility_file, fd, size=PLAIN_SCAN_BYTES):
     descriptor if there is one, without moving its offset, or by name."""
     if fd is not None:
         return os.pread(fd, size, 0)
-    own_fd = os.open(utility_file, os.O_RDONLY | os.O_NONBLOCK)
+    # Without O_BINARY, Windows stops reading at a Ctrl-Z byte.
+    own_fd = os.open(utility_file,
+                     os.O_RDONLY | getattr(os, 'O_NONBLOCK', 0) |
+                     getattr(os, 'O_BINARY', 0))
     try:
         return os.read(own_fd, size)
     finally:
@@ -289,6 +294,21 @@ def validate_target(conn, target, maintenance_db, replace, confirmed_oid,
             'them and try again.').format(target, sessions),
             {'sessions': sessions})
     return oid
+
+
+def check_create_privilege(conn, target):
+    """Refuse a role that cannot create the target, before anything is
+    dropped."""
+    status, res = conn.execute_scalar(
+        'SELECT rolcreatedb OR rolsuper FROM pg_catalog.pg_roles '
+        'WHERE rolname = current_user')
+    if not status:
+        raise CatalogQueryError(res)
+    if not res:
+        raise Refusal('privilege', _(
+            'The database "{0}" cannot be created, because the role used '
+            'for this server lacks the CREATEDB privilege.').format(target),
+            status=403)
 
 
 def _template_path(manager):
