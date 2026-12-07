@@ -35,9 +35,15 @@ def preprocess_username(un):
     # and webserver authentication are not validated by pgAdmin, and a
     # user called '..' would otherwise be given the parent of the storage
     # root (usually DATA_DIR, holding the configuration database and the
-    # session files) as their storage directory.
-    if ret_un in ('.', '..'):
-        ret_un = 'pga_user_' + ret_un
+    # session files) as their storage directory. Windows drops trailing
+    # dots and spaces from a directory name, so a name of nothing but
+    # those ('...', ' ') would be the storage root there too. The dots
+    # and spaces are spelled out, as the slashes are: keeping them
+    # ('pga_user_.', 'pga_user_..') would still make 'pga_user_' of both on
+    # Windows, and two different users would share a directory.
+    if ret_un and not ret_un.strip('. '):
+        ret_un = 'pga_user_' + ret_un.replace('.', 'dot') \
+            .replace(' ', 'space')
 
     return ret_un
 
