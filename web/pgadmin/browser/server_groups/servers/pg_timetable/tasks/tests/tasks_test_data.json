@@ -355,7 +355,7 @@
       "inventory_data": {},
       "test_data": {
         "command": "SELECT 2;",
-        "live": false
+        "live": "false"
       },
       "mocking_required": false,
       "mock_data": {},

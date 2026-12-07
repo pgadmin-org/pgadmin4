@@ -47,6 +47,13 @@ class PgtTaskGetMsqlTestCase(BaseTestGenerator):
 
             utils.assert_status_code(self, response)
 
+            # urlencode() turns a Python bool into "False"/"True", which the
+            # endpoint cannot JSON-decode; the scenario sends "false" so the
+            # preview renders the stored disabled state correctly.
+            if (self.data.get('live') == 'false' and
+                    pgt_utils.pgtimetable_task_live_column_exists(self)):
+                self.assertIn('live = false', response.json['data'])
+
     def tearDown(self):
         """Clean up code"""
         pgt_utils.delete_pgtimetable_chain(self)

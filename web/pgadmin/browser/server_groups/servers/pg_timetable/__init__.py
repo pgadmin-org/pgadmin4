@@ -59,13 +59,19 @@ def has_pgt_task_live(conn):
 
 
 def get_pgt_task_live(manager, conn):
-    """Return (status, has_live_column), caching the result per connection."""
+    """Return (status, has_live_column), caching only a positive result.
+
+    A missing column is re-probed on every request, so the switch becomes
+    available as soon as the column is added to the schema.
+    """
     info = manager.db_info.setdefault('pgTimetable', {})
     if 'has_task_live' not in info:
         status, res = has_pgt_task_live(conn)
         if not status:
             return False, res
-        info['has_task_live'] = res
+        if res:
+            info['has_task_live'] = res
+        return True, res
     return True, info['has_task_live']
 
 

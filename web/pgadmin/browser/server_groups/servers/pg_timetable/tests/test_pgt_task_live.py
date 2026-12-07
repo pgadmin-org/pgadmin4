@@ -49,17 +49,30 @@ class PgtTaskLiveTestCase(unittest.TestCase):
         self.assertFalse(status)
         self.assertEqual(result, 'boom')
 
-    def test_get_pgt_task_live_caches_result(self):
+    def test_get_pgt_task_live_caches_positive_result(self):
         manager = MagicMock()
         manager.db_info = {}
         conn = MagicMock()
         conn.execute_dict.return_value = (
-            True, {'rows': [{'has_task_live': False}]}
+            True, {'rows': [{'has_task_live': True}]}
         )
 
-        self.assertEqual(get_pgt_task_live(manager, conn), (True, False))
-        self.assertEqual(get_pgt_task_live(manager, conn), (True, False))
+        self.assertEqual(get_pgt_task_live(manager, conn), (True, True))
+        self.assertEqual(get_pgt_task_live(manager, conn), (True, True))
         conn.execute_dict.assert_called_once_with(PGT_TASK_LIVE_SQL)
+
+    def test_get_pgt_task_live_rechecks_missing_column(self):
+        manager = MagicMock()
+        manager.db_info = {}
+        conn = MagicMock()
+        conn.execute_dict.side_effect = [
+            (True, {'rows': [{'has_task_live': False}]}),
+            (True, {'rows': [{'has_task_live': True}]}),
+        ]
+
+        self.assertEqual(get_pgt_task_live(manager, conn), (True, False))
+        self.assertEqual(get_pgt_task_live(manager, conn), (True, True))
+        self.assertEqual(conn.execute_dict.call_count, 2)
 
     def test_get_pgt_task_live_does_not_cache_errors(self):
         manager = MagicMock()

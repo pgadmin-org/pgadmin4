@@ -329,6 +329,10 @@ def verify_pgtimetable_task(self):
 
 
 def pgtimetable_task_live_column_exists(self):
+    """Return True only when a successful query confirms the column exists.
+
+    False means the query succeeded and timetable.task.live is absent.
+    """
     connection = None
     try:
         connection = utils.get_db_connection(
@@ -348,9 +352,10 @@ def pgtimetable_task_live_column_exists(self):
             ");"
         )
         return bool(pg_cursor.fetchone()[0])
-    except Exception:
-        traceback.print_exc(file=sys.stderr)
-        return False
+    except Exception as exc:
+        self.fail(
+            "Could not check whether timetable.task.live exists: %s" % exc
+        )
     finally:
         if connection:
             connection.close()
