@@ -27,6 +27,7 @@ from unittest.mock import MagicMock, patch
 from werkzeug.exceptions import InternalServerError
 
 import config
+from pgadmin.utils import IS_WIN
 from pgadmin.utils.paths import (
     _check_user_storage_dir, create_users_storage_directory,
     get_storage_directory)
@@ -102,8 +103,12 @@ class CreateUsersStorageDirTestCase(_StorageRootMixin, BaseTestGenerator):
         with p1, p2, p3, self.app.app_context():
             create_users_storage_directory()
 
-        self.assertEqual(sorted(os.listdir(self.storage)),
-                         ['jdoe', 'pga_user_.', 'pga_user_..'])
+        expected = ['jdoe', 'pga_user_.', 'pga_user_..']
+        if IS_WIN:
+            # Windows drops trailing dots from a directory name, so the
+            # two dot usernames are created as 'pga_user_' there.
+            expected = sorted({name.rstrip('. ') for name in expected})
+        self.assertEqual(sorted(os.listdir(self.storage)), expected)
         self.assertEqual(sorted(os.listdir(self.outer)), ['storage'])
 
 
