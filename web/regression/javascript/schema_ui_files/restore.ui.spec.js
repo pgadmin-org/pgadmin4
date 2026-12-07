@@ -251,6 +251,30 @@ describe('RestoreSchema restoring into a new database', ()=>{
     expect(await runArchiveInfo(schema, {file: 'a.dump'}, {file: 'b.dump'})).toEqual({});
   });
 
+  it('ignores an older archive_info failure for a file chosen again', async ()=>{
+    let rejectFirst;
+    const archiveInfo = jest.fn()
+      .mockReturnValueOnce(new Promise((_resolve, reject)=>{ rejectFirst = reject; }))
+      .mockResolvedValueOnce({format: 'archive', dbname: 'app'});
+    const schema = createSchemaObj('new_database', archiveInfo);
+    jest.useFakeTimers();
+    try {
+      const first = changeFile(schema, {format: 'custom', file: 'a.dump'});
+      await jest.advanceTimersByTimeAsync(ARCHIVE_INFO_DELAY);
+      const other = changeFile(schema, {...first.next, file: 'b.dump'});
+      const again = changeFile(schema, {...other.next, file: 'a.dump'});
+      await jest.advanceTimersByTimeAsync(ARCHIVE_INFO_DELAY);
+      const current = {...again.next, archive_error: 'stale'};
+      expect((await again.pending)(current)).toEqual(
+        expect.objectContaining({archive_dbname: 'app', archive_error: undefined}));
+      rejectFirst(new Error('not a backup'));
+      expect((await first.pending)(again.next)).toEqual({});
+      expect(archiveInfo).toHaveBeenCalledTimes(2);
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
   it('calls archive_info once, for the last file, after quick changes', async ()=>{
     const archiveInfo = jest.fn().mockResolvedValue({format: 'archive', dbname: 'app'});
     const schema = createSchemaObj('new_database', archiveInfo);

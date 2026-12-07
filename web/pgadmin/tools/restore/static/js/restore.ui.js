@@ -418,6 +418,7 @@ export class RestoreTargetSchema extends BaseUISchema {
 
     this.fieldOptions = {
       archiveInfo: null,
+      archiveInfoSeq: {value: 0},
       ...fieldOptions,
     };
   }
@@ -475,17 +476,22 @@ export class RestoreTargetSchema extends BaseUISchema {
         if(!_.isEqual(source, ['file'])) {
           return;
         }
-        obj.latestFile = file;
+        /* A file chosen again starts a new check, so an older one for the
+         * same name must not apply. */
+        const latest = obj.fieldOptions.archiveInfoSeq;
+        const seq = ++latest.value;
         if(isEmptyString(file)) {
           return;
         }
         const skip = ()=>({});
+        const isLatest = (current)=>(
+          latest.value === seq && current.file === file);
         return new Promise((resolve)=>setTimeout(resolve, ARCHIVE_INFO_DELAY))
           .then(()=>{
-            if(obj.latestFile !== file) return skip;
+            if(latest.value !== seq) return skip;
             return obj.fieldOptions.archiveInfo(file).then((info)=>(current)=>{
-              if(current.file !== file) return {};
-              const changes = {archive_dbname: info.dbname};
+              if(!isLatest(current)) return {};
+              const changes = {archive_dbname: info.dbname, archive_error: undefined};
               if(isEmptyString(current.database) ||
                   current.database === current.prev_archive_dbname) {
                 changes.database = info.dbname ?? '';
@@ -499,7 +505,7 @@ export class RestoreTargetSchema extends BaseUISchema {
               }
               return changes;
             }, (err)=>(current)=>(
-              current.file === file ?
+              isLatest(current) ?
                 {archive_error: archiveInfoErrorMessage(err)} : {}
             ));
           });
@@ -593,6 +599,9 @@ export default class RestoreSchema extends BaseUISchema {
     this.getRestoreMiscellaneousSchema = restoreMiscellaneousSchema;
     this.treeNodeInfo = treeNodeInfo;
     this.pgBrowser = pgBrowser;
+    /* baseFields builds a new target schema on every call, so the latest
+     * backup file check is tracked here. */
+    this.archiveInfoSeq = {value: 0};
 
     this.formatOptions = this.getFormatOptions();
   }
@@ -640,6 +649,7 @@ export default class RestoreSchema extends BaseUISchema {
       label: gettext('Target'),
       schema: new RestoreTargetSchema({
         archiveInfo: obj.fieldOptions.archiveInfo,
+        archiveInfoSeq: obj.archiveInfoSeq,
       }),
       visible: true,
     }] : [];

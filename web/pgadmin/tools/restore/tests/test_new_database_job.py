@@ -35,15 +35,18 @@ RESTORE = 'pgadmin.tools.restore.'
 class RecordingConn:
     """A connection that records every statement it is asked to run."""
 
-    def __init__(self, row=None, sessions=0, can_create=True):
+    def __init__(self, row=None, sessions=0, can_create=True,
+                 role_row=None):
         self.row = row
         self.sessions = sessions
         self.can_create = can_create
+        self.role_row = role_row
         self.calls = []
 
     def execute_dict(self, sql, params=None, **kwargs):
         self.calls.append((sql, params))
-        return True, {'rows': [self.row] if self.row else []}
+        row = self.role_row if 'pg_has_role' in sql else self.row
+        return True, {'rows': [row] if row else []}
 
     def execute_scalar(self, sql, params=None, **kwargs):
         self.calls.append((sql, params))
@@ -162,6 +165,11 @@ class ValidatePhaseOneTestCase(BaseTestGenerator):
             row=dict(oid=OID, datistemplate=False), target='app',
             replace=True, confirmed=OID, can_create=False,
             reason='privilege', status=403)),
+        ('A restore role that cannot create is refused before a drop',
+         dict(row=dict(oid=OID, datistemplate=False), target='maint_x2',
+              replace=True, confirmed=OID, role='r',
+              role_row=dict(member=True, can_create=False),
+              reason='privilege', status=403)),
         ('A passing plan targets the manager database on path B', dict(
             row=None, target='app')),
     ]
@@ -174,7 +182,8 @@ class ValidatePhaseOneTestCase(BaseTestGenerator):
     def runTest(self, inspect_mock, exists_mock, open_mock, close_mock):
         inspect_mock.return_value = ('archive', self.target, 'CUSTOM')
         conn = RecordingConn(self.row,
-                             can_create=getattr(self, 'can_create', True))
+                             can_create=getattr(self, 'can_create', True),
+                             role_row=getattr(self, 'role_row', None))
         manager = MagicMock(version=170000, use_ssh_tunnel=0, db='maint_x',
                             connections={})
         server = MagicMock(host='localhost', port=5432, username='postgres',
@@ -182,7 +191,8 @@ class ValidatePhaseOneTestCase(BaseTestGenerator):
         data = dict(file='rel/x.dump', format='custom',
                     database=self.target,
                     replace=getattr(self, 'replace', False),
-                    confirmed_oid=getattr(self, 'confirmed', None))
+                    confirmed_oid=getattr(self, 'confirmed', None),
+                    role=getattr(self, 'role', None))
 
         with self.app.test_request_context():
             error, plan = _validate_new_database_job(
@@ -230,6 +240,51 @@ class CheckCreatePrivilegeTestCase(BaseTestGenerator):
         sql, params = conn.calls[0]
         self.assertIn('rolsuper', sql)
         self.assertIn('current_user', sql)
+
+
+class CheckRestoreRoleTestCase(BaseTestGenerator):
+    """pg_restore --role runs as that role, so it must exist, be one the
+    login role can SET ROLE to, and, when pg_restore creates the
+    database, be able to create it."""
+
+    scenarios = [
+        ('No role is not checked', dict(
+            role=None, path=nd.PATH_CREATE, queried=False)),
+        ('A missing role is refused', dict(
+            role='r', path=nd.PATH_PRECREATE, role_row=None,
+            reason='role')),
+        ('A role we are not a member of is refused', dict(
+            role='r', path=nd.PATH_PRECREATE,
+            role_row=dict(member=False, can_create=True), reason='role')),
+        ('A role without CREATEDB is refused when pg_restore creates', dict(
+            role='r', path=nd.PATH_CREATE,
+            role_row=dict(member=True, can_create=False),
+            reason='privilege')),
+        ('A role without CREATEDB is fine when pgAdmin creates', dict(
+            role='r', path=nd.PATH_PRECREATE,
+            role_row=dict(member=True, can_create=False))),
+        ('A member role with CREATEDB passes', dict(
+            role='r', path=nd.PATH_CREATE,
+            role_row=dict(member=True, can_create=True))),
+    ]
+
+    def runTest(self):
+        conn = RecordingConn(role_row=getattr(self, 'role_row', None))
+        with self.app.test_request_context():
+            if hasattr(self, 'reason'):
+                with self.assertRaises(nd.Refusal) as ctx:
+                    nd.check_restore_role(conn, NAME, self.role, self.path)
+                self.assertEqual(ctx.exception.reason, self.reason)
+                self.assertEqual(ctx.exception.status, 403)
+                self.assertIn(self.role, ctx.exception.message)
+            else:
+                self.assertIsNone(
+                    nd.check_restore_role(conn, NAME, self.role, self.path))
+        if getattr(self, 'queried', True):
+            sql, params = conn.calls[0]
+            self.assertEqual(params, {'role': self.role})
+        else:
+            self.assertEqual(conn.calls, [])
 
 
 class CountOtherSessionsTestCase(BaseTestGenerator):
@@ -286,7 +341,11 @@ class PhaseOneFileAndOptionsTestCase(BaseTestGenerator):
 
     def runTest(self):
         fixture = getattr(self, 'fixture', 'plain.sql')
-        fd = os.open(os.path.join(FIXTURES, fixture), os.O_RDONLY)
+        path = os.path.join(FIXTURES, fixture)
+        fd = os.open(path, os.O_RDONLY)
+        # Windows has no os.pread, and never hands over a descriptor.
+        opened = ('/dev/fd/{0}'.format(fd), fd, None) \
+            if hasattr(os, 'pread') else (path, None, None)
         conn = RecordingConn(dict(oid=OID, datistemplate=False))
         manager = MagicMock(version=170000, use_ssh_tunnel=0, db='postgres',
                             connections={})
@@ -297,8 +356,7 @@ class PhaseOneFileAndOptionsTestCase(BaseTestGenerator):
         try:
             with patch(RESTORE + 'os.close') as close_mock, \
                     patch(RESTORE + 'open_utility_file_or_error',
-                          return_value=('/dev/fd/{0}'.format(fd), fd,
-                                        None)), \
+                          return_value=opened), \
                     patch(RESTORE + 'does_utility_exist',
                           return_value=None), \
                     patch(RESTORE + 'inspect_archive',
@@ -316,7 +374,8 @@ class PhaseOneFileAndOptionsTestCase(BaseTestGenerator):
             self.assertEqual(result['data']['reason'], self.reason)
             self.assertNotIn(FIXTURES, result['errormsg'])
             self.assertEqual(conn.calls, [])
-            close_mock.assert_called_once_with(fd)
+            if opened[1] is not None:
+                close_mock.assert_called_once_with(fd)
         else:
             self.assertIsNone(error)
             self.assertEqual(plan['data']['format'], 'plain')

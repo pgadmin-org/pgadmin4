@@ -223,13 +223,16 @@ and has the same tabs as above, plus a *Target* group on the *General* tab:
     :align: center
 
 * Use the *Database name* field to specify the database to restore into. This
-  field is required. When you choose a backup file, pgAdmin fills it with the
-  name of the database the backup was made from; you can change it.
+  field is required. When you choose a Custom, tar or Directory format backup,
+  pgAdmin fills it with the name of the database the backup was made from;
+  you can change it. For a Plain format file, enter the name yourself.
 * Move the switch next to *Replace existing database* to the *Yes* position to
   restore over a database that already exists. If the database exists and this
   switch is set to *No*, the restore is refused.
 * The role pgAdmin connects with must have the *CREATEDB* privilege or be a
   superuser; otherwise the restore is refused before anything runs.
+  If you set *Role name*, pgAdmin's role must be a member of that role, and
+  when pg_restore creates the database, that role needs *CREATEDB* too.
 
 **Database settings**
 

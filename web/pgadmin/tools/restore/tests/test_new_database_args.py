@@ -89,6 +89,29 @@ class AdjustOptionsTestCase(BaseTestGenerator):
         self.assertEqual(conninfo['dbname'], self.dbname)
 
 
+class AdjustOptionsJobCountTestCase(BaseTestGenerator):
+    """A job count sent as a number reaches the utility as text, so the
+    job description can be built after the target is dropped."""
+
+    scenarios = [
+        ('Integer', dict(jobs=2, expected='2')),
+        ('Text', dict(jobs='3', expected='3')),
+        ('Absent', dict(jobs=None, expected=None)),
+    ]
+
+    def runTest(self):
+        data = dict(format='custom', database='t', no_of_jobs=self.jobs)
+        adjusted = nd.adjust_options(data, nd.PATH_PRECREATE, 'postgres')
+        self.assertEqual(adjusted['no_of_jobs'], self.expected)
+        manager = MagicMock(version=170000, use_ssh_tunnel=0,
+                            user='postgres')
+        server = MagicMock(host='localhost', port=5432, username='postgres')
+        with self.app.app_context():
+            args = get_restore_util_args(
+                adjusted, manager, server, MagicMock(), MagicMock(), 'f')
+        self.assertTrue(all(isinstance(a, str) for a in args))
+
+
 class CheckOptionsTestCase(BaseTestGenerator):
     """Options pg_restore would reject, or that restore no schema into the
     new database, are refused before anything runs."""

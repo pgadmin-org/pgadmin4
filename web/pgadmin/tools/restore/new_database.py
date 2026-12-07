@@ -53,6 +53,8 @@ def inspect_archive(utility, file_arg, pass_fds=(), timeout=10):
     try:
         result = subprocess.run(
             [utility, '--list', file_arg], capture_output=True, text=True,
+            # Object names are in the archive's encoding, not ours.
+            encoding='utf-8', errors='surrogateescape',
             timeout=timeout, pass_fds=pass_fds,
             env={**os.environ, 'LC_ALL': 'C'})
     except subprocess.TimeoutExpired:
@@ -83,6 +85,9 @@ def adjust_options(data, path, maintenance_db):
     adjusted = dict(data)
     # 'list' would turn the restore into pg_restore --list.
     adjusted.pop('list', None)
+    # RestoreMessage needs every argument as text.
+    if type(data.get('no_of_jobs')) is int:
+        adjusted['no_of_jobs'] = str(data['no_of_jobs'])
     target = data['database']
     on_create = path == PATH_CREATE
     adjusted.update(
@@ -308,6 +313,32 @@ def check_create_privilege(conn, target):
         raise Refusal('privilege', _(
             'The database "{0}" cannot be created, because the role used '
             'for this server lacks the CREATEDB privilege.').format(target),
+            status=403)
+
+
+def check_restore_role(conn, target, role, path):
+    """Refuse a pg_restore --role that would fail after the drop: one that
+    does not exist, that the login role cannot SET ROLE to, or that cannot
+    create the database when pg_restore creates it."""
+    if not role:
+        return
+    status, res = conn.execute_dict(
+        'SELECT pg_catalog.pg_has_role(current_user, oid, \'MEMBER\') '
+        'AS member, rolcreatedb OR rolsuper AS can_create '
+        'FROM pg_catalog.pg_roles WHERE rolname = %(role)s',
+        {'role': role})
+    if not status:
+        raise CatalogQueryError(res)
+    row = res['rows'][0] if res['rows'] else None
+    if row is None or not row['member']:
+        raise Refusal('role', _(
+            'The restore cannot run as role "{0}", because it does not '
+            'exist or the role used for this server is not a member of '
+            'it.').format(role), status=403)
+    if path == PATH_CREATE and not row['can_create']:
+        raise Refusal('privilege', _(
+            'The database "{0}" cannot be created as role "{1}", because '
+            'that role lacks the CREATEDB privilege.').format(target, role),
             status=403)
 
 

@@ -106,6 +106,29 @@ class InspectForcesCLocaleTestCase(BaseTestGenerator):
         self.assertEqual(kwargs['pass_fds'], (5,))
 
 
+class InspectNonUtf8ListingTestCase(BaseTestGenerator):
+    """A listing with LATIN1 object names is still read."""
+
+    scenarios = [('LATIN1 table name', dict())]
+
+    def runTest(self):
+        if os.name == 'nt':
+            self.skipTest('Uses a shell script as pg_restore.')
+        tmp = tempfile.mkdtemp()
+        script = os.path.join(tmp, 'pg_restore')
+        with open(script, 'wb') as f:
+            f.write(b"#!/bin/sh\nprintf ';     dbname: app\\n;     "
+                    b"Format: CUSTOM\\n;\\n217; 1259 1 TABLE public "
+                    b"caf\\351 postgres\\n'\n")
+        os.chmod(script, 0o755)
+        try:
+            self.assertEqual(inspect_archive(script, '/f'),
+                             (ARCHIVE, 'app', 'CUSTOM'))
+        finally:
+            os.remove(script)
+            os.rmdir(tmp)
+
+
 class ParseListFormatTestCase(BaseTestGenerator):
     """The archive format is read from the header comments only."""
 
@@ -139,8 +162,11 @@ class CheckPlainFileTestCase(BaseTestGenerator):
         path = os.path.join(FIXTURES, self.fixture)
         fd = os.open(path, os.O_RDONLY)
         try:
-            for utility_file, use_fd in (('/dev/fd/{0}'.format(fd), fd),
-                                         (path, None)):
+            # Windows has no os.pread, and never hands over a descriptor.
+            cases = [(path, None)]
+            if hasattr(os, 'pread'):
+                cases.insert(0, ('/dev/fd/{0}'.format(fd), fd))
+            for utility_file, use_fd in cases:
                 with self.app.test_request_context():
                     if self.refused:
                         with self.assertRaises(Refusal) as ctx:
