@@ -36,6 +36,25 @@ from pgadmin.utils.route import BaseTestGenerator
 QUERY_FAILS = object()
 
 
+def storage_renames(mock_rename, root):
+    """The calls to the patched os.rename() whose source is under root.
+
+    os.rename is patched on the os module itself, so it catches every
+    rename in the process, not only the one get_storage_directory() makes:
+    on Windows the log file handler rotates pgadmin4.log with os.rename,
+    which would make a plain assert_not_called() fail at random. Only a
+    rename of a storage directory matters here. The drive is ignored, as
+    a fake root may not name one.
+    """
+    def key(path):
+        return os.path.normcase(
+            os.path.normpath(os.path.splitdrive(str(path))[1]))
+
+    root = key(root)
+    return [c for c in mock_rename.call_args_list
+            if c.args and key(c.args[0]).startswith(root + os.sep)]
+
+
 class StorageDirMigrationTestCase(BaseTestGenerator):
     """The old-style directory is renamed only when nobody else maps to
     its name."""
@@ -166,11 +185,11 @@ class StorageDirMigrationTestCase(BaseTestGenerator):
             self.assertTrue(
                 os.path.isdir(os.path.join(self.shared_dir, 'jdoe')))
             self.assertTrue(os.path.isdir(self.old_dir))
-            mock_rename.assert_not_called()
+            self.assertEqual(storage_renames(mock_rename, self.storage), [])
             return
 
         if self.others is QUERY_FAILS:
-            mock_rename.assert_not_called()
+            self.assertEqual(storage_renames(mock_rename, self.storage), [])
 
         new_dir = os.path.join(
             self.storage, self.username.replace('@', '_'))
@@ -178,6 +197,10 @@ class StorageDirMigrationTestCase(BaseTestGenerator):
         self.assertTrue(os.path.isdir(new_dir))
         moved = os.path.exists(os.path.join(new_dir, '.pgpass'))
         self.assertEqual(moved, self.renamed)
+        # Positive control for storage_renames(): it does see the rename.
+        self.assertEqual(
+            len(storage_renames(mock_rename, self.storage)),
+            1 if self.renamed else 0)
         self.assertEqual(os.path.isdir(self.old_dir), not self.renamed)
 
 
@@ -269,7 +292,7 @@ class OldStorageDirMustBeListedTestCase(BaseTestGenerator):
                 self.app.app_context():
             get_storage_directory(user=user, shared_storage='')
 
-        mock_rename.assert_not_called()
+        self.assertEqual(storage_renames(mock_rename, self.storage), [])
         self.assertTrue(os.path.isdir(self.real_dir))
         self.assertTrue(
             os.path.exists(os.path.join(self.real_dir, '.pgpass')))
@@ -318,7 +341,7 @@ class OldStorageDirListingErrorFailsClosedTestCase(BaseTestGenerator):
                 self.app.app_context():
             get_storage_directory(user=user, shared_storage='')
 
-        mock_rename.assert_not_called()
+        self.assertEqual(storage_renames(mock_rename, self.storage), [])
         self.assertTrue(os.path.isdir(self.old_dir))
         self.assertTrue(
             os.path.exists(os.path.join(self.old_dir, '.pgpass')))
@@ -369,7 +392,7 @@ class DeletedOwnerMarkerRefusesMigrationTestCase(BaseTestGenerator):
                 self.app.app_context():
             get_storage_directory(user=user, shared_storage='')
 
-        mock_rename.assert_not_called()
+        self.assertEqual(storage_renames(mock_rename, self.storage), [])
         self.assertTrue(os.path.isdir(self.old_dir))
         self.assertTrue(
             os.path.exists(os.path.join(self.old_dir, '.pgpass')))
@@ -401,7 +424,7 @@ class SharedStorageNeverRenamesByItselfTestCase(BaseTestGenerator):
 
     def runTest(self):
         storage_dir = '/fake/shared/root'
-        old_storage_dir = '/fake/shared/root/jdoe'
+        old_storage_dir = os.path.join(storage_dir, 'jdoe')
         user = SimpleNamespace(username='jdoe@example.com')
 
         def fake_exists(path):
@@ -425,4 +448,4 @@ class SharedStorageNeverRenamesByItselfTestCase(BaseTestGenerator):
                 self.app.app_context():
             get_storage_directory(user=user, shared_storage='Team')
 
-        mock_rename.assert_not_called()
+        self.assertEqual(storage_renames(mock_rename, storage_dir), [])
