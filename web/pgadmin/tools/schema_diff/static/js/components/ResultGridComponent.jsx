@@ -733,7 +733,12 @@ export function ResultGridComponent({ gridData, allRowIds, filterParams, selecte
   }
 
   return (
-    <StyledBox flexGrow="1" minHeight="0" id="schema-diff-grid">
+    <StyledBox
+      id="schema-diff-grid"
+      sx={{
+        flexGrow: '1',
+        minHeight: '0'
+      }}>
       {
         gridData ?
           <PgReactDataGrid

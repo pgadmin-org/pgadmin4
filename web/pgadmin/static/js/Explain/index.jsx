@@ -554,13 +554,23 @@ export default function Explain({
 
   if(_.isEmpty(plans)) {
     return (
-      <StyledBox height="100%" display="flex" flexDirection="column">
+      <StyledBox
+        sx={{
+          height: '100%',
+          display: 'flex',
+          flexDirection: 'column'
+        }}>
         {emptyMessage && <EmptyPanelMessage text={emptyMessage} />}
       </StyledBox>
     );
   }
   return (
-    <StyledBox height="100%" display="flex" flexDirection="column">
+    <StyledBox
+      sx={{
+        height: '100%',
+        display: 'flex',
+        flexDirection: 'column'
+      }}>
       <Box>
         <Tabs
           value={tabValue}

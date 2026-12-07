@@ -418,7 +418,13 @@ export default function Graphical({planData, ctx}) {
   }, [planData]);
 
   return (
-    <StyledBox ref={graphContainerRef} height="100%" width="100%" overflow="auto">
+    <StyledBox
+      ref={graphContainerRef}
+      sx={{
+        height: '100%',
+        width: '100%',
+        overflow: 'auto'
+      }}>
       <Box
         sx={{
           position: 'absolute',

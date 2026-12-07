@@ -49,7 +49,12 @@ export function useModal() {
 
 function AlertContent({ text, confirm, okLabel = gettext('OK'), cancelLabel = gettext('Cancel'), onOkClick, onCancelClick, okIcon = 'default'}) {
   return (
-    <StyledBox display="flex" flexDirection="column" height="100%">
+    <StyledBox
+      sx={{
+        display: 'flex',
+        flexDirection: 'column',
+        height: '100%'
+      }}>
       <Box
         sx={{
           flexGrow: '1',
@@ -110,7 +115,12 @@ function confirmDelete(title, text, onDeleteClick, onCancelClick, deleteLabel = 
         closeModal();
       };
       return (
-        <StyledBox display="flex" flexDirection="column" height="100%">
+        <StyledBox
+          sx={{
+            display: 'flex',
+            flexDirection: 'column',
+            height: '100%'
+          }}>
           <Box
             sx={{
               flexGrow: '1',
