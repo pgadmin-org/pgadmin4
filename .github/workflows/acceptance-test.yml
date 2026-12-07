@@ -178,6 +178,11 @@ jobs:
           # points at the tree it shipped in, so nothing here names a URL twice.
           # It sets gpgcheck=1 and repo_gpgcheck=1, which is why no --nogpgcheck
           # appears below: a wrongly signed repository fails at this step.
+          #
+          # The key is imported first, as the README says, because the RPM is
+          # itself signed with it: Fedora 45's rpm refuses to install a package
+          # whose signature it cannot check, where Fedora 44's only warned.
+          rpm --import https://www.pgadmin.org/static/packages_pgadmin_org.pub
           RPM=$(curl -fsS "${BASE_URL}/yum/" \
               | grep -oE "pgadmin4-${FAMILY}-repo-[0-9.-]+\.noarch\.rpm" \
               | sort -u | tail -1)
