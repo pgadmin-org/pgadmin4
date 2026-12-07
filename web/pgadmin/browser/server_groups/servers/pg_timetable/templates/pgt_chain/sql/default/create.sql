@@ -23,10 +23,12 @@ INSERT INTO timetable.task(
     chain_id, task_name, task_order, command, kind
     {% if 'ignore_error' in task %}, ignore_error{% endif %}
     {% if 'database_connection' in task and task.database_connection %}, database_connection{% endif %}
+    {% if has_task_live %}, live{% endif %}
 ) VALUES (
     cid, {{ task.task_name|qtLiteral(conn) }}::text, {{ task.task_order|qtLiteral(conn) }}::double precision, {{ task.command|qtLiteral(conn) }}::text, {{ task.kind|qtLiteral(conn) }}::timetable.command_kind
     {% if 'ignore_error' in task %}, {% if task.ignore_error %}true{% else %}false{% endif %}{% endif %}
     {% if 'database_connection' in task and task.database_connection %}, {{ task.database_connection|qtLiteral(conn) }}::text{% endif %}
+    {% if has_task_live %}, {% if task.get('live', true) %}true{% else %}false{% endif %}{% endif %}
 ) RETURNING task_id INTO tid;
 {% if 'parameters' in task and task.parameters and task.parameters|length > 0 %}
 {% for param in task.parameters %}

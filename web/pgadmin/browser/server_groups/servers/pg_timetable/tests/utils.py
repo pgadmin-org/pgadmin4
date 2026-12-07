@@ -328,6 +328,62 @@ def verify_pgtimetable_task(self):
             connection.close()
 
 
+def pgtimetable_task_live_column_exists(self):
+    connection = None
+    try:
+        connection = utils.get_db_connection(
+            self.server['db'],
+            self.server['username'],
+            self.server['db_password'],
+            self.server['host'],
+            self.server['port'],
+            self.server['sslmode']
+        )
+        pg_cursor = connection.cursor()
+        pg_cursor.execute(
+            "SELECT EXISTS("
+            "SELECT 1 FROM information_schema.columns "
+            "WHERE table_schema = 'timetable' AND table_name = 'task' AND "
+            "column_name = 'live'"
+            ");"
+        )
+        return bool(pg_cursor.fetchone()[0])
+    except Exception:
+        traceback.print_exc(file=sys.stderr)
+        return False
+    finally:
+        if connection:
+            connection.close()
+
+
+def get_pgtimetable_task_live(self, task_id=None):
+    if task_id is None:
+        task_id = self.task_id
+    connection = None
+    try:
+        connection = utils.get_db_connection(
+            self.server['db'],
+            self.server['username'],
+            self.server['db_password'],
+            self.server['host'],
+            self.server['port'],
+            self.server['sslmode']
+        )
+        pg_cursor = connection.cursor()
+        pg_cursor.execute(
+            "SELECT live FROM timetable.task "
+            "WHERE task_id = '%s'::integer;" % task_id
+        )
+        result = pg_cursor.fetchone()
+        return bool(result[0]) if result else None
+    except Exception:
+        traceback.print_exc(file=sys.stderr)
+        return None
+    finally:
+        if connection:
+            connection.close()
+
+
 def create_pgtimetable_task_with_params(self, task_name, chain_id, params):
     """Create a task with the given parameters and return its task_id.
 
