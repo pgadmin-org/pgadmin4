@@ -1478,7 +1478,12 @@ class IECreateJobTest(BaseTestGenerator):
                  query='select 1 as a',
              ),
              url=import_export_url,
-             expected_cmd_opts=["--output', './|touch /tmp/pwned'"],
+             # The product prefixes the platform's own separator
+             # ('.\\' on Windows), and the command is checked as the repr
+             # of its argument list, so repr() the expected name too.
+             expected_cmd_opts=[
+                 "--output', {0!r}".format(
+                     os.path.join('.', '|touch /tmp/pwned'))],
              not_expected_cmd_opts=["--output', '|touch /tmp/pwned'"],
              expected_exit_code=[0, None]
          )),
