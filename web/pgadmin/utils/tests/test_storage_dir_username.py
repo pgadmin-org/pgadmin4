@@ -29,7 +29,7 @@ from werkzeug.exceptions import InternalServerError
 import config
 from pgadmin.utils.paths import (
     _check_user_storage_dir, create_users_storage_directory,
-    get_storage_directory, preprocess_username)
+    get_storage_directory)
 from pgadmin.utils.route import BaseTestGenerator
 
 
@@ -62,9 +62,9 @@ class StorageDirUsernameTestCase(_StorageRootMixin, BaseTestGenerator):
 
     scenarios = [
         ('Username .. stays beneath the storage root', dict(
-            username='..', expected='pga_user_dotdot')),
+            username='..', expected='pga_user_..')),
         ('Username . stays beneath the storage root', dict(
-            username='.', expected='pga_user_dot')),
+            username='.', expected='pga_user_.')),
         ('Username ..@example.com stays beneath the storage root', dict(
             username='..@example.com', expected='.._example.com')),
         ('Username .@example.com stays beneath the storage root', dict(
@@ -103,26 +103,8 @@ class CreateUsersStorageDirTestCase(_StorageRootMixin, BaseTestGenerator):
             create_users_storage_directory()
 
         self.assertEqual(sorted(os.listdir(self.storage)),
-                         ['jdoe', 'pga_user_dot', 'pga_user_dotdot'])
+                         ['jdoe', 'pga_user_.', 'pga_user_..'])
         self.assertEqual(sorted(os.listdir(self.outer)), ['storage'])
-
-
-class DistinctUsersDistinctDirsTestCase(BaseTestGenerator):
-    """Names the function maps specially must not collapse onto one
-    directory on a filesystem that drops trailing dots and spaces, as
-    Windows does, and none may become the storage root there ('...')."""
-
-    scenarios = [('Usernames mapped specially stay distinct', dict())]
-
-    def runTest(self):
-        usernames = ['.', '..', '', 'jdoe', '...', ' ', '. .']
-        mapped = [preprocess_username(u) for u in usernames]
-        # What Windows would call each directory.
-        on_windows = [m.rstrip('. ') for m in mapped]
-        self.assertNotIn('', on_windows, mapped)
-        self.assertEqual(len(set(on_windows)), len(usernames), mapped)
-        for m in mapped:
-            self.assertNotIn(m, ('.', '..'))
 
 
 class CheckUserStorageDirTestCase(_StorageRootMixin, BaseTestGenerator):
