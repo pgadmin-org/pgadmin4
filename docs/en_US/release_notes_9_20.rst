@@ -20,7 +20,6 @@ Bundled PostgreSQL Utilities
 New features
 ************
 
-  | `Issue #3060 <https://github.com/pgadmin-org/pgadmin4/issues/3060>`_ -  Allow restoring a backup into a new database from the Databases node, optionally replacing an existing one.
   | `Issue #5827 <https://github.com/pgadmin-org/pgadmin4/issues/5827>`_ -  Show a different Object Explorer icon for NOT NULL columns.
   | `Issue #5866 <https://github.com/pgadmin-org/pgadmin4/issues/5866>`_ -  Allow the Gunicorn request header limits to be set in the container when TLS is enabled.
   | `Issue #5930 <https://github.com/pgadmin-org/pgadmin4/issues/5930>`_ -  Trim leading and trailing whitespace from column names in the Column, Table and ERD table dialogs.
