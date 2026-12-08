@@ -306,12 +306,12 @@ def validate_target(conn, target, maintenance_db, replace, confirmed_oid,
     return oid
 
 
-def check_create_privilege(conn, target):
+def check_create_privilege(conn, target, user='current_user'):
     """Refuse a role that cannot create the target, before anything is
-    dropped."""
+    dropped. user is current_user or session_user."""
     status, res = conn.execute_scalar(
         'SELECT rolcreatedb OR rolsuper FROM pg_catalog.pg_roles '
-        'WHERE rolname = current_user')
+        'WHERE rolname = ' + user)
     if not status:
         raise CatalogQueryError(res)
     if not res:
@@ -330,7 +330,7 @@ def check_restore_role(conn, target, role, path, version):
     # From PostgreSQL 16 a membership can be granted WITH SET FALSE.
     privilege = 'SET' if version >= 160000 else 'MEMBER'
     status, res = conn.execute_dict(
-        'SELECT pg_catalog.pg_has_role(current_user, oid, \'{0}\') '
+        'SELECT pg_catalog.pg_has_role(session_user, oid, \'{0}\') '
         'AS member, rolcreatedb OR rolsuper AS can_create '
         'FROM pg_catalog.pg_roles WHERE rolname = %(role)s'.format(privilege),
         {'role': role})
@@ -340,7 +340,7 @@ def check_restore_role(conn, target, role, path, version):
     if row is None or not row['member']:
         raise Refusal('role', _(
             'The restore cannot run as role "{0}", because it does not '
-            'exist or the role used for this server is not a member of '
+            'exist or the user this server logs in as cannot SET ROLE to '
             'it.').format(role), status=403)
     if path == PATH_CREATE and not row['can_create']:
         raise Refusal('privilege', _(

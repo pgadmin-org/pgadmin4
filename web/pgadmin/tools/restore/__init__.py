@@ -32,9 +32,10 @@ import config
 from config import PG_DEFAULT_DRIVER
 from pgadmin.tools.restore.new_database import inspect_archive, \
     ArchiveInspectionError, CatalogQueryError, Refusal, PLAIN, \
-    PATH_PRECREATE, TARGET_MODE_NEW, adjust_options, check_options, \
-    check_create_privilege, check_plain_file, check_restore_role, \
-    choose_path, create_target, drop_target, validate_target
+    PATH_CREATE, PATH_PRECREATE, TARGET_MODE_NEW, adjust_options, \
+    check_options, check_create_privilege, check_plain_file, \
+    check_restore_role, choose_path, create_target, drop_target, \
+    validate_target
 from pgadmin.utils.driver.psycopg3.server_manager import DB_STRING
 from pgadmin.utils.constants import SERVER_NOT_FOUND, RESTRICT_COMMAND
 from pgadmin.tools.user_management.PgAdminPermissions import AllPermissionTypes
@@ -629,6 +630,9 @@ def _validate_new_database_job(data, filepath, server, manager, conn,
             data.get('replace') is True, data.get('confirmed_oid'),
             exclude_pid)
         check_create_privilege(conn, target)
+        if path == PATH_CREATE and not data.get('role'):
+            # pg_restore logs in without the server's Role setting.
+            check_create_privilege(conn, target, 'session_user')
         if fmt != PLAIN:
             check_restore_role(conn, target, data.get('role'), path,
                                manager.version)

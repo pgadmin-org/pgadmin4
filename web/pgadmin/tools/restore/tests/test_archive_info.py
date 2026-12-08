@@ -31,6 +31,11 @@ class ArchiveInfoTest(BaseTestGenerator):
             resolved='/some/file', utility_error=False,
             expected_status=200, expected_success=1,
             expected_data={'format': 'plain', 'dbname': None})),
+        ('An archive without a usable database name reports none', dict(
+            inspect=('archive', None),
+            resolved='/some/file', utility_error=False,
+            expected_status=200, expected_success=1,
+            expected_data={'format': 'archive', 'dbname': None})),
         ('An unreadable file reports the reason', dict(
             inspect=ArchiveInspectionError('bad header'),
             resolved='/some/file', utility_error=False,

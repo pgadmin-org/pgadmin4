@@ -36,10 +36,11 @@ class RecordingConn:
     """A connection that records every statement it is asked to run."""
 
     def __init__(self, row=None, sessions=0, can_create=True,
-                 role_row=None):
+                 role_row=None, login_can_create=True):
         self.row = row
         self.sessions = sessions
         self.can_create = can_create
+        self.login_can_create = login_can_create
         self.role_row = role_row
         self.calls = []
 
@@ -51,7 +52,8 @@ class RecordingConn:
     def execute_scalar(self, sql, params=None, **kwargs):
         self.calls.append((sql, params))
         if 'rolcreatedb' in sql:
-            return True, self.can_create
+            return True, self.login_can_create \
+                if 'session_user' in sql else self.can_create
         return True, self.sessions
 
     def execute_void(self, sql, params=None, **kwargs):
@@ -170,6 +172,13 @@ class ValidatePhaseOneTestCase(BaseTestGenerator):
               replace=True, confirmed=OID, role='r',
               role_row=dict(member=True, can_create=False),
               reason='privilege', status=403)),
+        # pg_restore logs in without the server's Role setting.
+        ('A login that cannot create is refused when pg_restore creates',
+         dict(row=None, target='app', login_can_create=False,
+              reason='privilege', status=403)),
+        ('A login that cannot create passes with a Role name that can',
+         dict(row=None, target='app', login_can_create=False, role='r',
+              role_row=dict(member=True, can_create=True))),
         ('A passing plan targets the manager database on path B', dict(
             row=None, target='app')),
     ]
@@ -183,7 +192,9 @@ class ValidatePhaseOneTestCase(BaseTestGenerator):
         inspect_mock.return_value = ('archive', self.target, 'CUSTOM')
         conn = RecordingConn(self.row,
                              can_create=getattr(self, 'can_create', True),
-                             role_row=getattr(self, 'role_row', None))
+                             role_row=getattr(self, 'role_row', None),
+                             login_can_create=getattr(
+                                 self, 'login_can_create', True))
         manager = MagicMock(version=170000, use_ssh_tunnel=0, db='maint_x',
                             connections={})
         server = MagicMock(host='localhost', port=5432, username='postgres',
@@ -224,22 +235,28 @@ class CheckCreatePrivilegeTestCase(BaseTestGenerator):
         ('A role that can create passes', dict(value=True)),
         ('A role that cannot create is refused', dict(value=False)),
         ('A role missing from pg_roles is refused', dict(value=None)),
+        ('The utility login can be checked instead', dict(
+            value=True, user='session_user')),
     ]
 
+    user = 'current_user'
+
     def runTest(self):
-        conn = RecordingConn(can_create=self.value)
+        conn = RecordingConn(can_create=self.value,
+                             login_can_create=self.value)
         with self.app.test_request_context():
             if self.value:
-                self.assertIsNone(nd.check_create_privilege(conn, NAME))
+                self.assertIsNone(
+                    nd.check_create_privilege(conn, NAME, self.user))
             else:
                 with self.assertRaises(nd.Refusal) as ctx:
-                    nd.check_create_privilege(conn, NAME)
+                    nd.check_create_privilege(conn, NAME, self.user)
                 self.assertEqual(ctx.exception.reason, 'privilege')
                 self.assertEqual(ctx.exception.status, 403)
                 self.assertIn(NAME, ctx.exception.message)
         sql, params = conn.calls[0]
         self.assertIn('rolsuper', sql)
-        self.assertIn('current_user', sql)
+        self.assertIn('rolname = ' + self.user, sql)
 
 
 class CheckRestoreRoleTestCase(BaseTestGenerator):
@@ -297,6 +314,8 @@ class CheckRestoreRoleTestCase(BaseTestGenerator):
             sql, params = conn.calls[0]
             self.assertEqual(params, {'role': self.role})
             self.assertIn("'{0}'".format(self.privilege), sql)
+            # pg_restore runs SET ROLE from its login, not the server Role.
+            self.assertIn('pg_has_role(session_user', sql)
         else:
             self.assertEqual(conn.calls, [])
 

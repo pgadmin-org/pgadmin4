@@ -208,6 +208,15 @@ describe('RestoreSchema restoring into a new database', ()=>{
     expect(changes.archive_dbname).toBe('app');
   });
 
+  it('clears the previous backup\'s name when the backup gives none', async ()=>{
+    const archiveInfo = jest.fn().mockResolvedValue({format: 'archive', dbname: null});
+    const schema = createSchemaObj('new_database', archiveInfo);
+    const changes = await runArchiveInfo(schema, {
+      file: 'b.dump', format: 'custom', database: 'old', archive_dbname: 'old',
+    });
+    expect(changes).toEqual(expect.objectContaining({database: '', archive_dbname: null}));
+  });
+
   it('sets the format to plain for a plain backup', async ()=>{
     const archiveInfo = jest.fn().mockResolvedValue({format: 'plain', dbname: null});
     const schema = createSchemaObj('new_database', archiveInfo);

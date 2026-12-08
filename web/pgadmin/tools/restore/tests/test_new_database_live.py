@@ -41,15 +41,17 @@ class PhaseTwoConn:
     failing DROP or CREATE when asked to."""
 
     def __init__(self, events, lookups, drop=(True, None),
-                 create=(True, None)):
+                 create=(True, None), role_row=None):
         self.events = events
         self.lookups = list(lookups)
+        self.role_row = role_row
         self.drop = drop
         self.create = create
 
     def execute_dict(self, query, params=None, **kwargs):
         self.events.append(('lookup', params))
-        row = self.lookups.pop(0)
+        row = self.role_row if 'pg_has_role' in query \
+            else self.lookups.pop(0)
         return True, {'rows': [row] if row else []}
 
     def execute_scalar(self, query, params=None, **kwargs):
@@ -87,6 +89,10 @@ class NewDatabasePhaseTwoTestCase(BaseTestGenerator):
             archive='other', existing=True, create=(False, 'no create'),
             status=410, text='no create', dropped=True, creates=True,
             launches=False)),
+        ('A Role name the login cannot SET ROLE to drops nothing', dict(
+            archive=NAME, existing=True, role='r',
+            role_row=dict(member=False, can_create=True), status=403,
+            reason='role', drops=False, creates=False, launches=False)),
         ('Path B with no existing target only launches', dict(
             archive=NAME, existing=False, status=200, drops=False,
             creates=False, launches=True)),
@@ -110,7 +116,8 @@ class NewDatabasePhaseTwoTestCase(BaseTestGenerator):
         conn = PhaseTwoConn(
             events, [row if self.existing else None, later],
             drop=getattr(self, 'drop', (True, None)),
-            create=getattr(self, 'create', (True, None)))
+            create=getattr(self, 'create', (True, None)),
+            role_row=getattr(self, 'role_row', None))
         manager = MagicMock(version=170000, use_ssh_tunnel=0, db='postgres',
                             connections={}, db_info={OID: {}, 1: {}})
         manager.utility.return_value = '/bin/pg_restore'
@@ -125,7 +132,7 @@ class NewDatabasePhaseTwoTestCase(BaseTestGenerator):
                            username='postgres')
         data = dict(file='rel/x.dump', format='custom', database=NAME,
                     target_mode='new_database', replace=True,
-                    confirmed_oid=OID)
+                    confirmed_oid=OID, role=getattr(self, 'role', None))
 
         with self.app.test_request_context():
             response = _new_database_job(
