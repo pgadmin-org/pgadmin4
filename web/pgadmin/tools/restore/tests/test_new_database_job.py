@@ -266,23 +266,37 @@ class CheckRestoreRoleTestCase(BaseTestGenerator):
         ('A member role with CREATEDB passes', dict(
             role='r', path=nd.PATH_CREATE,
             role_row=dict(member=True, can_create=True))),
+        # PostgreSQL 16 lets a membership be granted WITH SET FALSE.
+        ('PostgreSQL 16 checks the SET privilege', dict(
+            role='r', path=nd.PATH_CREATE, version=160000,
+            role_row=dict(member=True, can_create=True), privilege='SET')),
+        ('PostgreSQL 15 checks membership', dict(
+            role='r', path=nd.PATH_CREATE, version=150000,
+            role_row=dict(member=True, can_create=True),
+            privilege='MEMBER')),
     ]
+
+    version = 170000
+    privilege = 'SET'
 
     def runTest(self):
         conn = RecordingConn(role_row=getattr(self, 'role_row', None))
         with self.app.test_request_context():
             if hasattr(self, 'reason'):
                 with self.assertRaises(nd.Refusal) as ctx:
-                    nd.check_restore_role(conn, NAME, self.role, self.path)
+                    nd.check_restore_role(conn, NAME, self.role, self.path,
+                                          self.version)
                 self.assertEqual(ctx.exception.reason, self.reason)
                 self.assertEqual(ctx.exception.status, 403)
                 self.assertIn(self.role, ctx.exception.message)
             else:
                 self.assertIsNone(
-                    nd.check_restore_role(conn, NAME, self.role, self.path))
+                    nd.check_restore_role(conn, NAME, self.role, self.path,
+                                          self.version))
         if getattr(self, 'queried', True):
             sql, params = conn.calls[0]
             self.assertEqual(params, {'role': self.role})
+            self.assertIn("'{0}'".format(self.privilege), sql)
         else:
             self.assertEqual(conn.calls, [])
 

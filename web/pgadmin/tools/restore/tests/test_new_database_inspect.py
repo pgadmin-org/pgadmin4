@@ -107,9 +107,15 @@ class InspectForcesCLocaleTestCase(BaseTestGenerator):
 
 
 class InspectNonUtf8ListingTestCase(BaseTestGenerator):
-    """A listing with LATIN1 object names is still read."""
+    """A listing with LATIN1 object names is still read, and a database
+    name that is not UTF-8 is not offered as the target."""
 
-    scenarios = [('LATIN1 table name', dict())]
+    scenarios = [
+        ('LATIN1 table name', dict(
+            header=b'app', table=b'caf\\351', dbname='app')),
+        ('LATIN1 database name', dict(
+            header=b'caf\\351', table=b't', dbname=None)),
+    ]
 
     def runTest(self):
         if os.name == 'nt':
@@ -117,13 +123,13 @@ class InspectNonUtf8ListingTestCase(BaseTestGenerator):
         tmp = tempfile.mkdtemp()
         script = os.path.join(tmp, 'pg_restore')
         with open(script, 'wb') as f:
-            f.write(b"#!/bin/sh\nprintf ';     dbname: app\\n;     "
-                    b"Format: CUSTOM\\n;\\n217; 1259 1 TABLE public "
-                    b"caf\\351 postgres\\n'\n")
+            f.write(b"#!/bin/sh\nprintf ';     dbname: " + self.header +
+                    b"\\n;     Format: CUSTOM\\n;\\n217; 1259 1 TABLE "
+                    b"public " + self.table + b" postgres\\n'\n")
         os.chmod(script, 0o755)
         try:
             self.assertEqual(inspect_archive(script, '/f'),
-                             (ARCHIVE, 'app', 'CUSTOM'))
+                             (ARCHIVE, self.dbname, 'CUSTOM'))
         finally:
             os.remove(script)
             os.rmdir(tmp)

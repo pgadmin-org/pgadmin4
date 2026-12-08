@@ -61,8 +61,13 @@ def inspect_archive(utility, file_arg, pass_fds=(), timeout=10):
         raise ArchiveInspectionError(
             _('Timed out reading the backup file.'))
     if result.returncode == 0:
-        return ARCHIVE, parse_list_output(result.stdout), \
-            parse_list_format(result.stdout)
+        dbname = parse_list_output(result.stdout)
+        try:
+            dbname and dbname.encode('utf-8')
+        except UnicodeEncodeError:
+            # Not UTF-8: the user types the target name, as for Plain.
+            dbname = None
+        return ARCHIVE, dbname, parse_list_format(result.stdout)
     if 'text format dump' in result.stderr:
         return PLAIN, None, None
     raise ArchiveInspectionError(result.stderr.strip())
@@ -316,16 +321,18 @@ def check_create_privilege(conn, target):
             status=403)
 
 
-def check_restore_role(conn, target, role, path):
+def check_restore_role(conn, target, role, path, version):
     """Refuse a pg_restore --role that would fail after the drop: one that
     does not exist, that the login role cannot SET ROLE to, or that cannot
     create the database when pg_restore creates it."""
     if not role:
         return
+    # From PostgreSQL 16 a membership can be granted WITH SET FALSE.
+    privilege = 'SET' if version >= 160000 else 'MEMBER'
     status, res = conn.execute_dict(
-        'SELECT pg_catalog.pg_has_role(current_user, oid, \'MEMBER\') '
+        'SELECT pg_catalog.pg_has_role(current_user, oid, \'{0}\') '
         'AS member, rolcreatedb OR rolsuper AS can_create '
-        'FROM pg_catalog.pg_roles WHERE rolname = %(role)s',
+        'FROM pg_catalog.pg_roles WHERE rolname = %(role)s'.format(privilege),
         {'role': role})
     if not status:
         raise CatalogQueryError(res)

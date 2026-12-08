@@ -231,8 +231,9 @@ and has the same tabs as above, plus a *Target* group on the *General* tab:
   switch is set to *No*, the restore is refused.
 * The role pgAdmin connects with must have the *CREATEDB* privilege or be a
   superuser; otherwise the restore is refused before anything runs.
-  If you set *Role name*, pgAdmin's role must be a member of that role, and
-  when pg_restore creates the database, that role needs *CREATEDB* too.
+  If you set *Role name*, pgAdmin's role must be able to SET ROLE to that
+  role, and when pg_restore creates the database, that role needs
+  *CREATEDB* too.
 
 **Database settings**
 

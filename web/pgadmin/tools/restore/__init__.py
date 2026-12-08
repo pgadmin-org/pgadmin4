@@ -630,7 +630,8 @@ def _validate_new_database_job(data, filepath, server, manager, conn,
             exclude_pid)
         check_create_privilege(conn, target)
         if fmt != PLAIN:
-            check_restore_role(conn, target, data.get('role'), path)
+            check_restore_role(conn, target, data.get('role'), path,
+                               manager.version)
         handed_on = True
         return None, dict(
             path=path, data=adjusted, utility=utility, args=args,
