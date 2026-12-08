@@ -10,7 +10,7 @@ Either build the sources or get them from macports or similar:
    dependencies from the
    [pgbuild project](https://github.com/pgadmin-org/pgbuild), which is what the
    release builds use. Five are needed, openssl, krb5, zstd, lz4 and
-   postgresql-18, each published as a release of its own:
+   postgresql-19, each published as a release of its own:
 
        https://github.com/pgadmin-org/pgbuild/releases/download/<tag>/<tag>.tar.gz
 
