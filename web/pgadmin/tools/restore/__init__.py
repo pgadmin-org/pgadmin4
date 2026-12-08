@@ -702,7 +702,10 @@ def _new_database_job(data, filepath, server, manager, conn, driver):
             drop_target(conn, manager, plan['drop_oid'], target)
             dropped = True
         if plan['path'] == PATH_PRECREATE:
-            create_target(conn, manager, target)
+            # psql runs without --role.
+            owner = adjusted.get('role') \
+                if adjusted['format'] != 'plain' else None
+            create_target(conn, manager, target, owner or None)
         p = _start_restore(
             server, manager, adjusted, plan['utility'], plan['args'],
             plan['utility_file'], plan['fd'], target)

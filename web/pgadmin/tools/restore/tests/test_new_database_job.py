@@ -279,7 +279,14 @@ class CheckRestoreRoleTestCase(BaseTestGenerator):
             reason='privilege')),
         ('A role without CREATEDB is fine when pgAdmin creates', dict(
             role='r', path=nd.PATH_PRECREATE,
-            role_row=dict(member=True, can_create=False))),
+            role_row=dict(member=True, can_create=False, can_own=True))),
+        ('A role the server Role cannot make owner is refused', dict(
+            role='r', path=nd.PATH_PRECREATE,
+            role_row=dict(member=True, can_create=True, can_own=False),
+            reason='role')),
+        ('Ownership is not needed when pg_restore creates', dict(
+            role='r', path=nd.PATH_CREATE,
+            role_row=dict(member=True, can_create=True, can_own=False))),
         ('A member role with CREATEDB passes', dict(
             role='r', path=nd.PATH_CREATE,
             role_row=dict(member=True, can_create=True))),
@@ -316,6 +323,7 @@ class CheckRestoreRoleTestCase(BaseTestGenerator):
             self.assertIn("'{0}'".format(self.privilege), sql)
             # pg_restore runs SET ROLE from its login, not the server Role.
             self.assertIn('pg_has_role(session_user', sql)
+            self.assertIn('pg_has_role(current_user', sql)
         else:
             self.assertEqual(conn.calls, [])
 

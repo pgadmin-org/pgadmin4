@@ -67,7 +67,7 @@ export const sessDataReducer = (state, action) => {
     // If there is any dep listeners get the changes.
     data = getDepChange(action.path, data, state, action);
     deferredList = getDeferredDepChange(
-      action.path, _.cloneDeep(data), state, action
+      action.path, _.cloneDeep(_.omit(data, '__deferred__')), state, action
     );
     data.__deferred__ = deferredList || [];
     /* The queue's length can stay the same across changes, so this tells

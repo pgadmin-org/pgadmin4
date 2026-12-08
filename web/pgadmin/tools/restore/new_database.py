@@ -331,7 +331,8 @@ def check_restore_role(conn, target, role, path, version):
     privilege = 'SET' if version >= 160000 else 'MEMBER'
     status, res = conn.execute_dict(
         'SELECT pg_catalog.pg_has_role(session_user, oid, \'{0}\') '
-        'AS member, rolcreatedb OR rolsuper AS can_create '
+        'AS member, pg_catalog.pg_has_role(current_user, oid, \'{0}\') '
+        'AS can_own, rolcreatedb OR rolsuper AS can_create '
         'FROM pg_catalog.pg_roles WHERE rolname = %(role)s'.format(privilege),
         {'role': role})
     if not status:
@@ -347,6 +348,12 @@ def check_restore_role(conn, target, role, path, version):
             'The database "{0}" cannot be created as role "{1}", because '
             'that role lacks the CREATEDB privilege.').format(target, role),
             status=403)
+    # CREATE DATABASE ... OWNER is checked against current_user.
+    if path == PATH_PRECREATE and not row['can_own']:
+        raise Refusal('role', _(
+            'The database "{0}" cannot be created with role "{1}" as its '
+            'owner, because the role used for this server cannot SET ROLE '
+            'to it.').format(target, role), status=403)
 
 
 def _template_path(manager):
@@ -377,11 +384,13 @@ def drop_target(conn, manager, oid, name):
     manager.db_info.pop(oid, None)
 
 
-def create_target(conn, manager, name):
+def create_target(conn, manager, name, owner=None):
     """Create an empty database from template0; RuntimeError on failure."""
+    # From PostgreSQL 15 only the owner can create in the public schema.
     status, res = conn.execute_scalar(render_template(
         '/'.join([_template_path(manager), 'create.sql']),
-        data={'name': name, 'template': 'template0', 'is_template': False},
+        data={'name': name, 'template': 'template0', 'is_template': False,
+              'datowner': owner},
         conn=conn))
     if not status:
         raise RuntimeError(res)

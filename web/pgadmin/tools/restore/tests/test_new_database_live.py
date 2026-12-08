@@ -99,6 +99,10 @@ class NewDatabasePhaseTwoTestCase(BaseTestGenerator):
         ('Path A replaces: drop, then create, then launch', dict(
             archive='other', existing=True, status=200, creates=True,
             launches=True)),
+        ('Path A with a Role creates the database owned by it', dict(
+            archive='other', existing=True, role='r',
+            role_row=dict(member=True, can_create=False, can_own=True),
+            status=200, creates=True, launches=True, owner='r')),
     ]
 
     @patch(RESTORE + 'os.close')
@@ -176,6 +180,11 @@ class NewDatabasePhaseTwoTestCase(BaseTestGenerator):
             self.assertEqual(len(creates), 1)
             self.assertIn('TEMPLATE = template0', creates[0])
             self.assertIn('IS_TEMPLATE = False', creates[0])
+            owner = getattr(self, 'owner', None)
+            if owner:
+                self.assertIn('OWNER = {0}'.format(owner), creates[0])
+            else:
+                self.assertNotIn('OWNER', creates[0])
             if drops:
                 self.assertGreater(statements.index(creates[0]),
                                    statements.index(drops[0]))

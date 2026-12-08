@@ -248,9 +248,9 @@ and has the same tabs as above, plus a *Target* group on the *General* tab:
   dialog shows a note when this applies.
 * A Plain format file that creates, drops or connects to a database, such as
   one made with *Include CREATE DATABASE statement* or by *Backup Server*, is
-  refused before anything runs. pgAdmin checks the first megabyte of the
-  file. Restore such a file with psql, or make the backup without *Include
-  CREATE DATABASE statement*.
+  refused before anything runs. pgAdmin checks only the first megabyte of the
+  file, so such a command later in the file reaches psql. Restore such a file
+  with psql, or make the backup without *Include CREATE DATABASE statement*.
 
 **Options**
 

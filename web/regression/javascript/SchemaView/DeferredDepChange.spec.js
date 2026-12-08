@@ -16,6 +16,7 @@ class EchoSchema extends BaseUISchema {
   constructor() {
     super({src: '', dst: ''});
     this.oldStates = [];
+    this.topStates = [];
   }
 
   get baseFields() {
@@ -25,6 +26,7 @@ class EchoSchema extends BaseUISchema {
       id: 'dst', label: 'Destination', type: 'text', deps: ['src'],
       deferredDepChange: (state, source, topState, actionObj)=>{
         this.oldStates.push(actionObj.oldState);
+        this.topStates.push(topState);
         return Promise.resolve(()=>({dst: 'from ' + state.src}));
       },
     }];
@@ -56,6 +58,9 @@ describe('deferredDepChange', ()=>{
     expect(schema.oldStates.length).toBeGreaterThan(1);
     for(const oldState of schema.oldStates) {
       expect(oldState).not.toHaveProperty('__deferred__');
+    }
+    for(const topState of schema.topStates) {
+      expect(topState).not.toHaveProperty('__deferred__');
     }
   });
 
