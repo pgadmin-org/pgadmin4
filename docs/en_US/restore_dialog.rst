@@ -232,16 +232,17 @@ and has the same tabs as above, plus a *Target* group on the *General* tab:
 * The role pgAdmin connects with must have the *CREATEDB* privilege or be a
   superuser; otherwise the restore is refused before anything runs.
   pg_restore logs in as the server's *Username* and ignores its *Role*
-  setting. When pg_restore creates the database, that user needs
-  *CREATEDB* too. If you set *Role name*, that user must be able to SET
-  ROLE to it, and the role, not the user, needs *CREATEDB*.
+  setting. If you set *Role name*, that user must be able to SET ROLE to
+  it. When pg_restore creates the database (see below), the user needs
+  *CREATEDB* too, or, if *Role name* is set, the role does instead.
 
 **Database settings**
 
 * When you restore a Custom, tar or Directory format backup under the name of
   the database it was made from, pgAdmin uses pg_restore with the *--create*
   option, so database-level settings (owner, encoding, locale, privileges,
-  comment and configuration) are restored.
+  comment and configuration) are restored. *Owner*, *Privileges* and
+  *Comments* under *Do not save* still leave those settings out.
 * When you restore under a different name, or from a Plain format file,
   pgAdmin creates the database first and those settings are not restored. The
   dialog shows a note when this applies.
