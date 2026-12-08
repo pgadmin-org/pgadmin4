@@ -53,7 +53,7 @@ inputs:
   postgres-major:
     description: PostgreSQL major version to install
     required: false
-    default: '18'
+    default: '19'
 
 outputs:
   prefix:
