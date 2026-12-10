@@ -397,9 +397,7 @@ class SSHTunnel:
                             host, port, e)) from e
                 if transport.is_active() and transport.is_authenticated():
                     self._log_server_key(transport)
-                    self.logger.debug(
-                        'Key exchange: %s',
-                        type(transport.kex_engine).__name__)
+                    self._log_kex_support(transport)
                     return transport
                 transport.close()
 
@@ -411,6 +409,22 @@ class SSHTunnel:
             if agent is not None:
                 # Signing with agent keys is only needed to authenticate.
                 agent.close()
+
+    def _log_kex_support(self, transport):
+        # paramiko discards the agreed kex once the keys are switched, so
+        # report what was offered instead.
+        if not self.logger.isEnabledFor(logging.DEBUG):
+            return
+        try:
+            from paramiko.kex_mlkem import KexMLKEM768X25519
+            available = KexMLKEM768X25519.is_available()
+        except ImportError:
+            available = False
+        self.logger.debug(
+            'ML-KEM hybrid key exchange available: %s; '
+            'mlkem768x25519-sha256 offered: %s', available,
+            'mlkem768x25519-sha256' in
+            transport.get_security_options().kex)
 
     def _log_server_key(self, transport):
         if not self.logger.isEnabledFor(logging.DEBUG):

@@ -355,6 +355,22 @@ class SSHTunnelNoAgentTestCase(_TunnelFixture, BaseTestGenerator):
         self.assertTrue(self.tunnel.is_active)
 
 
+@unittest.skipUnless(MLKEM_AVAILABLE,
+                     'paramiko.kex_mlkem is not available')
+class SSHTunnelKexLogTestCase(_TunnelFixture, BaseTestGenerator):
+    """The debug log says whether the ML-KEM key exchange was offered."""
+
+    def runTest(self):
+        self.server = SSHTestServer()
+        self.tunnel = isolated_tunnel(self.server, password=PASSWORD)
+        with self.assertLogs(self.tunnel.logger, level='DEBUG') as logs:
+            self.tunnel.start()
+        line = [m for m in logs.output if 'ML-KEM' in m]
+        self.assertEqual(len(line), 1, logs.output)
+        self.assertIn('available: True', line[0])
+        self.assertIn('mlkem768x25519-sha256 offered: True', line[0])
+
+
 class SSHTunnelStopTestCase(_TunnelFixture, BaseTestGenerator):
     """stop() closes the listener, open connections and the transport."""
 
