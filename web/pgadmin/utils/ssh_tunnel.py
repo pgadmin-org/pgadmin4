@@ -387,7 +387,7 @@ class SSHTunnel:
                     if transport is not None:
                         transport.close()
                     continue
-                except (paramiko.SSHException, OSError) as e:
+                except (paramiko.SSHException, OSError, EOFError) as e:
                     if transport is not None:
                         transport.close()
                     raise SSHTunnelError(

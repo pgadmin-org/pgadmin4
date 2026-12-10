@@ -23,6 +23,7 @@ import tempfile
 import threading
 import time
 import unittest
+import unittest.mock
 
 import paramiko
 from cryptography.hazmat.primitives import serialization
@@ -285,11 +286,61 @@ class SSHTunnelFailureTestCase(_TunnelFixture, BaseTestGenerator):
             self.tunnel.ssh_port = closed.getsockname()[1]
             closed.close()
 
-        with self.assertRaises(SSHTunnelError):
+        with self.assertRaises(SSHTunnelError) as ctx:
             self.tunnel.start()
+        if self.failure == 'none':
+            self.assertIn('No password or public key available',
+                          str(ctx.exception))
         self.assertFalse(self.tunnel.is_active)
         with self.assertRaises(SSHTunnelError):
             self.tunnel.local_bind_port
+
+
+class SSHTunnelServerModeIsolationTestCase(_TunnelFixture,
+                                           BaseTestGenerator):
+    """With the server mode arguments, the keys and ssh config of the
+    account pgAdmin runs as are not used, even though the server would
+    accept them. Without those arguments (desktop mode) they are."""
+
+    scenarios = [
+        ('Server mode, no credential', dict(
+            isolated=True, options={},
+            message='No password or public key available')),
+        ('Server mode, wrong password', dict(
+            isolated=True, options=dict(password='wrong'), message=None)),
+        ('Desktop mode uses the account\'s default key', dict(
+            isolated=False, options={}, message=None)),
+    ]
+
+    def runTest(self):
+        home = os.path.join(self.tmpdir, 'home')
+        ssh_dir = os.path.join(home, '.ssh')
+        os.makedirs(ssh_dir)
+        key, _ = make_ed25519_key_file(ssh_dir, 'id_ed25519')
+        with open(os.path.join(ssh_dir, 'config'), 'w') as f:
+            f.write('Host *\n    User {0}\n'.format(USERNAME))
+        self.server = SSHTestServer(authorised_key=key)
+
+        environ = {'HOME': home, 'USERPROFILE': home}
+        with unittest.mock.patch.dict(os.environ, environ):
+            if self.isolated:
+                self.tunnel = isolated_tunnel(self.server, **self.options)
+            else:
+                # The default key directory and ssh config file; the user
+                # name comes from ~/.ssh/config.
+                self.tunnel = SSHTunnel('127.0.0.1', self.server.port,
+                                        *REMOTE, allow_agent=False,
+                                        keepalive=0, **self.options)
+            if self.isolated:
+                with self.assertRaises(SSHTunnelError) as ctx:
+                    self.tunnel.start()
+                if self.message:
+                    self.assertIn(self.message, str(ctx.exception))
+                self.assertFalse(self.tunnel.is_active)
+            else:
+                self.tunnel.start()
+                self.assertEqual(round_trip(self.tunnel.local_bind_port),
+                                 b'SELECT 1;')
 
 
 class SSHTunnelStopTestCase(_TunnelFixture, BaseTestGenerator):

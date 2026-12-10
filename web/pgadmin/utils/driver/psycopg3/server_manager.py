@@ -16,7 +16,6 @@ import threading
 import config
 import logging
 import threading
-import warnings
 from contextlib import contextmanager
 from flask import current_app, session
 from flask_security import current_user
@@ -44,19 +43,7 @@ from pgadmin.utils.exception import ObjectGone
 from pgadmin.utils.passexec import build_passexec
 from psycopg.conninfo import make_conninfo, conninfo_to_dict
 
-if config.SUPPORT_SSH_TUNNEL:
-    # sshtunnel (all released 0.x versions) contains `return` inside a
-    # `finally` block in parse_ssh_config(). Python 3.14+ emits a
-    # SyntaxWarning for it at compile time, which pgAdmin logs on every
-    # startup. Silence only that exact warning, only for this import; the
-    # code itself is third-party and cannot be changed here.
-    with warnings.catch_warnings():
-        warnings.filterwarnings(
-            'ignore',
-            message=r"'return' in a 'finally' block",
-            category=SyntaxWarning)
-        from sshtunnel import SSHTunnelForwarder, \
-            BaseSSHTunnelForwarderError
+from pgadmin.utils.ssh_tunnel import SSHTunnel, SSHTunnelError
 
 CONN_STRING = 'CONN:{0}'
 DB_STRING = 'DB:{0}'
@@ -747,7 +734,7 @@ WHERE db.oid = {0}""".format(did))
         """
         This method is used to create ssh tunnel and update the IP Address and
         IP Address and port to localhost and the local bind port return by the
-        SSHTunnelForwarder class.
+        SSHTunnel class.
         :return: True if tunnel is successfully created else error message.
         """
         # Fetch Logged in User Details.
@@ -784,18 +771,21 @@ WHERE db.oid = {0}""".format(did))
             # and password
             ssh_logger = None
             if current_app.debug:
-                ssh_logger = logging.getLogger('sshtunnel')
+                # The forwarder logs through its own module's logger.
+                ssh_logger = logging.getLogger(SSHTunnel.__module__)
                 ssh_logger.setLevel(logging.DEBUG)
                 for h in current_app.logger.handlers:
-                    ssh_logger.addHandler(h)
+                    if h not in ssh_logger.handlers:
+                        ssh_logger.addHandler(h)
             # In desktop mode the account pgAdmin runs as is the user, so
-            # sshtunnel keeps its defaults: the keys in ~/.ssh, ~/.ssh/config
-            # and the ssh-agent are all available, and the agent is only
-            # kept away when the user configured a credential of their own
-            # (#9814). In server mode that account is shared by every pgAdmin
-            # user, so none of its ambient credentials may be used: the
-            # tunnel authenticates only with the password or the identity
-            # file (inside the user's storage directory) the user supplied.
+            # the forwarder keeps its defaults: the keys in ~/.ssh,
+            # ~/.ssh/config and the ssh-agent are all available, and the
+            # agent is only kept away when the user configured a credential
+            # of their own (#9814). In server mode that account is shared
+            # by every pgAdmin user, so none of its ambient credentials may
+            # be used: the tunnel authenticates only with the password or
+            # the identity file (inside the user's storage directory) the
+            # user supplied.
             # Do not read ~/.ssh/id_*, ~/.ssh/config (IdentityFile, User,
             # HostName, ProxyCommand) or the agent, and report a missing
             # identity file as a failure instead of falling back to them.
@@ -824,38 +814,32 @@ WHERE db.oid = {0}""".format(did))
                 if not server_mode:
                     isolation = dict(
                         allow_agent=not self.tunnel_identity_file)
-                self.tunnel_object = SSHTunnelForwarder(
-                    (self.tunnel_host, int(self.tunnel_port)),
-                    ssh_username=self.tunnel_username,
-                    ssh_pkey=tunnel_identity_file,
-                    ssh_private_key_password=tunnel_password,
-                    remote_bind_address=(self.host, self.port),
+                self.tunnel_object = SSHTunnel(
+                    self.tunnel_host, int(self.tunnel_port),
+                    self.host, self.port,
+                    username=self.tunnel_username,
+                    pkey_file=tunnel_identity_file,
+                    pkey_password=tunnel_password,
                     logger=ssh_logger,
-                    set_keepalive=int(self.tunnel_keep_alive),
+                    keepalive=int(self.tunnel_keep_alive),
                     **isolation
                 )
             else:
                 if not server_mode:
                     isolation = dict(allow_agent=not tunnel_password)
-                self.tunnel_object = SSHTunnelForwarder(
-                    (self.tunnel_host, int(self.tunnel_port)),
-                    ssh_username=self.tunnel_username,
-                    ssh_password=tunnel_password,
-                    remote_bind_address=(self.host, self.port),
+                self.tunnel_object = SSHTunnel(
+                    self.tunnel_host, int(self.tunnel_port),
+                    self.host, self.port,
+                    username=self.tunnel_username,
+                    password=tunnel_password,
                     logger=ssh_logger,
-                    set_keepalive=int(self.tunnel_keep_alive),
+                    keepalive=int(self.tunnel_keep_alive),
                     **isolation
                 )
-            # flag tunnel threads in daemon mode to fix hang issue.
-            self.tunnel_object.daemon_forward_servers = True
             self.tunnel_object.start()
             self.saved_tunnel_password_discarded = False
             self.tunnel_created = True
-        except (BaseSSHTunnelForwarderError, ValueError) as e:
-            # sshtunnel raises a bare ValueError rather than one of its own
-            # exceptions when it finds no credential to authenticate with, so
-            # catch that too and report it the same way instead of letting it
-            # escape as an unhandled exception.
+        except SSHTunnelError as e:
             current_app.logger.exception(e)
             return False, gettext(
                 "Failed to create the SSH tunnel. Possible causes:\n"
@@ -878,7 +862,8 @@ WHERE db.oid = {0}""".format(did))
 
     def stop_ssh_tunnel(self):
         # Stop the SSH tunnel if created.
-        if self.tunnel_object and self.tunnel_object.is_active:
+        # stop() even when the transport has died, to release its resources.
+        if self.tunnel_object:
             self.tunnel_object.stop()
             self.local_bind_port = None
             self.tunnel_object = None

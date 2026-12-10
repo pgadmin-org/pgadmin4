@@ -20,8 +20,6 @@ import tempfile
 import unittest
 from unittest.mock import MagicMock, patch
 
-import paramiko
-
 from pgadmin.utils import fs_short_path
 from pgadmin.utils.route import BaseTestGenerator
 from pgadmin.utils.driver.psycopg3 import server_manager as sm
@@ -57,13 +55,13 @@ def _make_manager(auth, identity_file=None):
 
 def _run(manager, server_mode, runtime=False, resolved=None,
          password=None):
-    """Run create_ssh_tunnel with a mocked SSHTunnelForwarder; return
+    """Run create_ssh_tunnel with a mocked SSHTunnel; return
     (result, forwarder mock)."""
     forwarder = MagicMock()
     app = MagicMock()
     app.debug = False
     app.PGADMIN_RUNTIME = runtime
-    with patch.object(sm, 'SSHTunnelForwarder', forwarder, create=True), \
+    with patch.object(sm, 'SSHTunnel', forwarder), \
             patch.object(sm, 'User'), \
             patch.object(sm, 'current_user'), \
             patch.object(sm, 'current_app', app), \
@@ -99,7 +97,7 @@ class TestSSHTunnelServerModeKwargs(
 
 class TestSSHTunnelDesktopModeUnchanged(
         _PureUnitTestSetupMixin, BaseTestGenerator):
-    """Desktop mode (and the runtime) keeps sshtunnel's defaults."""
+    """Desktop mode (and the runtime) keeps the forwarder's defaults."""
 
     scenarios = [
         ('desktop', dict(server_mode=False, runtime=False)),
@@ -151,7 +149,7 @@ class TestSSHTunnelIdentityFileConfinement(
     """The identity file is resolved by the real get_complete_file_path():
     a path that climbs out of the user's storage directory, is absolute,
     or goes through a symlink to the service account's key is refused and
-    never reaches sshtunnel (which would load it through ssh_pkey)."""
+    never reaches the forwarder (which would load it as pkey_file)."""
 
     scenarios = [
         ('inside the storage directory', dict(
@@ -189,8 +187,7 @@ class TestSSHTunnelIdentityFileConfinement(
                 patch.object(self.app, 'PGADMIN_RUNTIME', False), \
                 patch('pgadmin.utils.get_storage_directory',
                       return_value=self.alice), \
-                patch.object(sm, 'SSHTunnelForwarder', forwarder,
-                             create=True), \
+                patch.object(sm, 'SSHTunnel', forwarder), \
                 patch.object(sm, 'User'), \
                 patch.object(sm, 'current_user'), \
                 patch.object(sm, 'current_app', app), \
@@ -208,63 +205,6 @@ class TestSSHTunnelIdentityFileConfinement(
             # get_complete_file_path() returns the short (8.3) form with
             # forward slashes on Windows, unchanged on POSIX.
             self.assertEqual(
-                forwarder.call_args.kwargs['ssh_pkey'],
+                forwarder.call_args.kwargs['pkey_file'],
                 fs_short_path(
                     os.path.join(self.alice, 'mykey')).replace('\\', '/'))
-
-
-class TestSSHTunnelRealSSHTunnelForwarder(
-        _PureUnitTestSetupMixin, BaseTestGenerator):
-    """Use the real sshtunnel (constructing the forwarder does not
-    connect) with a fake service-account HOME."""
-
-    scenarios = [('default', dict())]
-
-    def setUp(self):
-        super().setUp()
-        self.home = tempfile.mkdtemp()
-        self.addCleanup(shutil.rmtree, self.home, True)
-        ssh_dir = os.path.join(self.home, '.ssh')
-        os.makedirs(ssh_dir)
-        paramiko.RSAKey.generate(2048).write_private_key_file(
-            os.path.join(ssh_dir, 'id_rsa'))
-        with open(os.path.join(ssh_dir, 'config'), 'w') as f:
-            f.write('Host bastion\n  User deploy\n'
-                    '  IdentityFile ~/.ssh/id_rsa\n')
-
-    def _build(self, **kwargs):
-        from sshtunnel import SSHTunnelForwarder
-        with patch.dict(os.environ, {'HOME': self.home,
-                                     'USERPROFILE': self.home}):
-            kw = dict(kwargs)
-            if 'ssh_config_file' not in kw:
-                # sshtunnel's default is bound at import time, so name the
-                # file of the fake account explicitly.
-                kw['ssh_config_file'] = os.path.join(
-                    self.home, '.ssh', 'config')
-            return SSHTunnelForwarder(
-                ('bastion', 22), ssh_username='alice', ssh_password='x',
-                remote_bind_address=('127.0.0.1', 5432), **kw)
-
-    def runTest(self):
-        # Old behaviour: the service account's key and ssh config apply.
-        old = self._build(allow_agent=False)
-        self.assertGreaterEqual(len(old.ssh_pkeys), 1)
-
-        # Server mode: nothing from the service account is loaded.
-        new = self._build(**SERVER_MODE_KWARGS)
-        self.assertEqual(new.ssh_pkeys, [])
-        self.assertEqual(new.ssh_username, 'alice')
-        self.assertEqual(new.ssh_password, 'x')
-        self.assertEqual(new.ssh_host, 'bastion')
-
-        # And with no credential at all it fails cleanly.
-        from sshtunnel import SSHTunnelForwarder
-        with patch.dict(os.environ, {'HOME': self.home,
-                                     'USERPROFILE': self.home}), \
-                self.assertRaises(ValueError):
-            SSHTunnelForwarder(
-                ('bastion', 22), ssh_username='alice',
-                ssh_pkey=os.path.join(self.home, 'missing'),
-                remote_bind_address=('127.0.0.1', 5432),
-                **SERVER_MODE_KWARGS)
