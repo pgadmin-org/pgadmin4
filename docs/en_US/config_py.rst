@@ -58,6 +58,38 @@ The configuration files are as follows:
      values are explicitly overridden for any of the variable in any of the
      above file.
 
+TLS settings
+************
+
+``TLS_MIN_VERSION`` sets the oldest TLS version that pgAdmin accepts for its
+own TLS connections. It defaults to ``'TLSv1.3'``; the only other accepted value
+is ``'TLSv1.2'``, and anything else is logged and treated as ``'TLSv1.3'``. It
+applies to:
+
+* outbound HTTPS requests: the AI assistant providers, the upgrade check,
+  pgEdge Starfleet, OAuth2 login and token requests, and the Azure and Google
+  cloud deployment clients;
+* LDAP, for both ``ldaps://`` and StartTLS connections;
+* the HTTPS listener of the container, when ``PGADMIN_ENABLE_TLS`` is set.
+
+It does not apply to the Amazon Web Services (boto3) calls, to the child
+processes that carry out cloud deployments, or to email. It also has no effect
+on connections to PostgreSQL servers, which use the *SSL minimum protocol
+version* setting of each server in libpq.
+
+To allow TLS 1.2, for example for an LDAP server or proxy that cannot do
+TLS 1.3, add this to ``config_local.py``:
+
+.. code-block:: python
+
+    TLS_MIN_VERSION = 'TLSv1.2'
+
+``TLS_GROUPS`` is an optional OpenSSL group list, such as
+``'X25519MLKEM768:X25519'``, for the key exchange groups used in the same
+connections. It is applied only when Python is 3.15 or later; on older versions
+a warning is logged and the setting is ignored. The default, ``None``, uses the
+OpenSSL defaults.
+
 The default ``config.py`` file is shown below for reference:
 
 .. The file is included in two parts, as the PDF build fails ("Dimension too

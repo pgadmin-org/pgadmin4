@@ -111,6 +111,11 @@ There are 3 ways to configure LDAP:
    Specify the value if you have set the LDAP_BIND_USER parameter."
 
 
+.. note:: pgAdmin requires TLS 1.3 for LDAP connections made with *ldaps* or
+    *LDAP_USE_STARTTLS* by default, where earlier releases used TLS 1.2. If your
+    directory server only supports TLS 1.2, set ``TLS_MIN_VERSION = 'TLSv1.2'``
+    in ``config_local.py``. See :ref:`config_py` for details.
+
 Brute-force protection
 **********************
 
