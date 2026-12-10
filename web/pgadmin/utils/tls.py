@@ -26,6 +26,7 @@ _TLS_VERSIONS = {
 }
 _DEFAULT_TLS_VERSION = 'TLSv1.3'
 
+_version_warned = False
 _groups_warned = False
 
 
@@ -57,14 +58,18 @@ def get_tls_min_version():
     Return config.TLS_MIN_VERSION as an ssl.TLSVersion.
 
     Only 'TLSv1.2' and 'TLSv1.3' are accepted; anything else logs a warning
-    and falls back to TLSv1.3.
+    and falls back to TLSv1.3 (the warning is logged once per process).
     """
+    global _version_warned
+
     value = getattr(config, 'TLS_MIN_VERSION', _DEFAULT_TLS_VERSION)
     version = _TLS_VERSIONS.get(value) if isinstance(value, str) else None
     if version is None:
-        _logger.warning(
-            "Invalid TLS_MIN_VERSION %r; it must be 'TLSv1.2' or 'TLSv1.3'. "
-            "Using %s.", value, _DEFAULT_TLS_VERSION)
+        if not _version_warned:
+            _version_warned = True
+            _logger.warning(
+                "Invalid TLS_MIN_VERSION %r; it must be 'TLSv1.2' or "
+                "'TLSv1.3'. Using %s.", value, _DEFAULT_TLS_VERSION)
         version = _TLS_VERSIONS[_DEFAULT_TLS_VERSION]
     return version
 

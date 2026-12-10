@@ -263,6 +263,17 @@ def clear_session():
     return make_json_response(success=1)
 
 
+def _tls_transport():
+    """
+    Return an azure-core transport whose HTTPS connections honour
+    TLS_MIN_VERSION and TLS_GROUPS. The SDK's clients and device code
+    credential take it as their `transport` argument.
+    """
+    from azure.core.pipeline.transport import RequestsTransport
+    from pgadmin.utils.tls_requests import create_session
+    return RequestsTransport(session=create_session(), session_owner=False)
+
+
 def _azure_sdk():
     """Defer heavy Azure SDK imports until required by user actions.
     Repeat calls are cheap via sys.modules caching.
@@ -414,6 +425,7 @@ class Azure:
                 tenant_id=self._tenant_id,
                 timeout=180,
                 prompt_callback=self._azure_interactive_auth_prompt_callback,
+                transport=_tls_transport(),
                 _cache=load_persistent_cache(TokenCachePersistenceOptions(
                     name=self.azure_cache_name, allow_unencrypted_storage=True)
                 )
@@ -427,6 +439,7 @@ class Azure:
                 tenant_id=self._tenant_id,
                 timeout=180,
                 prompt_callback=self._azure_interactive_auth_prompt_callback,
+                transport=_tls_transport(),
                 _cache=load_persistent_cache(TokenCachePersistenceOptions(
                     name=self.azure_cache_name, allow_unencrypted_storage=True)
                 ),
@@ -449,13 +462,16 @@ class Azure:
             return None, str(e)
 
         if type == 'postgresql':
-            client = sdk.PostgreSQLManagementClient(_credentials,
-                                                    self.subscription_id)
+            client = sdk.PostgreSQLManagementClient(
+                _credentials, self.subscription_id,
+                transport=_tls_transport())
         elif type == 'resource':
-            client = sdk.ResourceManagementClient(_credentials,
-                                                  self.subscription_id)
+            client = sdk.ResourceManagementClient(
+                _credentials, self.subscription_id,
+                transport=_tls_transport())
         elif type == 'subscription':
-            client = sdk.SubscriptionClient(_credentials)
+            client = sdk.SubscriptionClient(
+                _credentials, transport=_tls_transport())
 
         self._clients[type] = client
         return self._clients[type], None

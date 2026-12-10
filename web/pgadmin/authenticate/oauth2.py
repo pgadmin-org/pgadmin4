@@ -15,6 +15,8 @@ import os
 import secrets
 
 from authlib.integrations.flask_client import OAuth
+from authlib.integrations.flask_client.apps import FlaskOAuth2App
+from authlib.integrations.requests_client import OAuth2Session
 from flask import current_app, url_for, session, request, \
     redirect, Flask, flash, Response
 from markupsafe import escape
@@ -31,6 +33,7 @@ from pgadmin.utils import PgAdminModule, get_safe_post_login_redirect, \
 from pgadmin.utils.ajax import make_json_response
 from pgadmin.utils.csrf import pgCSRFProtect
 from pgadmin.utils.tls import get_ca_file
+from pgadmin.utils.tls_requests import mount_tls_adapter
 from pgadmin.model import db
 from pgadmin.user_login_check import pga_login_required
 
@@ -308,6 +311,21 @@ def init_app(app):
     warn_on_misplaced_oauth2_config(app)
 
 
+class _TLSOAuth2Session(OAuth2Session):
+    """An authlib OAuth2 session that honours TLS_MIN_VERSION and
+    TLS_GROUPS."""
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        mount_tls_adapter(self)
+
+
+class _TLSOAuth2App(FlaskOAuth2App):
+    """The remote app class authlib registers, using _TLSOAuth2Session for
+    every request (discovery, token exchange, refresh and userinfo)."""
+    client_cls = _TLSOAuth2Session
+
+
 class OAuth2Authentication(BaseAuthentication):
     """OAuth Authentication Class"""
 
@@ -431,6 +449,7 @@ class OAuth2Authentication(BaseAuthentication):
                 })
 
             register_kwargs = {
+                'client_cls': _TLSOAuth2App,
                 'name': oauth2_config['OAUTH2_NAME'],
                 'client_id': oauth2_config['OAUTH2_CLIENT_ID'],
                 'client_secret': (

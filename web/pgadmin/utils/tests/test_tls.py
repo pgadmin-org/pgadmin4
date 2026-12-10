@@ -102,11 +102,14 @@ class TestTlsSettings(BaseTestGenerator):
         context = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
         with patch.object(config, 'TLS_MIN_VERSION', self.value), \
                 patch.object(config, 'TLS_GROUPS', None), \
+                patch.object(tls, '_version_warned', False), \
                 patch.object(tls._logger, 'warning') as mock_warn:
             self.assertIs(tls.apply_tls_settings(context), context)
+            tls.apply_tls_settings(context)
         self.assertEqual(context.minimum_version,
                          getattr(ssl.TLSVersion, self.expected))
-        self.assertEqual(mock_warn.called, self.warns)
+        # The warning is logged once, however often the setting is read.
+        self.assertEqual(mock_warn.call_count, 1 if self.warns else 0)
 
 
 class TestTlsGroups(BaseTestGenerator):
@@ -136,3 +139,51 @@ class TestTlsGroups(BaseTestGenerator):
         with patch.object(config, 'TLS_GROUPS', None):
             tls.apply_tls_settings(with_groups)
         with_groups.set_groups.assert_not_called()
+
+
+class TestContextReachesPools(BaseTestGenerator):
+    """The context from create_ssl_context() is what the urllib3 pools,
+    the requests adapter and the OAuth2 session end up using."""
+
+    def setUp(self):
+        unittest.TestCase.setUp(self)
+
+    def runTest(self):
+        from pgadmin.misc.cloud.utils import get_my_ip
+        from pgacloud.utils.starfleet_api import StarfleetClient
+        from pgadmin.utils.tls_requests import TLSAdapter, create_session
+
+        context = ssl.create_default_context()
+        with patch('pgadmin.misc.cloud.utils.create_ssl_context',
+                   return_value=context), \
+                patch('pgadmin.misc.cloud.utils.urllib3.PoolManager'
+                      ) as mock_pool:
+            mock_pool.return_value.request.return_value.data = b'192.0.2.1'
+            get_my_ip()
+        self.assertIs(mock_pool.call_args.kwargs['ssl_context'], context)
+
+        pool = StarfleetClient(ssl_context=context)._http
+        self.assertIs(pool.connection_pool_kw['ssl_context'], context)
+
+        # requests: verifying connections get the context, unverified ones
+        # only the minimum version.
+        adapter = create_session().get_adapter('https://example.com/')
+        self.assertIsInstance(adapter, TLSAdapter)
+        request = MagicMock(url='https://example.com/')
+        with patch.object(config, 'TLS_MIN_VERSION', 'TLSv1.2'):
+            _, kw = adapter.build_connection_pool_key_attributes(
+                request, True)
+            self.assertIs(kw['ssl_context'], adapter._tls_context)
+            self.assertEqual(adapter._tls_context.minimum_version,
+                             ssl.TLSVersion.TLSv1_3)
+            _, kw = adapter.build_connection_pool_key_attributes(
+                request, False)
+            self.assertNotIn('ssl_context', kw)
+            self.assertEqual(kw['ssl_minimum_version'],
+                             ssl.TLSVersion.TLSv1_2)
+
+        # The OAuth2 login client's sessions use the same adapter.
+        from pgadmin.authenticate.oauth2 import _TLSOAuth2App
+        oauth_session = _TLSOAuth2App.client_cls(client_id='test-client')
+        self.assertIsInstance(
+            oauth_session.get_adapter('https://example.com/'), TLSAdapter)
