@@ -8,8 +8,10 @@
 //////////////////////////////////////////////////////////////
 
 import { CRS } from 'leaflet';
+import {Geometry as WkxGeometry} from 'wkx';
+import {Buffer} from 'buffer';
 import {
-  getCustomTileProvider, getMapCrs, getBaseLayers,
+  getCustomTileProvider, getMapCrs, getBaseLayers, hasRenderableCoordinates,
 } from '../../../pgadmin/tools/sqleditor/static/js/components/sections/GeometryViewerUtils';
 
 const VALID_URL = 'https://tiles.example.com/{z}/{x}/{y}.png';
@@ -136,6 +138,37 @@ describe('GeometryViewerUtils', ()=>{
       }));
       expect(layers.map((l)=>l.name)).toEqual(['Empty', 'Custom']);
       expect(layers.filter((l)=>l.checked).map((l)=>l.name)).toEqual(['Custom']);
+    });
+  });
+
+  describe('hasRenderableCoordinates', ()=>{
+    // EWKB hex as PostgreSQL returns it to the Geometry Viewer.
+    const fromEwkb = (hex)=>WkxGeometry.parse(Buffer.from(hex, 'hex')).toGeoJSON();
+
+    it.each([
+      ['POLYGON EMPTY', '010300000000000000'],
+      ['LINESTRING EMPTY', '010200000000000000'],
+      ['MULTIPOLYGON EMPTY', '010600000000000000'],
+      ['GEOMETRYCOLLECTION EMPTY', '010700000000000000'],
+      ['POINT EMPTY', '0101000000000000000000F87F000000000000F87F'],
+      ['GEOMETRYCOLLECTION(POINT EMPTY, POINT(1 2))',
+        '0107000000020000000101000000000000000000F87F000000000000F87F'
+        + '0101000000000000000000F03F0000000000000040'],
+    ])('rejects %s', (_name, hex)=>{
+      expect(hasRenderableCoordinates(fromEwkb(hex))).toBe(false);
+    });
+
+    it.each([
+      ['POINT(1 2)', '0101000000000000000000F03F0000000000000040'],
+      ['LINESTRING(0 0, 1 1)',
+        '010200000002000000'
+        + '00000000000000000000000000000000'
+        + '000000000000F03F000000000000F03F'],
+      ['GEOMETRYCOLLECTION(LINESTRING EMPTY, POINT(1 2))',
+        '010700000002000000010200000000000000'
+        + '0101000000000000000000F03F0000000000000040'],
+    ])('accepts %s', (_name, hex)=>{
+      expect(hasRenderableCoordinates(fromEwkb(hex))).toBe(true);
     });
   });
 });
