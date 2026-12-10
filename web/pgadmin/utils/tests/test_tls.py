@@ -6,6 +6,7 @@
 # This software is released under the PostgreSQL Licence
 #
 ##########################################################################
+import os
 import ssl
 import sys
 import tempfile
@@ -235,25 +236,28 @@ class TestCustomCaBundle(BaseTestGenerator):
         with patch.object(config, 'TLS_MIN_VERSION', 'TLSv1.3'):
             adapter = TLSAdapter()
         request = MagicMock(url='https://example.com/')
-        with tempfile.NamedTemporaryFile('w', suffix='.pem') as bundle:
-            bundle.write(first)
-            bundle.flush()
-            _, kw = adapter.build_connection_pool_key_attributes(
-                request, bundle.name)
-            context = kw['ssl_context']
-            self.assertIsNot(context, adapter._tls_context)
-            self.assertEqual(context.cert_store_stats()['x509_ca'], 0)
-            # What urllib3 does with ca_certs when it connects.
-            self.assertEqual(kw['ca_certs'], bundle.name)
-            context.load_verify_locations(cafile=kw['ca_certs'])
-            self.assertEqual(context.cert_store_stats()['x509_ca'], 1)
+        # Windows will not reopen a NamedTemporaryFile that is still
+        # open, so write the bundle and close it before it is read.
+        fd, bundle_path = tempfile.mkstemp(suffix='.pem')
+        self.addCleanup(os.remove, bundle_path)
+        with os.fdopen(fd, 'w') as f:
+            f.write(first)
+        _, kw = adapter.build_connection_pool_key_attributes(
+            request, bundle_path)
+        context = kw['ssl_context']
+        self.assertIsNot(context, adapter._tls_context)
+        self.assertEqual(context.cert_store_stats()['x509_ca'], 0)
+        # What urllib3 does with ca_certs when it connects.
+        self.assertEqual(kw['ca_certs'], bundle_path)
+        context.load_verify_locations(cafile=kw['ca_certs'])
+        self.assertEqual(context.cert_store_stats()['x509_ca'], 1)
 
-            self.assertEqual(context.verify_mode, ssl.CERT_REQUIRED)
-            self.assertTrue(context.check_hostname)
-            self.assertEqual(context.minimum_version,
-                             ssl.TLSVersion.TLSv1_3)
+        self.assertEqual(context.verify_mode, ssl.CERT_REQUIRED)
+        self.assertTrue(context.check_hostname)
+        self.assertEqual(context.minimum_version,
+                         ssl.TLSVersion.TLSv1_3)
 
-            # The same path reuses the context, so pools are reused.
-            _, again = adapter.build_connection_pool_key_attributes(
-                request, bundle.name)
-            self.assertIs(again['ssl_context'], context)
+        # The same path reuses the context, so pools are reused.
+        _, again = adapter.build_connection_pool_key_attributes(
+            request, bundle_path)
+        self.assertIs(again['ssl_context'], context)
