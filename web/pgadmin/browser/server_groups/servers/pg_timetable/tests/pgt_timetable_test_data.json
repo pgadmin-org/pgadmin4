@@ -96,6 +96,86 @@
   ],
   "pgt_chain_get": [
     {
+      "name": "Get chain: With live chain on a cron schedule.",
+      "url": "/browser/pgt_chain/obj/",
+      "is_positive_test": true,
+      "inventory_data": {
+        "run_at": "0 0 1 1 *",
+        "live": true
+      },
+      "test_data": {},
+      "mocking_required": false,
+      "mock_data": {},
+      "expected_data": {
+        "status_code": 200,
+        "error_msg": null,
+        "test_result_data": {
+          "next_run_is_null": false
+        }
+      },
+      "is_list": false
+    },
+    {
+      "name": "Get chain: With live chain on an @every schedule.",
+      "url": "/browser/pgt_chain/obj/",
+      "is_positive_test": true,
+      "inventory_data": {
+        "run_at": "@every 1 day",
+        "live": true
+      },
+      "test_data": {},
+      "mocking_required": false,
+      "mock_data": {},
+      "expected_data": {
+        "status_code": 200,
+        "error_msg": null,
+        "test_result_data": {
+          "next_run_is_null": true
+        }
+      },
+      "is_list": false
+    },
+    {
+      "name": "Get chain: With live chain on an @after schedule.",
+      "url": "/browser/pgt_chain/obj/",
+      "is_positive_test": true,
+      "inventory_data": {
+        "run_at": "@after 1 day",
+        "live": true
+      },
+      "test_data": {},
+      "mocking_required": false,
+      "mock_data": {},
+      "expected_data": {
+        "status_code": 200,
+        "error_msg": null,
+        "test_result_data": {
+          "next_run_is_null": true
+        }
+      },
+      "is_list": false
+    },
+    {
+      "name": "Get chain: With live chain on an @reboot schedule.",
+      "url": "/browser/pgt_chain/obj/",
+      "is_positive_test": true,
+      "inventory_data": {
+        "run_at": "@reboot",
+        "live": true
+      },
+      "test_data": {},
+      "mocking_required": false,
+      "mock_data": {},
+      "expected_data": {
+        "status_code": 200,
+        "error_msg": null,
+        "test_result_data": {
+          "next_run_is_null": true
+        }
+      },
+      "is_list": false
+    },
+    {
       "name": "Get chain: With existing chain.",
       "url": "/browser/pgt_chain/obj/",
       "is_positive_test": true,
