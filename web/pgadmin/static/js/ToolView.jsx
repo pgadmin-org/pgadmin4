@@ -17,7 +17,7 @@ import { LAYOUT_EVENTS } from './helpers/Layout';
 import { useApplicationState } from '../../settings/static/ApplicationStateProvider';
 
 
-function ToolForm({actionUrl, params}) {
+function ToolForm({actionUrl, params, target}) {
   const formRef = useRef(null);
 
   useLayoutEffect(()=>{
@@ -25,7 +25,7 @@ function ToolForm({actionUrl, params}) {
   }, []);
 
   return (
-    <form ref={formRef} id="tool-form" action={actionUrl} method="post" hidden>
+    <form ref={formRef} id={target ? `tool-form-${target}` : 'tool-form'} action={actionUrl} method="post" target={target} hidden>
       {Object.keys(params).map((k)=>{
         return k ? <textarea key={k} name={k} defaultValue={params[k]} /> : <></>;
       })}
@@ -36,6 +36,7 @@ function ToolForm({actionUrl, params}) {
 ToolForm.propTypes = {
   actionUrl: PropTypes.string,
   params: PropTypes.object,
+  target: PropTypes.string,
 };
 
 export function getToolTabParams(panelId, toolUrl, formParams, tabParams, restore=false) {
@@ -48,7 +49,7 @@ export function getToolTabParams(panelId, toolUrl, formParams, tabParams, restor
     title: panelId,
     content: (
       <LayoutIframeTab target={panelId} src={formParams ? undefined : toolUrl}>
-        {formParams && <ToolForm actionUrl={toolUrl} params={{...formParams, restore:restore, workSpace: tabParams?.workSpace }}/>}
+        {formParams && <ToolForm actionUrl={toolUrl} params={{...formParams, restore:restore, workSpace: tabParams?.workSpace }} target={panelId}/>}
       </LayoutIframeTab>
     ),
     closable: true,

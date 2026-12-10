@@ -12647,17 +12647,6 @@ __metadata:
   languageName: node
   linkType: hard
 
-"react-frame-component@npm:~5.3.2":
-  version: 5.3.2
-  resolution: "react-frame-component@npm:5.3.2"
-  peerDependencies:
-    prop-types: ^15.8.1 || ^16.0.0 || ^17.0.0 || ^18.0.0
-    react: ">= 16.8 || ^17.0.0 || ^18.0.0 || ^19.0.0"
-    react-dom: ">= 16.8 || ^17.0.0 || ^18.0.0 || ^19.0.0"
-  checksum: 10c0/c158117f832c82ee4e17584b1a8a90ac2080d8fdf8bf9708c1fea5dc38052763e71f378cc09e1e82b8cf67715d9933dde64c011cf7331d2edc33b3383f711206
-  languageName: node
-  linkType: hard
-
 "react-is@npm:^16.13.1, react-is@npm:^16.7.0":
   version: 16.13.1
   resolution: "react-is@npm:16.13.1"
@@ -13260,7 +13249,6 @@ __metadata:
     react-dom: "npm:^19.3.1"
     react-draggable: "npm:^4.7.2"
     react-dropzone: "npm:^20.2.1"
-    react-frame-component: "npm:~5.3.2"
     react-leaflet: "npm:^4.2.1"
     react-resize-detector: "npm:^12.3.0"
     react-rnd: "npm:^10.5.3"
