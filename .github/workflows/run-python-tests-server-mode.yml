@@ -35,6 +35,7 @@ on:
       - 'requirements.txt'
       - 'Makefile'
       - 'tools/setup-python-env.sh'
+      - 'pkg/python-version.txt'
       - '.github/workflows/run-python-tests-server-mode.yml'
   pull_request:
     branches: [ "master" ]
@@ -58,6 +59,7 @@ on:
       - 'requirements.txt'
       - 'Makefile'
       - 'tools/setup-python-env.sh'
+      - 'pkg/python-version.txt'
       - '.github/workflows/run-python-tests-server-mode.yml'
 
   workflow_dispatch:
@@ -85,10 +87,19 @@ jobs:
           # blast radius of an unrelated step compromise.
           persist-credentials: false
 
+      # Test on the Python the Windows and macOS packages ship, which is
+      # where most of our users are.
+      - name: Choose the Python version
+        id: python-version
+        shell: bash
+        run: |
+          version=$(tr -d '\r' < pkg/python-version.txt | sed -n 's/^PYTHON_VERSION=//p')
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+
       - name: Update python version
         uses: actions/setup-python@v7
         with:
-          python-version: '3.10'
+          python-version: ${{ steps.python-version.outputs.version }}
 
       - name: Setup the PGDG APT repo
         # apt-key is deprecated on Ubuntu 24.04+; install the key into

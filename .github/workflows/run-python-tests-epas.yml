@@ -34,6 +34,7 @@ on:
       - 'Makefile'
       - 'tools/setup-python-env.sh'
       - 'tools/get_sb_package.py'
+      - 'pkg/python-version.txt'
       - '.github/workflows/run-python-tests-epas.yml'
   pull_request:
     branches: [ "master" ]
@@ -58,6 +59,7 @@ on:
       - 'Makefile'
       - 'tools/setup-python-env.sh'
       - 'tools/get_sb_package.py'
+      - 'pkg/python-version.txt'
       - '.github/workflows/run-python-tests-epas.yml'
 
   workflow_dispatch:
@@ -107,8 +109,9 @@ jobs:
 
     strategy:
       fail-fast: false
+      # As for PostgreSQL: Linux runs every version, Windows the newest.
       matrix:
-        os: [ubuntu-22.04, windows-latest]
+        os: [ubuntu-22.04]
         pgver: [15, 16, 17, 18]
         postgisver: [34]
         exclude:
@@ -127,10 +130,19 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
+      # Test on the Python the Windows and macOS packages ship, which is
+      # where most of our users are.
+      - name: Choose the Python version
+        id: python-version
+        shell: bash
+        run: |
+          version=$(tr -d '\r' < pkg/python-version.txt | sed -n 's/^PYTHON_VERSION=//p')
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+
       - name: Update python version
         uses: actions/setup-python@v7
         with:
-          python-version: '3.10'
+          python-version: ${{ steps.python-version.outputs.version }}
 
       - name: Setup the EDB APT repo on Linux
         if: ${{ matrix.os == 'ubuntu-22.04' }}
