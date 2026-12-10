@@ -148,3 +148,38 @@ class SSHTunnelAllowAgentTestCase(BaseTestGenerator):
             self.assertIn('Failed to create the SSH tunnel', error)
         else:
             self.assertTrue(success, msg=error)
+
+
+class SSHTunnelReplaceDeadTunnelTestCase(BaseTestGenerator):
+    """create_ssh_tunnel() stops an earlier tunnel object (for instance one
+    check_ssh_tunnel_alive found dead) before it creates a new one, so the
+    old one's sockets are released rather than left to the garbage
+    collector."""
+
+    def runTest(self):
+        manager = server_manager.ServerManager.__new__(
+            server_manager.ServerManager)
+        manager.tunnel_authentication = 0
+        manager.tunnel_host = 'tunnel.example.com'
+        manager.tunnel_port = 22
+        manager.tunnel_username = 'tunneluser'
+        manager.tunnel_keep_alive = 0
+        manager.host = 'db.example.com'
+        manager.port = 5432
+        manager.tunnel_created = False
+        old = MagicMock()
+        manager.tunnel_object = old
+        forwarder = MagicMock()
+
+        with self.app.test_request_context(), \
+            patch.object(config, 'SERVER_MODE', False), \
+            patch.object(server_manager, 'User', MagicMock()), \
+            patch.object(server_manager, 'current_user', MagicMock()), \
+            patch.object(server_manager, 'get_crypt_key',
+                         return_value=(True, 'crypt-key')), \
+                patch.object(server_manager, 'SSHTunnel', forwarder):
+            success, error = manager.create_ssh_tunnel('')
+
+        self.assertTrue(success, msg=error)
+        old.stop.assert_called_once_with()
+        self.assertIs(manager.tunnel_object, forwarder.return_value)

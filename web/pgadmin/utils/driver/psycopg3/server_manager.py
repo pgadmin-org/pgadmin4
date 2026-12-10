@@ -766,6 +766,10 @@ WHERE db.oid = {0}""".format(did))
                 self.saved_tunnel_password_discarded = True
                 tunnel_password = None
 
+        # Release the sockets of any earlier tunnel, e.g. one that
+        # check_ssh_tunnel_alive found dead, before it is replaced.
+        self.stop_ssh_tunnel()
+
         try:
             # If authentication method is 1 then it uses identity file
             # and password
@@ -774,9 +778,6 @@ WHERE db.oid = {0}""".format(did))
                 # The forwarder logs through its own module's logger.
                 ssh_logger = logging.getLogger(SSHTunnel.__module__)
                 ssh_logger.setLevel(logging.DEBUG)
-                for h in current_app.logger.handlers:
-                    if h not in ssh_logger.handlers:
-                        ssh_logger.addHandler(h)
             # In desktop mode the account pgAdmin runs as is the user, so
             # the forwarder keeps its defaults: the keys in ~/.ssh,
             # ~/.ssh/config and the ssh-agent are all available, and the

@@ -154,6 +154,7 @@ class SSHTunnel:
         self._connections = set()
         self._stopping = threading.Event()
         self._started = False
+        self._local_port = None
 
     # ------------------------------------------------------------------
     # Public interface
@@ -172,11 +173,11 @@ class SSHTunnel:
     @property
     def local_bind_port(self):
         """The local port that forwards to the remote address."""
-        listener = self._listener
-        if not self._started or listener is None:
+        port = self._local_port
+        if not self._started or port is None:
             raise SSHTunnelError(
                 'The SSH tunnel is not started. Call start() first.')
-        return listener.getsockname()[1]
+        return port
 
     def start(self):
         """Connect, authenticate and start listening on the local port."""
@@ -187,6 +188,7 @@ class SSHTunnel:
         try:
             self._transport = self._connect_to_gateway()
             self._open_listener()
+            self._local_port = self._listener.getsockname()[1]
         except Exception as e:
             self._teardown()
             if isinstance(e, SSHTunnelError):
@@ -194,7 +196,7 @@ class SSHTunnel:
             raise SSHTunnelError(str(e) or e.__class__.__name__) from e
 
         self._started = True
-        port = self.local_bind_port
+        port = self._local_port
         self.logger.info('SSH tunnel open: %s:%s <> %s:%s',
                          _LOCAL_BIND_HOST, port, *self.remote_address)
         self._accept_thread = threading.Thread(
@@ -395,6 +397,9 @@ class SSHTunnel:
                             host, port, e)) from e
                 if transport.is_active() and transport.is_authenticated():
                     self._log_server_key(transport)
+                    self.logger.debug(
+                        'Key exchange: %s',
+                        type(transport.kex_engine).__name__)
                     return transport
                 transport.close()
 
@@ -551,3 +556,4 @@ class SSHTunnel:
             transport.close()
         self._accept_thread = None
         self._started = False
+        self._local_port = None

@@ -343,6 +343,18 @@ class SSHTunnelServerModeIsolationTestCase(_TunnelFixture,
                                  b'SELECT 1;')
 
 
+class SSHTunnelNoAgentTestCase(_TunnelFixture, BaseTestGenerator):
+    """With allow_agent=False the SSH agent is never even contacted."""
+
+    def runTest(self):
+        self.server = SSHTestServer()
+        self.tunnel = isolated_tunnel(self.server, password=PASSWORD)
+        with unittest.mock.patch.object(paramiko, 'Agent') as agent:
+            self.tunnel.start()
+        agent.assert_not_called()
+        self.assertTrue(self.tunnel.is_active)
+
+
 class SSHTunnelStopTestCase(_TunnelFixture, BaseTestGenerator):
     """stop() closes the listener, open connections and the transport."""
 
@@ -382,6 +394,9 @@ class SSHTunnelTransportLostTestCase(_TunnelFixture, BaseTestGenerator):
             transport.close()
 
         self.assertTrue(wait_for(lambda: not self.tunnel.is_active))
+        # The bound port is recorded at start(), so it can still be read
+        # once the transport has gone.
+        self.assertEqual(self.tunnel.local_bind_port, port)
 
         def refused():
             try:
