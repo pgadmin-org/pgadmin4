@@ -78,13 +78,13 @@ class _FakeServer(threading.Thread):
             except OSError:
                 return
             try:
-                self._handle(conn)
+                self._serve(conn)
             except (OSError, EOFError, struct.error):
                 pass
             finally:
                 conn.close()
 
-    def _handle(self, conn):
+    def _serve(self, conn):
         conn.settimeout(5)
         while True:
             length, code = struct.unpack('!ii', _read_exactly(conn, 8))
