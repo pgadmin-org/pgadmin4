@@ -50,7 +50,8 @@ class PgAdminTls(Tls):
     it calls ssl.SSLContext(version), which cannot express a minimum
     version, and ssl_options can only use the deprecated ssl.OP_NO_TLS*
     flags. So wrap_socket is reimplemented here, following
-    ldap3.core.tls.Tls.wrap_socket for the SSLContext case.
+    ldap3.core.tls.Tls.wrap_socket for the SSLContext case. As a result
+    the Tls version and ssl_options arguments are ignored.
     """
 
     def wrap_socket(self, connection, do_handshake=False):

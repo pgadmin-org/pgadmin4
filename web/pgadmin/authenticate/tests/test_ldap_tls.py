@@ -6,6 +6,7 @@
 # This software is released under the PostgreSQL Licence
 #
 ##########################################################################
+import os
 import ssl
 from unittest.mock import MagicMock, patch
 
@@ -41,3 +42,34 @@ class TestLdapTls(BaseTestGenerator):
         self.assertEqual(context.verify_mode, ssl.CERT_NONE)
         self.assertFalse(context.check_hostname)
         self.assertIs(connection.socket, wrap_socket.return_value)
+
+
+class TestLdapTlsVerification(BaseTestGenerator):
+    """With certificate validation on, the CA is loaded and ldap3's host
+    name check still runs after the handshake."""
+
+    scenarios = [('CERT_REQUIRED with handshake', dict())]
+
+    def runTest(self):
+        import certifi
+        ca_file = certifi.where()
+        self.assertTrue(os.path.isfile(ca_file))
+        tls = PgAdminTls(validate=ssl.CERT_REQUIRED, ca_certs_file=ca_file,
+                         valid_names=['ldap.example.com'])
+        connection = MagicMock()
+        connection.server.host = 'ldap.example.com'
+
+        with patch.object(ssl.SSLContext, 'wrap_socket',
+                          autospec=True) as wrap_socket, \
+                patch.object(ssl.SSLContext,
+                             'load_verify_locations') as load_ca, \
+                patch('pgadmin.authenticate.ldap.check_hostname') as check:
+            tls.wrap_socket(connection, do_handshake=True)
+
+        context = wrap_socket.call_args.args[0]
+        load_ca.assert_called_once_with(ca_file, None, None)
+        self.assertEqual(context.verify_mode, ssl.CERT_REQUIRED)
+        self.assertFalse(context.check_hostname)
+        check.assert_called_once_with(
+            wrap_socket.return_value, 'ldap.example.com',
+            ['ldap.example.com'])

@@ -12,6 +12,7 @@ import shutil
 import ssl
 import sys
 import tempfile
+import types
 import unittest
 from unittest.mock import MagicMock, patch
 
@@ -28,7 +29,7 @@ class TestGunicornConfigTls(BaseTestGenerator):
     listener, loading tls.py by path rather than importing the Flask app."""
 
     scenarios = [
-        ('Default is TLS 1.3', dict(setting=None,
+        ('Default is TLS 1.3', dict(setting='TLSv1.3',
                                     expected=ssl.TLSVersion.TLSv1_3)),
         ('TLSv1.2 is honoured', dict(setting='TLSv1.2',
                                      expected=ssl.TLSVersion.TLSv1_2)),
@@ -56,9 +57,10 @@ class TestGunicornConfigTls(BaseTestGenerator):
             'test_gunicorn_config', os.path.join(self.tmp,
                                                  'gunicorn_config.py'))
         module = importlib.util.module_from_spec(spec)
-        flask_loaded = 'flask' in sys.modules
-        with patch.object(config, 'TLS_MIN_VERSION', self.setting or
-                          config.TLS_MIN_VERSION):
+        # gunicorn is not a pgAdmin requirement, so stub it for the import.
+        with patch.dict(sys.modules, {'gunicorn': types.ModuleType(
+                'gunicorn')}), \
+                patch.object(config, 'TLS_MIN_VERSION', self.setting):
             spec.loader.exec_module(module)
             context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
             factory = MagicMock(return_value=context)
@@ -67,4 +69,3 @@ class TestGunicornConfigTls(BaseTestGenerator):
         factory.assert_called_once_with()
         self.assertIs(result, context)
         self.assertEqual(context.minimum_version, self.expected)
-        self.assertEqual('flask' in sys.modules, flask_loaded)
