@@ -96,6 +96,9 @@ _.extend(pgBrowser.keyboardNavigation, {
       alt:event?.altKey,
       shift:event?.shiftKey,
       control:event?.ctrlKey,
+      // On macOS a shortcut configured with Cmd is stored with ctrl_is_meta
+      // set, and parseShortcutValue only emits 'meta+' from that flag.
+      ctrl_is_meta:event?.metaKey,
       key:{
         char:event?.key
       }
