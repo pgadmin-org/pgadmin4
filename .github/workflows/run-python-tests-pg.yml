@@ -27,6 +27,7 @@ on:
       - 'Makefile'
       - 'tools/setup-python-env.sh'
       - 'tools/get_sb_package.py'
+      - 'pkg/python-version.txt'
       - '.github/workflows/run-python-tests-pg.yml'
   pull_request:
     branches: [ "master" ]
@@ -51,6 +52,7 @@ on:
       - 'Makefile'
       - 'tools/setup-python-env.sh'
       - 'tools/get_sb_package.py'
+      - 'pkg/python-version.txt'
       - '.github/workflows/run-python-tests-pg.yml'
 
   workflow_dispatch:
@@ -73,19 +75,46 @@ jobs:
       PG_TIMETABLE_VERSION: ${{ inputs.pg_timetable_version || '6.3.0' }}
     strategy:
       fail-fast: false
+      # Bugs that depend on the server version are in catalog queries, and
+      # show up on any platform, so Linux runs every version whilst Windows
+      # and macOS run only the newest. One more Linux job runs on the oldest
+      # Python we support.
       matrix:
-        os: [macos-latest, ubuntu-22.04, windows-latest]
+        os: [ubuntu-22.04]
         pgver: [15, 16, 17, 18, 19]
+        python: [packaged]
+        include:
+          - os: macos-latest
+            pgver: 19
+            python: packaged
+          - os: windows-latest
+            pgver: 19
+            python: packaged
+          - os: ubuntu-22.04
+            pgver: 19
+            python: '3.9'
 
     runs-on: ${{ matrix.os }}
 
     steps:
       - uses: actions/checkout@v7
 
+      # Test on the Python the Windows and macOS packages ship, which is
+      # where most of our users are, unless the matrix names another.
+      - name: Choose the Python version
+        id: python-version
+        shell: bash
+        run: |
+          version='${{ matrix.python }}'
+          if [ "$version" = packaged ]; then
+            version=$(tr -d '\r' < pkg/python-version.txt | sed -n 's/^PYTHON_VERSION=//p')
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+
       - name: Update python version
         uses: actions/setup-python@v7
         with:
-          python-version: '3.10'
+          python-version: ${{ steps.python-version.outputs.version }}
 
       - name: Setup the PGDG APT repo on Linux
         if: ${{ matrix.os == 'ubuntu-22.04' }}
@@ -421,14 +450,14 @@ jobs:
         if: success() || failure()
         uses: actions/upload-artifact@v7
         with:
-          name: server-log-${{ matrix.os }}-pg${{ matrix.pgver }}
+          name: server-log-${{ matrix.os }}-pg${{ matrix.pgver }}-py${{ matrix.python }}
           path: var/pgadmin4.log
 
       - name: Archive regression log
         if: success() || failure()
         uses: actions/upload-artifact@v7
         with:
-          name: regression-log-${{ matrix.os }}-pg${{ matrix.pgver }}
+          name: regression-log-${{ matrix.os }}-pg${{ matrix.pgver }}-py${{ matrix.python }}
           path: web/regression/regression.log
 
 

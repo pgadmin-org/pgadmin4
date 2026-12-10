@@ -43,7 +43,9 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        pgver: [15, 16, 17, 18, 19]
+        # These drive the UI, which rarely depends on the server version, so
+        # the oldest and newest supported versions are enough.
+        pgver: [15, 19]
 
     runs-on: ubuntu-22.04
 
