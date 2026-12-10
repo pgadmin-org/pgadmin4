@@ -14,6 +14,7 @@ from unittest.mock import MagicMock, patch
 
 import certifi
 import config
+import urllib3
 from pgadmin.utils.route import BaseTestGenerator
 import pgadmin.utils.tls as tls
 from pgadmin.utils.tls import ca_file_env, create_ssl_context, get_ca_file
@@ -73,6 +74,7 @@ class TestCreateSslContext(BaseTestGenerator):
 
     def runTest(self):
         with patch.object(config, 'CA_FILE', '/nonexistent/cacert.pem'), \
+                patch.object(config, 'TLS_MIN_VERSION', 'TLSv1.3'), \
                 patch('pgadmin.utils.tls.ssl.create_default_context',
                       wraps=ssl.create_default_context) as mock_ctx:
             context = create_ssl_context()
@@ -134,6 +136,18 @@ class TestTlsGroups(BaseTestGenerator):
                 tls.apply_tls_settings(without)
             self.assertEqual(mock_warn.call_count, 1)
 
+        # A list OpenSSL rejects (Python 3.15+ raises ssl.SSLError) logs
+        # one error and leaves the default groups, rather than raising.
+        rejecting = MagicMock()
+        rejecting.set_groups.side_effect = ssl.SSLError('bad groups')
+        with patch.object(config, 'TLS_GROUPS', 'NOT-A-GROUP'), \
+                patch.object(tls, '_groups_error_logged', False), \
+                patch.object(tls._logger, 'error') as mock_error:
+            self.assertIs(tls.apply_tls_settings(rejecting), rejecting)
+            tls.apply_tls_settings(rejecting)
+        self.assertEqual(mock_error.call_count, 1)
+        self.assertIn('TLS_GROUPS', mock_error.call_args.args[0])
+
         # Unset groups never touch set_groups.
         with_groups.reset_mock()
         with patch.object(config, 'TLS_GROUPS', None):
@@ -165,25 +179,81 @@ class TestContextReachesPools(BaseTestGenerator):
         pool = StarfleetClient(ssl_context=context)._http
         self.assertIs(pool.connection_pool_kw['ssl_context'], context)
 
-        # requests: verifying connections get the context, unverified ones
-        # only the minimum version.
-        adapter = create_session().get_adapter('https://example.com/')
+        # requests: every connection gets a context with the TLS settings.
+        with patch.object(config, 'TLS_MIN_VERSION', 'TLSv1.3'):
+            adapter = create_session().get_adapter('https://example.com/')
         self.assertIsInstance(adapter, TLSAdapter)
         request = MagicMock(url='https://example.com/')
-        with patch.object(config, 'TLS_MIN_VERSION', 'TLSv1.2'):
-            _, kw = adapter.build_connection_pool_key_attributes(
-                request, True)
-            self.assertIs(kw['ssl_context'], adapter._tls_context)
-            self.assertEqual(adapter._tls_context.minimum_version,
-                             ssl.TLSVersion.TLSv1_3)
-            _, kw = adapter.build_connection_pool_key_attributes(
-                request, False)
-            self.assertNotIn('ssl_context', kw)
-            self.assertEqual(kw['ssl_minimum_version'],
-                             ssl.TLSVersion.TLSv1_2)
+        _, kw = adapter.build_connection_pool_key_attributes(request, True)
+        self.assertIs(kw['ssl_context'], adapter._tls_context)
+        self.assertEqual(adapter._tls_context.minimum_version,
+                         ssl.TLSVersion.TLSv1_3)
+
+        # verify=False: a non-verifying context, not ssl_minimum_version
+        # (which urllib3 1.26 rejects as a pool key).
+        _, kw = adapter.build_connection_pool_key_attributes(request, False)
+        self.assertNotIn('ssl_minimum_version', kw)
+        context = kw['ssl_context']
+        self.assertEqual(context.verify_mode, ssl.CERT_NONE)
+        self.assertFalse(context.check_hostname)
+        self.assertEqual(context.minimum_version, ssl.TLSVersion.TLSv1_3)
+
+        # The kwargs build a real urllib3 pool in every verify mode.
+        with tempfile.TemporaryDirectory() as ca_dir:
+            for verify in (False, True, certifi.where(), ca_dir):
+                host_params, kw = \
+                    adapter.build_connection_pool_key_attributes(
+                        request, verify)
+                pool = urllib3.PoolManager().connection_from_host(
+                    **host_params, pool_kwargs=kw)
+                self.assertIs(pool.conn_kw['ssl_context'], kw['ssl_context'])
 
         # The OAuth2 login client's sessions use the same adapter.
         from pgadmin.authenticate.oauth2 import _TLSOAuth2App
         oauth_session = _TLSOAuth2App.client_cls(client_id='test-client')
         self.assertIsInstance(
             oauth_session.get_adapter('https://example.com/'), TLSAdapter)
+
+
+class TestCustomCaBundle(BaseTestGenerator):
+    """When verify is a CA bundle path, only that bundle is trusted: the
+    context urllib3 loads it into starts with no CA certificates."""
+
+    def setUp(self):
+        unittest.TestCase.setUp(self)
+
+    def runTest(self):
+        from pgadmin.utils.tls_requests import TLSAdapter
+
+        # A bundle holding just the first certificate of certifi's.
+        with open(certifi.where()) as f:
+            pem = f.read()
+        end = '-----END CERTIFICATE-----'
+        first = pem[pem.index('-----BEGIN CERTIFICATE-----'):
+                    pem.index(end) + len(end)] + '\n'
+
+        with patch.object(config, 'TLS_MIN_VERSION', 'TLSv1.3'):
+            adapter = TLSAdapter()
+        request = MagicMock(url='https://example.com/')
+        with tempfile.NamedTemporaryFile('w', suffix='.pem') as bundle:
+            bundle.write(first)
+            bundle.flush()
+            _, kw = adapter.build_connection_pool_key_attributes(
+                request, bundle.name)
+            context = kw['ssl_context']
+            self.assertIsNot(context, adapter._tls_context)
+            self.assertEqual(context.cert_store_stats()['x509_ca'], 0)
+            # What urllib3 does with ca_certs when it connects.
+            self.assertEqual(kw['ca_certs'], bundle.name)
+            context.load_verify_locations(cafile=kw['ca_certs'])
+            self.assertEqual(context.cert_store_stats()['x509_ca'], 1)
+
+            self.assertEqual(context.verify_mode, ssl.CERT_REQUIRED)
+            self.assertTrue(context.check_hostname)
+            self.assertEqual(context.minimum_version,
+                             ssl.TLSVersion.TLSv1_3)
+
+            # The same path reuses the context, so pools are reused.
+            _, again = adapter.build_connection_pool_key_attributes(
+                request, bundle.name)
+            self.assertIs(again['ssl_context'], context)

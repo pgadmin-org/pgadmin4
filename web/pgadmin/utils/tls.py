@@ -28,6 +28,7 @@ _DEFAULT_TLS_VERSION = 'TLSv1.3'
 
 _version_warned = False
 _groups_warned = False
+_groups_error_logged = False
 
 
 def get_ca_file():
@@ -80,9 +81,11 @@ def apply_tls_settings(context):
 
     The groups are only applied where SSLContext.set_groups exists (Python
     3.15 and later); on older versions a single warning is logged if
-    TLS_GROUPS is set. Returns the context so that calls can be chained.
+    TLS_GROUPS is set. If OpenSSL rejects TLS_GROUPS, a single error is
+    logged and the context keeps its default groups. Returns the context so
+    that calls can be chained.
     """
-    global _groups_warned
+    global _groups_warned, _groups_error_logged
 
     context.minimum_version = get_tls_min_version()
 
@@ -90,7 +93,14 @@ def apply_tls_settings(context):
     if groups:
         set_groups = getattr(context, 'set_groups', None)
         if set_groups is not None:
-            set_groups(groups)
+            try:
+                set_groups(groups)
+            except (ssl.SSLError, ValueError) as e:
+                if not _groups_error_logged:
+                    _groups_error_logged = True
+                    _logger.error(
+                        "Invalid TLS_GROUPS %r (%s); using the default "
+                        "groups of OpenSSL instead.", groups, e)
         elif not _groups_warned:
             _groups_warned = True
             _logger.warning(

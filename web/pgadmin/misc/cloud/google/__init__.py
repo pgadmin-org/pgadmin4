@@ -417,14 +417,22 @@ def _tls_http(credentials):
     """
     Return an authorised httplib2 client for googleapiclient's `http`
     argument that honours TLS_MIN_VERSION. httplib2 only takes a minimum
-    version, so TLS_GROUPS does not apply to these API calls.
+    version, so TLS_GROUPS does not apply to these API calls. The timeout
+    and redirect codes follow googleapiclient.http.build_http().
     """
+    import socket
     import google_auth_httplib2
     import httplib2
+    from googleapiclient.http import DEFAULT_HTTP_TIMEOUT_SEC
     from pgadmin.utils.tls import get_tls_min_version
-    return google_auth_httplib2.AuthorizedHttp(
-        credentials,
-        http=httplib2.Http(tls_minimum_version=get_tls_min_version()))
+    timeout = socket.getdefaulttimeout()
+    if timeout is None:
+        timeout = DEFAULT_HTTP_TIMEOUT_SEC
+    http = httplib2.Http(timeout=timeout,
+                         tls_minimum_version=get_tls_min_version())
+    # Google APIs use 308 for resumable uploads, not as a redirect.
+    http.redirect_codes = http.redirect_codes - {308}
+    return google_auth_httplib2.AuthorizedHttp(credentials, http=http)
 
 
 class Google:

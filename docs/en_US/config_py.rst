@@ -86,9 +86,11 @@ TLS 1.3, add this to ``config_local.py``:
 
 ``TLS_GROUPS`` is an optional OpenSSL group list, such as
 ``'X25519MLKEM768:X25519'``, for the key exchange groups used in the same
-connections. It is applied only when Python is 3.15 or later; on older versions
-a warning is logged and the setting is ignored. The default, ``None``, uses the
-OpenSSL defaults.
+connections, except the Google cloud deployment API calls, which take only the
+minimum TLS version. It is applied only when Python is 3.15 or later; on older
+versions a warning is logged and the setting is ignored. If OpenSSL rejects the
+list, an error naming ``TLS_GROUPS`` is logged and the OpenSSL default groups
+are used. The default, ``None``, uses the OpenSSL defaults.
 
 The default ``config.py`` file is shown below for reference:
 
