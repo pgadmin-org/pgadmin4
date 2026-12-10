@@ -111,7 +111,7 @@
     "react-arborist": "^3.16.0",
     "react-aspen": "^1.2.0",
     "react-checkbox-tree": "^2.1.1",
-    "react-data-grid": "https://github.com/pgadmin-org/react-data-grid.git#d9dccda1ff4bfc155b6893d0c0ff7585cf0bc101",
+    "react-data-grid": "https://github.com/pgadmin-org/react-data-grid.git#427b9ea14f676eed7ba16648672f889ada22c9f9",
     "react-dnd": "^16.0.1",
     "react-dnd-html5-backend": "^16.0.1",
     "react-dom": "^19.3.1",

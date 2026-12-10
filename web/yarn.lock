@@ -12728,13 +12728,13 @@ __metadata:
   languageName: node
   linkType: hard
 
-"react-data-grid@https://github.com/pgadmin-org/react-data-grid.git#d9dccda1ff4bfc155b6893d0c0ff7585cf0bc101":
-  version: 7.0.0-beta.58
-  resolution: "react-data-grid@https://github.com/pgadmin-org/react-data-grid.git#commit=d9dccda1ff4bfc155b6893d0c0ff7585cf0bc101"
+"react-data-grid@https://github.com/pgadmin-org/react-data-grid.git#427b9ea14f676eed7ba16648672f889ada22c9f9":
+  version: 7.0.0-beta.64
+  resolution: "react-data-grid@https://github.com/pgadmin-org/react-data-grid.git#commit=427b9ea14f676eed7ba16648672f889ada22c9f9"
   peerDependencies:
     react: ^19.2
     react-dom: ^19.2
-  checksum: 10c0/53bc16d319c07fe5a4b4450f6afbab06b6d8210aebca2724ab13d339bf523fafb41af26d0e4991d0270aede6796e29c8fd388e7555219043398e8387e2c14a35
+  checksum: 10c0/5ad8d9fabde7f8fd66e5377f16f2dcb6fea2d17736ad8e617c42054da1644288722ba7826c8d2e78d7ef3bb331845c9d4629833c65c4ae18c3ebec7725e012cc
   languageName: node
   linkType: hard
 
@@ -13425,7 +13425,7 @@ __metadata:
     react-arborist: "npm:^3.16.0"
     react-aspen: "npm:^1.2.0"
     react-checkbox-tree: "npm:^2.1.1"
-    react-data-grid: "https://github.com/pgadmin-org/react-data-grid.git#d9dccda1ff4bfc155b6893d0c0ff7585cf0bc101"
+    react-data-grid: "https://github.com/pgadmin-org/react-data-grid.git#427b9ea14f676eed7ba16648672f889ada22c9f9"
     react-dnd: "npm:^16.0.1"
     react-dnd-html5-backend: "npm:^16.0.1"
     react-dom: "npm:^19.3.1"
