@@ -22,8 +22,9 @@
 # relevant packages.
 ###########################################################
 pbr==7.1.3
-pycodestyle>=2.15.0
-selenium==4.44.0; python_version <= '3.9'
+pycodestyle==2.14.*; python_version <= '3.9'
+pycodestyle>=2.15.0; python_version > '3.9'
+selenium==4.36.0; python_version <= '3.9'
 selenium==4.54.0; python_version > '3.9'
 testscenarios==0.5.0; python_version <= '3.9'
 testscenarios==0.7.0; python_version > '3.9'
