@@ -235,6 +235,11 @@ class SSHTunnelAuthTestCase(_TunnelFixture, BaseTestGenerator):
             options['host_pkey_directories'] = [self.tmpdir]
         else:
             key, path = make_ed25519_key_file(self.tmpdir, 'id_cfg')
+            # paramiko replaces every '~' in IdentityFile with the home
+            # directory, and Windows runners' temporary directory is an
+            # 8.3 short name such as C:\\Users\\RUNNER~1, so use the
+            # long form of the path.
+            path = os.path.realpath(path)
             self.server = SSHTestServer(authorised_key=key)
             config_file = os.path.join(self.tmpdir, 'config')
             with open(config_file, 'w') as f:
