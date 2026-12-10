@@ -239,27 +239,49 @@ SelectableHeaderRenderer.propTypes = {
   isCellSelected: PropTypes.bool,
 };
 
+/* react-data-grid calls renderCell, renderEditCell and renderHeaderCell as
+ * plain functions, and its compiled components memoise those calls, so a
+ * renderer that calls hooks directly loses them on some renders and React
+ * throws "Rendered fewer hooks than expected". Render such components as
+ * elements instead, as react-data-grid's own SelectColumn does.
+ */
+function asRenderer(Component) {
+  const render = (props)=><Component {...props} />;
+  return render;
+}
+
+const renderers = {
+  TextFormatter: asRenderer(Formatters.TextFormatter),
+  NumberFormatter: asRenderer(Formatters.NumberFormatter),
+  BinaryFormatter: asRenderer(Formatters.BinaryFormatter),
+  TextEditor: asRenderer(Editors.TextEditor),
+  NumberEditor: asRenderer(Editors.NumberEditor),
+  CheckboxEditor: asRenderer(Editors.CheckboxEditor),
+  JsonTextEditor: asRenderer(Editors.JsonTextEditor),
+  SelectAllHeaderRenderer: asRenderer(SelectAllHeaderRenderer),
+};
+
 function setEditorFormatter(col) {
   // If grid is editable then add editor else make it readonly
   if (col.cell == 'oid' && col.name == 'oid') {
     col.renderEditCell = null;
-    col.renderCell = Formatters.TextFormatter;
+    col.renderCell = renderers.TextFormatter;
   } else if (col.cell == 'Json') {
-    col.renderEditCell = Editors.JsonTextEditor;
-    col.renderCell = Formatters.TextFormatter;
+    col.renderEditCell = renderers.JsonTextEditor;
+    col.renderCell = renderers.TextFormatter;
   } else if (['number', 'oid'].indexOf(col.cell) != -1 || ['xid', 'real'].indexOf(col.type) != -1) {
-    col.renderCell = Formatters.NumberFormatter;
-    col.renderEditCell = Editors.NumberEditor;
+    col.renderCell = renderers.NumberFormatter;
+    col.renderEditCell = renderers.NumberEditor;
   } else if (col.cell == 'boolean') {
-    col.renderEditCell = Editors.CheckboxEditor;
-    col.renderCell = Formatters.TextFormatter;
+    col.renderEditCell = renderers.CheckboxEditor;
+    col.renderCell = renderers.TextFormatter;
   } else if (col.cell == 'binary') {
     // We do not support editing binary data in SQL editor and data grid.
     col.renderEditCell = null;
-    col.renderCell = Formatters.BinaryFormatter;
+    col.renderCell = renderers.BinaryFormatter;
   } else {
-    col.renderEditCell = Editors.TextEditor;
-    col.renderCell = Formatters.TextFormatter;
+    col.renderEditCell = renderers.TextEditor;
+    col.renderCell = renderers.TextFormatter;
   }
 }
 
@@ -372,7 +394,7 @@ function formatColumns(columns, dataChangeStore, selectedColumns, onColumnSelect
   }
 
   let rowNumCol = retColumns[0];
-  rowNumCol.renderHeaderCell = SelectAllHeaderRenderer;
+  rowNumCol.renderHeaderCell = renderers.SelectAllHeaderRenderer;
   rowNumCol.renderCell = (props)=>{
     return <RowNumColFormatter {...props} rowKeyGetter={rowKeyGetter} dataChangeStore={dataChangeStore} onSelectedColumnsChange={onSelectedColumnsChange} />;
   };

@@ -118,7 +118,9 @@ const columns = [
     key: 'Filename',
     name: gettext('Name'),
     renderCell: FileNameFormatter,
-    renderEditCell: FileNameEditor,
+    // FileNameEditor uses hooks, and react-data-grid calls renderEditCell as a
+    // plain function inside memoised code, so render it as an element.
+    renderEditCell: (props)=><FileNameEditor {...props} />,
   },{
     key: 'Properties.DateModified',
     name: gettext('Date Modified'),
