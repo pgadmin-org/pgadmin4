@@ -14,6 +14,7 @@ jest.mock('../../../pgadmin/static/js/pgadmin', () =>
 
 import pgAdmin from 'sources/pgadmin';
 import '../../../pgadmin/browser/static/js/keyboard';
+import * as keyShort from '../../../pgadmin/static/js/keyboard_shortcuts';
 
 // Cycling between workspace tabs must stay in the workspace: the object
 // explorer is a tab-set of its own, and the SQL editor, ERD and Schema Diff
@@ -328,5 +329,53 @@ describe('keyboardNavigation.bindRightPanel', () => {
       expect(docker.schema_diff_workspace.close)
         .toHaveBeenCalledWith('id-schema-diff-1');
     });
+  });
+});
+
+/* Tools such as the Query Tool run in an iframe and pass the shortcuts they
+ * catch to the main window, which must see the same shortcut string it bound
+ * (issue #10985). */
+describe('keyboardNavigation.triggerIframeEventsBroadcast', () => {
+  const nav = pgAdmin.Browser.keyboardNavigation;
+  let postMessageSpy, isMacSpy;
+
+  beforeEach(() => {
+    isMacSpy = jest.spyOn(keyShort, 'isMac');
+    postMessageSpy = jest.spyOn(nav.iframeEventsChannel, 'postMessage')
+      .mockImplementation(() => {});
+    nav.shortcutsString = 'alt+meta+arrowright,ctrl+alt+pagedown';
+  });
+
+  afterEach(() => {
+    postMessageSpy.mockRestore();
+    isMacSpy.mockRestore();
+  });
+
+  const keyEvent = (init) => new KeyboardEvent('keydown', init);
+
+  it.each([
+    ['Cmd on macOS', true,
+      {key: 'ArrowRight', altKey: true, metaKey: true}, 'alt+meta+arrowright'],
+    ['Ctrl on macOS', true,
+      {key: 'PageDown', altKey: true, ctrlKey: true}, 'alt+ctrl+pagedown'],
+    ['Ctrl elsewhere', false,
+      {key: 'PageDown', altKey: true, ctrlKey: true}, 'alt+ctrl+pagedown'],
+    ['the Windows key elsewhere', false,
+      {key: 'ArrowRight', altKey: true, metaKey: true}, 'alt+arrowright'],
+  ])('sends a shortcut using %s', (_label, mac, init, expected) => {
+    isMacSpy.mockReturnValue(mac);
+
+    expect(nav.triggerIframeEventsBroadcast(keyEvent(init))).toBe(true);
+    expect(postMessageSpy).toHaveBeenCalledWith(expected);
+  });
+
+  it('recognises a Cmd shortcut as one of pgAdmin\'s own', () => {
+    isMacSpy.mockReturnValue(true);
+
+    expect(nav.triggerIframeEventsBroadcast(keyEvent(
+      {key: 'ArrowRight', altKey: true, metaKey: true}), true)).toBe(true);
+    expect(nav.triggerIframeEventsBroadcast(keyEvent(
+      {key: 'ArrowLeft', altKey: true, metaKey: true}), true)).toBe(false);
+    expect(postMessageSpy).toHaveBeenCalledTimes(1);
   });
 });
