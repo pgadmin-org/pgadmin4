@@ -44,7 +44,8 @@ class StarfleetError(Exception):
 class StarfleetClient:
     def __init__(self, api_url=DEFAULT_API_URL, client_id=None,
                  client_secret=None, token=None, expires_at=None,
-                 http=None, ca_certs=None, tenant_id=None, refresh=None):
+                 http=None, ca_certs=None, tenant_id=None, refresh=None,
+                 ssl_context=None):
         """refresh, if given, is a callable returning a fresh
         (access_token, expires_in) pair for a user sign-in."""
         self.api_url = (api_url or DEFAULT_API_URL).rstrip('/')
@@ -58,7 +59,8 @@ class StarfleetClient:
         # honour SSL_CERT_FILE; pgAdmin sets that for its background jobs.
         self._http = http or urllib3.PoolManager(
             timeout=urllib3.Timeout(connect=10, read=60), retries=False,
-            cert_reqs='CERT_REQUIRED', ca_certs=ca_certs)
+            cert_reqs='CERT_REQUIRED', ca_certs=ca_certs,
+            ssl_context=ssl_context)
 
     def _can_mint(self):
         return bool(self.client_id and self.client_secret) or \
@@ -199,13 +201,14 @@ class Auth0Client:
     sign-in uses."""
 
     def __init__(self, domain, client_id, audience=None, http=None,
-                 ca_certs=None):
+                 ca_certs=None, ssl_context=None):
         self.base_url = 'https://' + domain.strip().rstrip('/')
         self.client_id = client_id
         self.audience = audience
         self._http = http or urllib3.PoolManager(
             timeout=urllib3.Timeout(connect=10, read=30), retries=False,
-            cert_reqs='CERT_REQUIRED', ca_certs=ca_certs)
+            cert_reqs='CERT_REQUIRED', ca_certs=ca_certs,
+            ssl_context=ssl_context)
 
     def _post(self, path, form):
         try:
