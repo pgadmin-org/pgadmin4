@@ -162,13 +162,14 @@ def _abort_waiting_target(self, utils):
     failed, attach to it directly and abort it; otherwise it keeps running
     and the test database cannot be dropped.
     """
-    connection = utils.get_db_connection(self.db_name,
-                                         self.server['username'],
-                                         self.server['db_password'],
-                                         self.server['host'],
-                                         self.server['port'],
-                                         self.server['sslmode'])
+    connection = None
     try:
+        connection = utils.get_db_connection(self.db_name,
+                                             self.server['username'],
+                                             self.server['db_password'],
+                                             self.server['host'],
+                                             self.server['port'],
+                                             self.server['sslmode'])
         connection.autocommit = True
         pg_cursor = connection.cursor()
         pg_cursor.execute(
@@ -178,7 +179,8 @@ def _abort_waiting_target(self, utils):
         print('Failed to abort the debugger target: {0}'.format(e),
               file=sys.stderr)
     finally:
-        connection.close()
+        if connection is not None:
+            connection.close()
 
 
 def _cleanup_and_fail(self, utils, db_utils, msg):
