@@ -1707,5 +1707,277 @@
         "status_code": 200
       }
     }
+  ],
+  "deposit_value": [
+    {
+      "name": "Debugger deposit value",
+      "url": "debugger/deposit_value/",
+      "is_positive_test": true,
+      "mocking_required": false,
+      "type": "direct",
+      "add_extension": true,
+      "init_target": true,
+      "data": [
+        {
+          "name": "v_count",
+          "value": "42"
+        }
+      ],
+      "test_data": {
+        "acl": [],
+        "arguments": [],
+        "funcowner": "",
+        "lanname": "plpgsql",
+        "name": "test_function_debugger_",
+        "options": [],
+        "probin": "$libdir/",
+        "pronamespace": 2200,
+        "prorettypename": "character varying",
+        "prorows": 0,
+        "prosrc": "declare v_count integer := 0; begin v_count := v_count + 1; return v_count::varchar; end",
+        "seclabels": [],
+        "variables": []
+      },
+      "mock_data": {},
+      "expected_data": {
+        "status_code": 200,
+        "status": true,
+        "result": true
+      }
+    },
+    {
+      "name": "Debugger deposit value: unknown variable",
+      "url": "debugger/deposit_value/",
+      "is_positive_test": false,
+      "mocking_required": false,
+      "type": "direct",
+      "add_extension": true,
+      "init_target": true,
+      "data": [
+        {
+          "name": "no_such_variable",
+          "value": "1"
+        }
+      ],
+      "test_data": {
+        "acl": [],
+        "arguments": [],
+        "funcowner": "",
+        "lanname": "plpgsql",
+        "name": "test_function_debugger_",
+        "options": [],
+        "probin": "$libdir/",
+        "pronamespace": 2200,
+        "prorettypename": "character varying",
+        "prorows": 0,
+        "prosrc": "declare v_count integer := 0; begin v_count := v_count + 1; return v_count::varchar; end",
+        "seclabels": [],
+        "variables": []
+      },
+      "mock_data": {},
+      "expected_data": {
+        "status_code": 200,
+        "status": true,
+        "result": false
+      }
+    },
+    {
+      "name": "Debugger deposit value: no value supplied",
+      "url": "debugger/deposit_value/",
+      "is_positive_test": false,
+      "mocking_required": false,
+      "type": "direct",
+      "add_extension": true,
+      "init_target": true,
+      "data": [],
+      "test_data": {
+        "acl": [],
+        "arguments": [],
+        "funcowner": "",
+        "lanname": "plpgsql",
+        "name": "test_function_debugger_",
+        "options": [],
+        "probin": "$libdir/",
+        "pronamespace": 2200,
+        "prorettypename": "character varying",
+        "prorows": 0,
+        "prosrc": "declare v_count integer := 0; begin v_count := v_count + 1; return v_count::varchar; end",
+        "seclabels": [],
+        "variables": []
+      },
+      "mock_data": {},
+      "expected_data": {
+        "status_code": 200,
+        "status": false
+      }
+    },
+    {
+      "name": "Debugger deposit value: connection error",
+      "url": "debugger/deposit_value/",
+      "is_positive_test": false,
+      "mocking_required": true,
+      "type": "direct",
+      "add_extension": true,
+      "init_target": true,
+      "data": [
+        {
+          "name": "v_count",
+          "value": "42"
+        }
+      ],
+      "test_data": {
+        "acl": [],
+        "arguments": [],
+        "funcowner": "",
+        "lanname": "plpgsql",
+        "name": "test_function_debugger_",
+        "options": [],
+        "probin": "$libdir/",
+        "pronamespace": 2200,
+        "prorettypename": "character varying",
+        "prorows": 0,
+        "prosrc": "declare v_count integer := 0; begin v_count := v_count + 1; return v_count::varchar; end",
+        "seclabels": [],
+        "variables": []
+      },
+      "mock_data": {
+        "function_name": "pgadmin.utils.driver.psycopg3.connection.Connection.connected",
+        "return_value": "False"
+      },
+      "expected_data": {
+        "status_code": 200,
+        "status": false
+      }
+    },
+    {
+      "name": "Debugger deposit value: debugger instance fail",
+      "url": "debugger/deposit_value/",
+      "is_positive_test": false,
+      "mocking_required": false,
+      "type": "direct",
+      "add_extension": true,
+      "init_target": false,
+      "data": [
+        {
+          "name": "v_count",
+          "value": "42"
+        }
+      ],
+      "test_data": {
+        "acl": [],
+        "arguments": [],
+        "funcowner": "",
+        "lanname": "plpgsql",
+        "name": "test_function_debugger_",
+        "options": [],
+        "probin": "$libdir/",
+        "pronamespace": 2200,
+        "prorettypename": "character varying",
+        "prorows": 0,
+        "prosrc": "declare v_count integer := 0; begin v_count := v_count + 1; return v_count::varchar; end",
+        "seclabels": [],
+        "variables": []
+      },
+      "mock_data": {},
+      "expected_data": {
+        "status_code": 200,
+        "status": false
+      }
+    }
+  ],
+  "select_frame": [
+    {
+      "name": "Debugger select frame",
+      "url": "debugger/select_frame/",
+      "is_positive_test": true,
+      "mocking_required": false,
+      "type": "direct",
+      "add_extension": true,
+      "init_target": true,
+      "frame_id": 0,
+      "test_data": {
+        "acl": [],
+        "arguments": [],
+        "funcowner": "",
+        "lanname": "plpgsql",
+        "name": "test_function_debugger_",
+        "options": [],
+        "probin": "$libdir/",
+        "pronamespace": 2200,
+        "prorettypename": "character varying",
+        "prorows": 0,
+        "prosrc": "declare v_count integer := 0; begin v_count := v_count + 1; return v_count::varchar; end",
+        "seclabels": [],
+        "variables": []
+      },
+      "mock_data": {},
+      "expected_data": {
+        "status_code": 200,
+        "status": true
+      }
+    },
+    {
+      "name": "Debugger select frame: connection error",
+      "url": "debugger/select_frame/",
+      "is_positive_test": false,
+      "mocking_required": true,
+      "type": "direct",
+      "add_extension": true,
+      "init_target": true,
+      "frame_id": 0,
+      "test_data": {
+        "acl": [],
+        "arguments": [],
+        "funcowner": "",
+        "lanname": "plpgsql",
+        "name": "test_function_debugger_",
+        "options": [],
+        "probin": "$libdir/",
+        "pronamespace": 2200,
+        "prorettypename": "character varying",
+        "prorows": 0,
+        "prosrc": "declare v_count integer := 0; begin v_count := v_count + 1; return v_count::varchar; end",
+        "seclabels": [],
+        "variables": []
+      },
+      "mock_data": {
+        "function_name": "pgadmin.utils.driver.psycopg3.connection.Connection.connected",
+        "return_value": "False"
+      },
+      "expected_data": {
+        "status_code": 200,
+        "status": false
+      }
+    },
+    {
+      "name": "Debugger select frame: debugger instance fail",
+      "url": "debugger/select_frame/",
+      "is_positive_test": false,
+      "mocking_required": false,
+      "type": "direct",
+      "add_extension": true,
+      "init_target": false,
+      "frame_id": 0,
+      "test_data": {
+        "acl": [],
+        "arguments": [],
+        "funcowner": "",
+        "lanname": "plpgsql",
+        "name": "test_function_debugger_",
+        "options": [],
+        "probin": "$libdir/",
+        "pronamespace": 2200,
+        "prorettypename": "character varying",
+        "prorows": 0,
+        "prosrc": "declare v_count integer := 0; begin v_count := v_count + 1; return v_count::varchar; end",
+        "seclabels": [],
+        "variables": []
+      },
+      "mock_data": {},
+      "expected_data": {
+        "status_code": 200,
+        "status": false
+      }
+    }
   ]
 }
