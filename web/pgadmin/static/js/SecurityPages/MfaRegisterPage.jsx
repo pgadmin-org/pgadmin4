@@ -8,7 +8,6 @@
 //////////////////////////////////////////////////////////////
 import { Box } from '@mui/material';
 import { useState } from 'react';
-import LoginImage from '../../img/login.svg?svgr';
 import { FormNote, InputText } from '../components/FormComponents';
 import BasePage, { SecurityButton } from './BasePage';
 import { DefaultButton } from '../components/Buttons';
@@ -76,7 +75,7 @@ AuthenticatorRegisterView.propTypes = {
 
 export default function MfaRegisterPage({actionUrl, mfaList, nextUrl, mfaView, csrfToken, ...props}) {
   return (
-    <BasePage title={gettext('Authentication Registration')} pageImage={<LoginImage style={{height: '100%', width: '100%'}} />} {...props}>
+    <BasePage title={gettext('Authentication Registration')} {...props}>
       <form style={{display:'flex', gap:'15px', flexDirection:'column', minHeight: 0}} action={actionUrl} method="POST">
         <input name="csrf_token" defaultValue={csrfToken} hidden/>
         {mfaView ? <>

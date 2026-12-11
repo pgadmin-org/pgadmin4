@@ -13,13 +13,6 @@ export default function pgadminOverride(theme) {
       verticalAlign: 'middle',
       height: '1.3em',
     },
-    '.dashboard-pg-doc': {
-      backgroundImage: theme.otherVars.dashboardPgDoc,
-      display: 'inline-block',
-      width: '50px',
-      height: '50px',
-      backgroundAize: '50px 50px'
-    },
     '.pg-font-icon': {
       '&.icon-terminal': {
         fontSize: '1.3rem !important',
