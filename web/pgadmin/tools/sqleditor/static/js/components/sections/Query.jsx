@@ -96,6 +96,28 @@ export default function Query({onTextSelect, setQtStatePartial}) {
   const modalId = MODAL_DIALOGS.QT_CONFIRMATIONS;
   const fmUtilsObj = useMemo(()=>new FileManagerUtils(queryToolCtx.api, {}), []);
   const initialTransIdRef = React.useRef(queryToolCtx.params.trans_id);
+  const currentFile = React.useRef(queryToolCtx.current_file);
+  const saveQueue = React.useRef(Promise.resolve());
+  const saveEditorState = React.useRef();
+
+  saveEditorState.current = (fileName, isDirty, content) => saveToolData(
+    'sqleditor',
+    {
+      connection_list: queryToolCtx.connection_list,
+      open_file_name: fileName,
+      is_editor_dirty: isDirty,
+      toolbar_options: queryToolCtx.toolbarOptionsRef?.current,
+    },
+    initialTransIdRef.current || queryToolCtx.params.trans_id,
+    content,
+  );
+
+  // A pending autosave must finish before a newer file save and its snapshot.
+  const queueSave = (save) => {
+    const pendingSave = saveQueue.current.then(save);
+    saveQueue.current = pendingSave.catch(()=>{});
+    return pendingSave;
+  };
 
   const highlightError = (cmObj, {errormsg: result, data}, executeCursor)=>{
     let errorLineNo = 0,
@@ -238,18 +260,33 @@ export default function Query({onTextSelect, setQtStatePartial}) {
       }
     } );
 
-    eventBus.registerListener(QUERY_TOOL_EVENTS.SAVE_FILE, (fileName)=>{
-      queryToolCtx.api.post(url_for('file_manager.save_file'), {
-        'file_name': decodeURI(fileName),
-        'file_content': editor.current.getValue(false, true),
-      }).then(()=>{
-        editor.current.markClean();
-        eventBus.fireEvent(QUERY_TOOL_EVENTS.SAVE_FILE_DONE, fileName, true);
+    eventBus.registerListener(QUERY_TOOL_EVENTS.LOAD_FILE_DONE, (fileName, success = true)=>{
+      if (success) currentFile.current = fileName;
+    });
+
+    eventBus.registerListener(QUERY_TOOL_EVENTS.SAVE_FILE, async (fileName)=>{
+      const view = editor.current;
+      const savedDoc = view.state.doc;
+      const lineSeparator = view.getEOL();
+      const fileContent = view.getValue(false, true);
+      try {
+        await queueSave(async ()=>{
+          await queryToolCtx.api.post(url_for('file_manager.save_file'), {
+            'file_name': decodeURI(fileName),
+            'file_content': fileContent,
+          });
+          currentFile.current = fileName;
+          if (isSaveToolDataEnabled('sqleditor')) {
+            await saveEditorState.current(fileName, false, fileContent);
+          }
+          view.markClean(savedDoc, lineSeparator);
+        });
+        eventBus.fireEvent(QUERY_TOOL_EVENTS.SAVE_FILE_DONE, fileName, true, view.isDirty());
         pgAdmin.Browser.notifier.success(gettext('File saved successfully.'));
-      }).catch((err)=>{
+      } catch (err) {
         eventBus.fireEvent(QUERY_TOOL_EVENTS.SAVE_FILE_DONE, null, false);
         eventBus.fireEvent(QUERY_TOOL_EVENTS.HANDLE_API_ERROR, err);
-      });
+      }
     });
 
     eventBus.registerListener(QUERY_TOOL_EVENTS.COPY_TO_EDITOR, (text)=>{
@@ -445,22 +482,13 @@ export default function Query({onTextSelect, setQtStatePartial}) {
   const [saveQtData, setSaveQtData] = useState(false);
   
   useDelayDebounce(() => {
-    if (!editor.current) {
+    queueSave(()=>{
       setSaveQtData(false);
-      return;
-    }
-    const currentTransId = initialTransIdRef.current || queryToolCtx.params.trans_id;
-    const currentConnList = queryToolCtx.connection_list;
-    const currentFile = queryToolCtx.current_file;
-
-    let connectionInfo = {
-      connection_list: currentConnList,
-      open_file_name: currentFile,
-      is_editor_dirty: editor.current.isDirty(),
-      toolbar_options: queryToolCtx.toolbarOptionsRef?.current,
-    };
-    saveToolData('sqleditor', connectionInfo, currentTransId, editor.current.getValue());
-    setSaveQtData(false);
+      const view = editor.current;
+      if (view) {
+        return saveEditorState.current(currentFile.current, view.isDirty(), view.getValue());
+      }
+    });
   }, saveQtData, 500);
 
   const closePromotionWarning = (closeModal)=>{
