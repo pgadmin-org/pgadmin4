@@ -13,7 +13,8 @@ PostgreSQL 17 and later change the expression in place with ALTER COLUMN
 ... SET EXPRESSION AS; before 17 the column has to be dropped and added
 again. Either way, applying the generated SQL has to leave the two tables
 identical, keeping the column's other properties, and has to recompute the
-column for the rows already in the table.
+column for the rows already in the table. A new expression can use a
+column that the same script adds, so the column has to be added first.
 """
 
 import json
@@ -43,7 +44,19 @@ CREATE TABLE {0}.gen_expr_changed (
 COMMENT ON COLUMN {0}.gen_expr_changed.b IS 'generated';
 
 INSERT INTO {0}.gen_expr_changed (a, c) VALUES (5, 'row');
+
+CREATE TABLE {0}.gen_uses_new_column (
+    a integer,
+    {2}
+);
+
+INSERT INTO {0}.gen_uses_new_column (a) VALUES (5);
 """
+
+# In the source, the expression uses a column the target does not have.
+SRC_USES_NEW_COLUMN = """x integer DEFAULT 1,
+    b integer GENERATED ALWAYS AS (a + x) STORED"""
+TAR_USES_NEW_COLUMN = "b integer GENERATED ALWAYS AS (a * 3) STORED"
 
 
 class SchemaDiffGeneratedColumnTestCase(BaseSocketTestGenerator):
@@ -79,8 +92,10 @@ class SchemaDiffGeneratedColumnTestCase(BaseSocketTestGenerator):
         self.server = parent_node_dict["server"][-1]["server"]
         self.server_id = parent_node_dict["server"][-1]["server_id"]
 
-        self.execute_sql(self.src_database, DDL.format(SCHEMA_NAME, 2))
-        self.execute_sql(self.tar_database, DDL.format(SCHEMA_NAME, 3))
+        self.execute_sql(self.src_database,
+                         DDL.format(SCHEMA_NAME, 2, SRC_USES_NEW_COLUMN))
+        self.execute_sql(self.tar_database,
+                         DDL.format(SCHEMA_NAME, 3, TAR_USES_NEW_COLUMN))
 
     def execute_sql(self, db_name, sql, fetch=False):
         """
@@ -185,18 +200,28 @@ class SchemaDiffGeneratedColumnTestCase(BaseSocketTestGenerator):
 
         self.execute_sql(self.tar_database, diff_ddl)
 
-        response_data = self.compare()
-        changed = self.find_object(response_data, 'gen_expr_changed')
-        self.assertEqual(changed['status'], 'Identical',
-                         changed.get('diff_ddl'))
+        uses_new = self.find_object(response_data, 'gen_uses_new_column')
+        self.assertEqual(uses_new['status'], 'Different')
+        uses_new_ddl = uses_new['diff_ddl']
+        self.assertLess(uses_new_ddl.index('ADD COLUMN x'),
+                        uses_new_ddl.index('(a + x)'), uses_new_ddl)
+        self.execute_sql(self.tar_database, uses_new_ddl)
 
-        # The row already in the target is recomputed with the new
-        # expression.
-        rows = self.execute_sql(
-            self.tar_database,
-            'SELECT b FROM {0}.gen_expr_changed'.format(SCHEMA_NAME),
-            fetch=True)
-        self.assertEqual(rows, [(10,)])
+        response_data = self.compare()
+        for title in ('gen_expr_changed', 'gen_uses_new_column'):
+            changed = self.find_object(response_data, title)
+            self.assertEqual(changed['status'], 'Identical',
+                             changed.get('diff_ddl'))
+
+        # The rows already in the target are recomputed with the new
+        # expressions.
+        for title, value in (('gen_expr_changed', 10),
+                             ('gen_uses_new_column', 6)):
+            rows = self.execute_sql(
+                self.tar_database,
+                'SELECT b FROM {0}.{1}'.format(SCHEMA_NAME, title),
+                fetch=True)
+            self.assertEqual(rows, [(value,)])
 
     def tearDown(self):
         """This function drops the added databases"""

@@ -5,6 +5,6 @@
 {% else %}
 -- PostgreSQL before version 17 cannot change a generated column's expression,
 {% endif %}
--- so the {{o_data.name}} column is dropped and added again below. Indexes,
--- constraints and statistics that use the column are dropped with it, and
--- the DROP COLUMN fails if a view or another object depends on it.
+-- so the column is dropped and added again below. Indexes, constraints
+-- and statistics that use the column are dropped with it, and the
+-- DROP COLUMN fails if a view or another object depends on it.

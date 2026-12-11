@@ -1575,9 +1575,15 @@ class BaseTableView(PGChildNodeView, BasePartitionTable, VacuumSettings):
         ).strip('\n') + self.double_newline
 
     def _check_for_column_update(self, columns, data, column_sql, tid,
-                                 notvalid_notnull=None, pk_notnull=None):
+                                 notvalid_notnull=None, pk_notnull=None,
+                                 generated_sql=None):
         """
         Add the SQL for changed columns.
+
+        A change to a generated column's expression can refer to a column
+        that is being added, so where generated_sql is a list, the SQL for
+        it is appended there instead, for get_sql() to add after the new
+        columns.
 
         NOT VALID NOT NULL constraints are left out of it, and each column
         that needs one is appended to notvalid_notnull as a (new, old) pair
@@ -1629,8 +1635,12 @@ class BaseTableView(PGChildNodeView, BasePartitionTable, VacuumSettings):
                     generated_change = self._generated_column_change(
                         c, old_col_data, self.manager.version)
                     if generated_change == 'recreate':
-                        column_sql += self._recreate_generated_column(
+                        sql = self._recreate_generated_column(
                             c, old_col_data)
+                        if generated_sql is None:
+                            column_sql += sql
+                        else:
+                            generated_sql.append(sql)
                         continue
 
                     col_data = c
@@ -1643,10 +1653,19 @@ class BaseTableView(PGChildNodeView, BasePartitionTable, VacuumSettings):
                     column_sql += render_template("/".join(
                         [self.column_template_path, self._UPDATE_SQL]),
                         data=col_data, o_data=old_col_data, conn=self.conn,
-                        defer_notvalid_notnull=notvalid_notnull is not None,
-                        set_generated_expression=(
-                            generated_change == 'set_expression')
+                        defer_notvalid_notnull=notvalid_notnull is not None
                     ).strip('\n') + self.double_newline
+
+                    if generated_change == 'set_expression':
+                        sql = render_template("/".join(
+                            [self.column_template_path,
+                             'set_generated_expression.sql']),
+                            data=c, o_data=old_col_data, conn=self.conn
+                        ).strip('\n') + self.double_newline
+                        if generated_sql is None:
+                            column_sql += sql
+                        else:
+                            generated_sql.append(sql)
 
                     if notvalid_notnull is not None and \
                             self._notvalid_notnull_changed(c, old_col_data):
@@ -1854,13 +1873,17 @@ class BaseTableView(PGChildNodeView, BasePartitionTable, VacuumSettings):
                     self._get_removed_parent_ids(scid, data))
 
                 # If column(s) is/are changed
+                generated_sql = []
                 column_sql = self._check_for_column_update(
                     columns, data, column_sql, tid, notvalid_notnull,
-                    pk_notnull)
+                    pk_notnull, generated_sql)
 
                 # If column(s) is/are added
                 column_sql = self._check_for_column_add(columns, data,
                                                         column_sql)
+
+                # A new generated expression may use the added columns
+                column_sql += ''.join(generated_sql)
 
                 # Combine all the SQL together
                 sql += column_sql.strip('\n')
