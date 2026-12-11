@@ -73,6 +73,9 @@ class SchemaDiffVirtualGeneratedTestCase(BaseSocketTestGenerator):
                 "Virtual generated columns not supported below PG 18")
 
         super().setUp()
+        # tearDown() does not run if the rest of setUp() fails, so make sure
+        # the socket is still disconnected then.
+        self.addCleanup(self.disconnect_socket)
 
         self.src_database = "db_vgen_diff_src_%s" % str(uuid.uuid4())[1:8]
         self.tar_database = "db_vgen_diff_tar_%s" % str(uuid.uuid4())[1:8]
@@ -86,6 +89,11 @@ class SchemaDiffVirtualGeneratedTestCase(BaseSocketTestGenerator):
 
         self.execute_sql(self.src_database, SOURCE_DDL.format(SCHEMA_NAME))
         self.execute_sql(self.tar_database, TARGET_DDL.format(SCHEMA_NAME))
+
+    def disconnect_socket(self):
+        """Disconnect the socket client, if it is still connected."""
+        if self.socket_client.is_connected(self.SOCKET_NAMESPACE):
+            self.socket_client.disconnect(namespace=self.SOCKET_NAMESPACE)
 
     def drop_database(self, db_name):
         """
