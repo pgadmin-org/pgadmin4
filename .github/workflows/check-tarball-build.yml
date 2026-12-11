@@ -29,6 +29,9 @@ on:
     # push to master after merging still builds on every web/** change.
     paths:
       - 'pkg/src/**'
+      - 'web/package.json'
+      - 'web/yarn.lock'
+      - 'web/.yarnrc.yml'
       - 'requirements.txt'
       - 'Makefile'
       - 'LICENSE'
