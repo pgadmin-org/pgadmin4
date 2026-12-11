@@ -143,7 +143,7 @@ def is_pgtimetable_installed_on_server(self):
         return False, "Error checking pgTimetable installation."
 
 
-def create_pgtimetable_chain(self, name):
+def create_pgtimetable_chain(self, name, run_at=None, live=False):
     connection = None
     try:
         connection = utils.get_db_connection(
@@ -160,11 +160,11 @@ def create_pgtimetable_chain(self, name):
         pg_cursor.execute(
             """
             INSERT INTO timetable.chain(
-                chain_name, live
+                chain_name, run_at, live
             ) VALUES (
-                '{0}'::text, false
+                %s::text, %s::text, %s::boolean
             ) RETURNING chain_id;
-            """.format(name)
+            """, (name, run_at, live)
         )
         chain_id = pg_cursor.fetchone()
         utils.set_isolation_level(connection, old_isolation_level)
