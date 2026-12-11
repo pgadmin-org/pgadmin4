@@ -24,13 +24,13 @@ Click the *Tables* tab to continue.
 Tables tab for PostgreSQL version <= 14
 
 .. image:: images/publication_tables_14.png
-    :alt: Publication dialog definition tab
+    :alt: Publication dialog tables tab
     :align: center
 
 Tables tab for PostgreSQL version >= 15
 
 .. image:: images/publication_tables_15.png
-    :alt: Publication dialog definition tab
+    :alt: Publication dialog tables tab
     :align: center
 
 Use the *Tables* tab to set table properties for the publication:
