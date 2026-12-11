@@ -22,6 +22,7 @@ import socket
 import tempfile
 import threading
 import time
+import types
 import unittest
 import unittest.mock
 
@@ -30,6 +31,7 @@ from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric import ed25519
 
 from pgadmin.utils.route import BaseTestGenerator
+from pgadmin.utils import ssh_tunnel as ssh_tunnel_module
 from pgadmin.utils.ssh_tunnel import SSHTunnel, SSHTunnelError
 
 USERNAME = 'tunneluser'
@@ -451,6 +453,52 @@ class SSHTunnelHighDescriptorTestCase(_TunnelFixture, BaseTestGenerator):
         self.assertEqual(round_trip(self.tunnel.local_bind_port),
                          b'SELECT 1;')
         self.assertTrue(self.tunnel.is_active)
+
+
+class SSHTunnelResourceExhaustionTestCase(_TunnelFixture,
+                                          BaseTestGenerator):
+    """Running out of descriptors fails start(); running out of threads
+    refuses one connection without closing the listener."""
+
+    scenarios = [
+        ('No descriptor for the selector', dict(failure='selector')),
+        ('No thread for a forwarded connection', dict(failure='thread')),
+    ]
+
+    def runTest(self):
+        self.server = SSHTestServer()
+        self.tunnel = isolated_tunnel(self.server, password=PASSWORD)
+        if self.failure == 'selector':
+            with unittest.mock.patch.object(
+                    ssh_tunnel_module.selectors, 'DefaultSelector',
+                    side_effect=OSError(24, 'Too many open files')):
+                with self.assertRaises(SSHTunnelError):
+                    self.tunnel.start()
+            self.assertFalse(self.tunnel.is_active)
+            self.assertIsNone(self.tunnel._listener)
+            return
+
+        self.tunnel.start()
+        failed = []
+
+        class FailOnceThread(threading.Thread):
+            def start(self):
+                if not failed:
+                    failed.append(True)
+                    raise RuntimeError("can't start new thread")
+                super().start()
+
+        fake_threading = types.SimpleNamespace(
+            Thread=FailOnceThread, current_thread=threading.current_thread)
+        with unittest.mock.patch.object(ssh_tunnel_module, 'threading',
+                                        fake_threading):
+            port = self.tunnel.local_bind_port
+            # The refused connection is closed without any data.
+            with socket.create_connection(('127.0.0.1', port),
+                                          timeout=DEADLINE) as refused:
+                self.assertEqual(refused.recv(1), b'')
+            self.assertEqual(round_trip(port), b'SELECT 1;')
+        self.assertEqual(failed, [True])
 
 
 class SSHTunnelTransportLostTestCase(_TunnelFixture, BaseTestGenerator):

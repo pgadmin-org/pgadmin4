@@ -149,6 +149,7 @@ class SSHTunnel:
         self._listener = None
         self._wake_r = None
         self._wake_w = None
+        self._selector = None
         self._accept_thread = None
         self._lock = threading.Lock()
         self._connections = set()
@@ -195,14 +196,21 @@ class SSHTunnel:
                 raise
             raise SSHTunnelError(str(e) or e.__class__.__name__) from e
 
-        self._started = True
         port = self._local_port
-        self.logger.info('SSH tunnel open: %s:%s <> %s:%s',
-                         _LOCAL_BIND_HOST, port, *self.remote_address)
         self._accept_thread = threading.Thread(
             target=self._accept_loop, name='SSHTunnel-{0}'.format(port),
             daemon=True)
-        self._accept_thread.start()
+        self._started = True
+        try:
+            self._accept_thread.start()
+        except RuntimeError as e:
+            # No thread can be started: nothing would accept connections.
+            self._accept_thread = None
+            self._teardown()
+            raise SSHTunnelError(
+                'Could not start the SSH tunnel: {0}'.format(e)) from e
+        self.logger.info('SSH tunnel open: %s:%s <> %s:%s',
+                         _LOCAL_BIND_HOST, port, *self.remote_address)
 
     def stop(self):
         """Close the listener, every forwarded connection and the transport.
@@ -447,6 +455,12 @@ class SSHTunnel:
             raise
         self._listener = listener
         self._wake_r, self._wake_w = socket.socketpair()
+        # A selector rather than select.select(), which cannot wait on a
+        # descriptor numbered 1024 or above. It is made here, not in the
+        # accept thread, so that running out of descriptors fails start().
+        self._selector = selectors.DefaultSelector()
+        self._selector.register(listener, selectors.EVENT_READ)
+        self._selector.register(self._wake_r, selectors.EVENT_READ)
 
     def _wake(self):
         wake_w = self._wake_w
@@ -458,12 +472,8 @@ class SSHTunnel:
 
     def _accept_loop(self):
         listener = self._listener
-        # A selector rather than select.select(), which cannot wait on a
-        # descriptor numbered 1024 or above.
-        selector = selectors.DefaultSelector()
+        selector = self._selector
         try:
-            selector.register(listener, selectors.EVENT_READ)
-            selector.register(self._wake_r, selectors.EVENT_READ)
             while not self._stopping.is_set():
                 if not self.is_active:
                     self.logger.info('SSH transport to %s:%s is down; '
@@ -480,15 +490,21 @@ class SSHTunnel:
                     client, peer = listener.accept()
                 except OSError:
                     break
-                threading.Thread(target=self._forward,
-                                 args=(client, peer),
-                                 name='SSHTunnel-{0}'.format(peer[1]),
-                                 daemon=True).start()
-        except (OSError, ValueError):
-            # The listener or wake socket was closed by stop() first.
+                try:
+                    threading.Thread(target=self._forward,
+                                     args=(client, peer),
+                                     name='SSHTunnel-{0}'.format(peer[1]),
+                                     daemon=True).start()
+                except RuntimeError as e:
+                    # Out of threads: refuse this connection only, and
+                    # keep accepting.
+                    self.logger.error('Could not forward a connection '
+                                      'from %s:%s: %s', *peer, e)
+                    client.close()
+        except (AttributeError, OSError, ValueError):
+            # stop() closed the selector, listener or wake socket first.
             pass
         finally:
-            selector.close()
             if not self._stopping.is_set():
                 # The transport died: stop accepting connections nobody
                 # can serve. stop() still tidies up the rest.
@@ -565,6 +581,7 @@ class SSHTunnel:
             self._connections.clear()
             wake_r, wake_w = self._wake_r, self._wake_w
             self._wake_r = self._wake_w = None
+            selector, self._selector = self._selector, None
             transport, self._transport = self._transport, None
         for client, channel in connections:
             # Shutting the socket down wakes the copying thread's select().
@@ -573,6 +590,8 @@ class SSHTunnel:
             except OSError:
                 pass
             _close_channel(channel)
+        if selector is not None:
+            selector.close()
         for sock in (wake_r, wake_w):
             if sock is not None:
                 sock.close()
