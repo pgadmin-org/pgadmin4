@@ -754,10 +754,21 @@ _create_dmg() {
     ln -s /Applications "${stage}/Applications"
 
     # C marks the volume root as having a custom icon, so .VolumeIcon.icns is
-    # used; E hides the bundle's extension in Finder. These are what create-dmg
-    # set via --volicon and --hide-extension.
+    # used. This is what create-dmg set via --volicon.
+    #
+    # Nothing may set attributes on the bundle itself: it is already signed,
+    # and a com.apple.FinderInfo attribute on it (which is what SetFile -a E,
+    # create-dmg's --hide-extension, wrote to hide the .app extension) makes
+    # `codesign --verify --strict` reject the app on the volume and wherever
+    # it is copied to. Finder hides the extension of an application anyway.
+    # See issue #11002.
     SetFile -a C "${stage}" || echo "WARNING: could not set the custom icon attribute"
-    SetFile -a E "${stage}/${APP_NAME}.app" || echo "WARNING: could not hide the bundle extension"
+
+    echo "Verifying the staged bundle's signature strictly..."
+    codesign --verify --deep --strict --verbose=2 "${stage}/${APP_NAME}.app" || {
+        echo 'ERROR: The staged bundle failed strict signature verification.'
+        exit 1
+    }
 
     echo "Creating the disk image..."
     rm -f "${DMG_NAME}"
