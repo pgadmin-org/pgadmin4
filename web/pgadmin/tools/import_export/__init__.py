@@ -514,6 +514,29 @@ def _is_query_parens_balanced(query):
     return depth >= 0
 
 
+def _strip_trailing_semicolons(query):
+    """Strip trailing semicolons and any whitespace following them.
+
+    pgAdmin wraps a query export inside COPY (...) TO STDOUT (or \\copy
+    (...) on Windows), where PostgreSQL rejects a trailing semicolon
+    inside the parentheses. Trailing whitespace is left intact when no
+    semicolon is present so a trailing newline terminating a -- comment
+    is preserved.
+    """
+    end = len(query)
+    pos = end
+    while True:
+        i = pos
+        while i > 0 and query[i - 1].isspace():
+            i -= 1
+        if i > 0 and query[i - 1] == ';':
+            pos = i - 1
+            end = pos
+        else:
+            break
+    return query[:end]
+
+
 def update_data_for_import_export(data):
     """
     This function will update the data. Remove unwanted keys based on
@@ -724,6 +747,14 @@ def create_import_export_job(sid):
         if '\x00' in query:
             return bad_request(
                 errormsg=_('The query contains invalid characters.')
+            )
+        # Strip trailing semicolons (and any whitespace after them) so
+        # queries ending with ';' work inside COPY (...), and re-check for
+        # emptiness in case the input consisted solely of semicolons.
+        query = _strip_trailing_semicolons(query)
+        if not query.strip():
+            return bad_request(
+                errormsg=_('Query is required for query-based export.')
             )
         # Replace line breaks with space (required for Windows; also
         # prevents psql metacommand termination on \r or \n). A plain

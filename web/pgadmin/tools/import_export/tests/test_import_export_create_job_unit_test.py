@@ -545,6 +545,28 @@ class IECreateJobInjectionTest(BaseTestGenerator):
              url=import_export_url,
              expected_status_code=400,
          )),
+        ('Reject semicolon-only query in query export',
+         dict(
+             class_params=dict(
+                 sid=1,
+                 name='test_export_server',
+                 port=5444,
+                 host='localhost',
+                 database='postgres',
+                 bfile='test_export',
+                 username='postgres'
+             ),
+             params=dict(
+                 filename='test_export_semi_only.csv',
+                 format='csv',
+                 is_import=False,
+                 is_query_export=True,
+                 database='postgres',
+                 query=' ; \n ; ',
+             ),
+             url=import_export_url,
+             expected_status_code=400,
+         )),
     ]
 
     def setUp(self):
@@ -1487,6 +1509,68 @@ class IECreateJobTest(BaseTestGenerator):
              not_expected_cmd_opts=["--output', '|touch /tmp/pwned'"],
              expected_exit_code=[0, None]
          )),
+        ('When exporting using a query ending with a semicolon',
+         dict(
+             class_params=dict(
+                 sid=1,
+                 name='test_export_server',
+                 port=5444,
+                 host='localhost',
+                 database='postgres',
+                 bfile='test_export',
+                 username='postgres'
+             ),
+             params=dict(
+                 filename='test_export_file_query_semi_01',
+                 format='csv',
+                 encoding='',
+                 header=False,
+                 delimiter=',',
+                 quote='"',
+                 escape='"',
+                 is_import=False,
+                 is_query_export=True,
+                 database='postgres',
+                 query='SELECT player, points FROM results '
+                       'WHERE points > 20;',
+             ),
+             url=import_export_url,
+             expected_cmd_opts=[
+                 '--command', 'COPY', 'TO', 'WITH',
+                 '(SELECT player, points FROM results WHERE points > 20)'],
+             not_expected_cmd_opts=[';)'],
+             expected_exit_code=[0, None]
+         )),
+        ('When exporting using a query ending with semicolons and whitespace',
+         dict(
+             class_params=dict(
+                 sid=1,
+                 name='test_export_server',
+                 port=5444,
+                 host='localhost',
+                 database='postgres',
+                 bfile='test_export',
+                 username='postgres'
+             ),
+             params=dict(
+                 filename='test_export_file_query_semi_02',
+                 format='csv',
+                 encoding='',
+                 header=False,
+                 delimiter=',',
+                 quote='"',
+                 escape='"',
+                 is_import=False,
+                 is_query_export=True,
+                 database='postgres',
+                 query='SELECT 1; ; \n',
+             ),
+             url=import_export_url,
+             expected_cmd_opts=['--command', 'COPY', 'TO', 'WITH',
+                                '(SELECT 1)'],
+             not_expected_cmd_opts=[';)'],
+             expected_exit_code=[0, None]
+         )),
     ]
 
     def setUp(self):
@@ -1703,3 +1787,35 @@ class IEUnsafeNonAsciiFilenameTestCase(unittest.TestCase):
                 SERVER_MODE=SERVER_MODE)):
             self.assertEqual(
                 ie._has_unsafe_non_ascii_filename(filename), unsafe)
+
+
+class IEStripTrailingSemicolonsTest(BaseTestGenerator):
+    """Test the _strip_trailing_semicolons function"""
+
+    scenarios = [
+        ('No semicolon',
+         dict(query='SELECT 1', expected='SELECT 1')),
+        ('Single trailing semicolon',
+         dict(query='SELECT 1;', expected='SELECT 1')),
+        ('Trailing semicolon followed by whitespace and newline',
+         dict(query='SELECT 1;  \r\n', expected='SELECT 1')),
+        ('Multiple trailing semicolons with spaces',
+         dict(query='SELECT 1; ; \n', expected='SELECT 1')),
+        ('Semicolon inside single-quoted string is untouched',
+         dict(query="SELECT ';'", expected="SELECT ';'")),
+        ('Internal semicolon in multi-statement is preserved',
+         dict(query='SELECT 1; SELECT 2;', expected='SELECT 1; SELECT 2')),
+        ('Newline before trailing semicolon is preserved for -- comments',
+         dict(query='SELECT 1 -- c\n;', expected='SELECT 1 -- c\n')),
+        ('Trailing newline without semicolon is preserved',
+         dict(query='SELECT 1 -- c\n', expected='SELECT 1 -- c\n')),
+        ('Only semicolons and trailing whitespace',
+         dict(query=';\n ; ', expected='')),
+        ('Leading whitespace before semicolons is preserved',
+         dict(query=' ; \n ; ', expected=' ')),
+    ]
+
+    def runTest(self):
+        from pgadmin.tools.import_export import _strip_trailing_semicolons
+        self.assertEqual(
+            _strip_trailing_semicolons(self.query), self.expected)
