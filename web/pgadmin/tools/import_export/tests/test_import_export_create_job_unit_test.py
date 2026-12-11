@@ -1571,6 +1571,36 @@ class IECreateJobTest(BaseTestGenerator):
              not_expected_cmd_opts=[';)'],
              expected_exit_code=[0, None]
          )),
+        ('When exporting using a query with a semicolon inside a line comment',
+         dict(
+             class_params=dict(
+                 sid=1,
+                 name='test_export_server',
+                 port=5444,
+                 host='localhost',
+                 database='postgres',
+                 bfile='test_export',
+                 username='postgres'
+             ),
+             params=dict(
+                 filename='test_export_file_query_semi_comment',
+                 format='csv',
+                 encoding='',
+                 header=False,
+                 delimiter=',',
+                 quote='"',
+                 escape='"',
+                 is_import=False,
+                 is_query_export=True,
+                 database='postgres',
+                 query='SELECT 1 -- comment;\n',
+             ),
+             url=import_export_url,
+             expected_cmd_opts=['--command', 'COPY', 'TO', 'WITH',
+                                '(SELECT 1 -- comment;\\n)'],
+             not_expected_cmd_opts=['-- comment)'],
+             expected_exit_code=[0, None]
+         )),
     ]
 
     def setUp(self):
@@ -1809,6 +1839,14 @@ class IEStripTrailingSemicolonsTest(BaseTestGenerator):
          dict(query='SELECT 1 -- c\n;', expected='SELECT 1 -- c\n')),
         ('Trailing newline without semicolon is preserved',
          dict(query='SELECT 1 -- c\n', expected='SELECT 1 -- c\n')),
+        ('Semicolon inside line comment retains terminating newline',
+         dict(query='SELECT 1 -- comment;\n',
+              expected='SELECT 1 -- comment;\n')),
+        ('Semicolon inside block comment is untouched',
+         dict(query='SELECT 1 /* ; /* ; */ */',
+              expected='SELECT 1 /* ; /* ; */ */')),
+        ('Semicolon inside dollar-quoted string is untouched',
+         dict(query='SELECT $q$;$q$', expected='SELECT $q$;$q$')),
         ('Only semicolons and trailing whitespace',
          dict(query=';\n ; ', expected='')),
         ('Leading whitespace before semicolons is preserved',

@@ -514,27 +514,104 @@ def _is_query_parens_balanced(query):
     return depth >= 0
 
 
+_DOLLAR_TAG_RE = re.compile(r'\$(?:[^\W\d]\w*)?\$')
+
+
 def _strip_trailing_semicolons(query):
-    """Strip trailing semicolons and any whitespace following them.
+    """Strip trailing SQL statement semicolons and whitespace after them.
 
     pgAdmin wraps a query export inside COPY (...) TO STDOUT (or \\copy
     (...) on Windows), where PostgreSQL rejects a trailing semicolon
-    inside the parentheses. Trailing whitespace is left intact when no
-    semicolon is present so a trailing newline terminating a -- comment
-    is preserved.
+    inside the parentheses. Scan forward past quoted literals/identifiers
+    and SQL comments so semicolons inside comments (e.g. ``-- c;\\n``)
+    or strings are not mistaken for statement terminators, and trailing
+    newlines terminating ``--`` comments are preserved.
     """
-    end = len(query)
-    pos = end
-    while True:
-        i = pos
-        while i > 0 and query[i - 1].isspace():
-            i -= 1
-        if i > 0 and query[i - 1] == ';':
-            pos = i - 1
-            end = pos
-        else:
-            break
-    return query[:end]
+    n = len(query)
+    i = 0
+    trailing_semi_start = None
+
+    while i < n:
+        ch = query[i]
+
+        # Single-quoted string literal ('...' with '' escaping)
+        if ch == "'":
+            trailing_semi_start = None
+            i += 1
+            while i < n:
+                if query[i] == "'":
+                    if i + 1 < n and query[i + 1] == "'":
+                        i += 2
+                    else:
+                        i += 1
+                        break
+                else:
+                    i += 1
+            continue
+
+        # Double-quoted identifier ("..." with "" escaping)
+        if ch == '"':
+            trailing_semi_start = None
+            i += 1
+            while i < n:
+                if query[i] == '"':
+                    if i + 1 < n and query[i + 1] == '"':
+                        i += 2
+                    else:
+                        i += 1
+                        break
+                else:
+                    i += 1
+            continue
+
+        # Dollar-quoted string ($tag$...$tag$)
+        if ch == '$':
+            m = _DOLLAR_TAG_RE.match(query, i)
+            if m:
+                trailing_semi_start = None
+                tag = m.group(0)
+                close_pos = query.find(tag, m.end())
+                if close_pos == -1:
+                    i = n
+                else:
+                    i = close_pos + len(tag)
+                continue
+
+        # Line comment (-- ... up to newline; leave newline intact)
+        if ch == '-' and i + 1 < n and query[i + 1] == '-':
+            trailing_semi_start = None
+            i += 2
+            while i < n and query[i] not in ('\n', '\r'):
+                i += 1
+            continue
+
+        # Nested block comment (/* ... */)
+        if ch == '/' and i + 1 < n and query[i + 1] == '*':
+            trailing_semi_start = None
+            depth = 1
+            i += 2
+            while i < n and depth > 0:
+                if query[i:i + 2] == '/*':
+                    depth += 1
+                    i += 2
+                elif query[i:i + 2] == '*/':
+                    depth -= 1
+                    i += 2
+                else:
+                    i += 1
+            continue
+
+        if ch == ';':
+            if trailing_semi_start is None:
+                trailing_semi_start = i
+        elif not ch.isspace():
+            trailing_semi_start = None
+
+        i += 1
+
+    if trailing_semi_start is not None:
+        return query[:trailing_semi_start]
+    return query
 
 
 def update_data_for_import_export(data):
