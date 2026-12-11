@@ -13,6 +13,7 @@ import os
 import pickle
 import re
 import secrets
+import uuid
 from urllib.parse import quote as url_quote, unquote
 from threading import Lock
 from io import BytesIO
@@ -94,11 +95,23 @@ _NODES_SQL = 'nodes.sql'
 # part-way through on Windows (#9915).
 DOWNLOAD_BATCH_SIZE = 2000
 sqleditor_close_session_lock = Lock()
+# Query Tool connection ids. A prefix keeps a newly chosen id from matching
+# a numeric id that another tool still generates, or a numeric entry left in
+# the connection manager. The suffix is a UUID4 in hex, so two Query Tool
+# connections cannot pick the same id either. Transaction ids stay numeric.
+_CONN_ID_PREFIX = 'qt_'
+_CONN_ID_AC_PREFIX = 'qtac_'
 # SQLAutoComplete objects, keyed by _auto_complete_key(). Each one holds a
 # live connection belonging to the session that created it, so the key must
 # include the session as well as the client-chosen transaction id; otherwise
 # another session using the same id would be given someone else's connection.
 auto_complete_objects = dict()
+
+
+def _new_conn_id(prefix):
+    """Return a Query Tool connection id that cannot collide with a
+    numeric one."""
+    return prefix + uuid.uuid4().hex
 
 
 def _auto_complete_key(trans_id):
@@ -287,8 +300,9 @@ def initialize_viewdata(trans_id, cmd_type, obj_type, sgid, sid, did, obj_id):
     else:
         kwargs['encpass'] = None
 
-    # Create asynchronous connection using random connection id.
-    conn_id = str(secrets.choice(range(1, 9999999)))
+    # Create the asynchronous connection with an id that cannot collide
+    # with a numeric id already held by the connection manager.
+    conn_id = _new_conn_id(_CONN_ID_PREFIX)
     try:
         manager = get_driver(PG_DEFAULT_DRIVER).connection_manager(sid)
         # default_conn is same connection which is created when user connect to
@@ -610,13 +624,15 @@ def _has_custom_credentials(manager, **kwargs):
 
 
 def _init_sqleditor(trans_id, connect, sgid, sid, did, dbname=None, **kwargs):
-    # Create asynchronous connection using random connection id.
-    conn_id = kwargs['conn_id'] if 'conn_id' in kwargs else str(
-        secrets.choice(range(1, 9999999)))
+    # Reuse a connection id the caller already opened, so this session
+    # keeps that connection. Otherwise mint one that cannot collide with
+    # a numeric id.
     if 'conn_id' in kwargs:
-        kwargs.pop('conn_id')
+        conn_id = kwargs.pop('conn_id')
+    else:
+        conn_id = _new_conn_id(_CONN_ID_PREFIX)
 
-    conn_id_ac = str(secrets.choice(range(1, 9999999)))
+    conn_id_ac = _new_conn_id(_CONN_ID_AC_PREFIX)
     server = get_server(sid)
     if server is None:
         return True, internal_server_error(
@@ -916,6 +932,28 @@ def validate_filter(sid, did, obj_id):
     return make_json_response(data={'status': status, 'result': res})
 
 
+def _release_query_tool_connection(manager, conn_id, did):
+    """
+    Release the connection registered under conn_id, if there is one.
+
+    An id that is not registered is left alone. Looking it up with
+    manager.connection() would create an entry for it. A registered entry
+    is released whether or not it is still connected, and active work on a
+    connected entry is cancelled first. The release is by connection id
+    alone: a database id would also drop that database's info, which other
+    connections still use, and would release nothing when the database was
+    opened by name.
+    """
+    if conn_id is None:
+        return
+    conn = manager.connection_by_id(conn_id)
+    if conn is None:
+        return
+    if conn.connected():
+        conn.cancel_transaction(conn_id, did)
+    manager.release(conn_id=conn_id)
+
+
 def close_sqleditor_session(trans_id):
     """
     This function is used to cancel the transaction and release the connection.
@@ -927,40 +965,29 @@ def close_sqleditor_session(trans_id):
     # connection about to be released.
     auto_complete_objects.pop(_auto_complete_key(trans_id), None)
 
-    if 'gridData' in session and str(trans_id) in session['gridData']:
-        cmd_obj_str = session['gridData'][str(trans_id)]['command_obj']
-        # Use pickle.loads function to get the command object
-        cmd_obj = pickle.loads(cmd_obj_str)
+    if 'gridData' not in session or str(trans_id) not in session['gridData']:
+        return
 
-        # if connection id is None then no need to release the connection
-        if cmd_obj.conn_id is not None:
-            manager = get_driver(
-                PG_DEFAULT_DRIVER).connection_manager(cmd_obj.sid)
-            if manager is not None:
-                conn = manager.connection(
-                    did=cmd_obj.did, conn_id=cmd_obj.conn_id)
+    cmd_obj_str = session['gridData'][str(trans_id)]['command_obj']
+    # Use pickle.loads function to get the command object
+    cmd_obj = pickle.loads(cmd_obj_str)
 
-                # Release the connection
-                if conn.connected():
-                    conn.cancel_transaction(cmd_obj.conn_id, cmd_obj.did)
-                    manager.release(did=cmd_obj.did, conn_id=cmd_obj.conn_id)
-                    # Check if all the connections of the adhoc server is
-                    # closed then delete the server from the pgadmin database.
-                    check_and_delete_adhoc_server(cmd_obj.sid)
+    manager = get_driver(PG_DEFAULT_DRIVER).connection_manager(cmd_obj.sid)
+    if manager is None:
+        return
 
-        # Close the auto complete connection
-        if hasattr(cmd_obj, 'conn_id_ac') and cmd_obj.conn_id_ac is not None:
-            manager = get_driver(
-                PG_DEFAULT_DRIVER).connection_manager(cmd_obj.sid)
-            if manager is not None:
-                conn = manager.connection(
-                    did=cmd_obj.did, conn_id=cmd_obj.conn_id_ac)
+    # if connection id is None then no need to release the connection
+    _release_query_tool_connection(manager, cmd_obj.conn_id, cmd_obj.did)
+    # A command stored by an older version, or a View/Edit Data command,
+    # has no autocomplete connection id.
+    if hasattr(cmd_obj, 'conn_id_ac'):
+        _release_query_tool_connection(
+            manager, cmd_obj.conn_id_ac, cmd_obj.did)
 
-                # Release the connection
-                if conn.connected():
-                    conn.cancel_transaction(cmd_obj.conn_id_ac, cmd_obj.did)
-                    manager.release(did=cmd_obj.did,
-                                    conn_id=cmd_obj.conn_id_ac)
+    # Check if all the connections of the adhoc server are closed, then
+    # delete the server. Done after both releases, so a disconnected
+    # entry that was just removed is not still counted as open.
+    check_and_delete_adhoc_server(cmd_obj.sid)
 
 
 def check_transaction_status(trans_id, auto_comp=False):
