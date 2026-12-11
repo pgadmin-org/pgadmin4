@@ -11001,7 +11001,7 @@ __metadata:
   languageName: node
   linkType: hard
 
-"lodash@npm:4, lodash@npm:4.*, lodash@npm:^4.14.1, lodash@npm:^4.17.10, lodash@npm:^4.17.15, lodash@npm:^4.17.20, lodash@npm:^4.17.21":
+"lodash@npm:4, lodash@npm:4.*, lodash@npm:^4.14.1, lodash@npm:^4.17.10, lodash@npm:^4.17.15, lodash@npm:^4.17.20, lodash@npm:^4.17.21, lodash@npm:^4.18.1":
   version: 4.18.1
   resolution: "lodash@npm:4.18.1"
   checksum: 10c0/757228fc68805c59789e82185135cf85f05d0b2d3d54631d680ca79ec21944ec8314d4533639a14b8bcfbd97a517e78960933041a5af17ecb693ec6eecb99a27
@@ -12428,20 +12428,20 @@ __metadata:
   languageName: node
   linkType: hard
 
-"rc-dock@npm:^4.1.0":
-  version: 4.1.0
-  resolution: "rc-dock@npm:4.1.0"
+"rc-dock@npm:^5.0.0":
+  version: 5.0.0
+  resolution: "rc-dock@npm:5.0.0"
   dependencies:
     "@rc-component/dropdown": "npm:~1.0.3"
     "@rc-component/menu": "npm:~1.5.0"
     "@rc-component/tabs": "npm:~1.13.0"
     classnames: "npm:^2.5.1"
-    lodash: "npm:^4.17.21"
+    lodash: "npm:^4.18.1"
     rc-new-window: "npm:^0.1.13"
   peerDependencies:
     react: ">=18.0.0"
     react-dom: ">=18.0.0"
-  checksum: 10c0/8d3ec3dba47c6c1423ed1e35b7213dfe58baf542ff71abfa150d6cb53e7d106cd5899fa2ab24cbe6eaadb32fd6942e067cbfba19cef3e66c51b38fa406e9ff2a
+  checksum: 10c0/426c916e2b1c2f156a9c36355280848452a19a33b52c4de5d5deaa3a6526cfdcc518877e48ed39da8a6a351d49b127df3d6c405605bb5bdb02f1970b4bb878ac
   languageName: node
   linkType: hard
 
@@ -13238,7 +13238,7 @@ __metadata:
     postcss-loader: "npm:^8.2.2"
     process: "npm:^0.11.10"
     prop-types: "npm:^15.8.1"
-    rc-dock: "npm:^4.1.0"
+    rc-dock: "npm:^5.0.0"
     react: "npm:^19.3.1"
     react-arborist: "npm:^3.16.0"
     react-aspen: "npm:^1.2.0"
