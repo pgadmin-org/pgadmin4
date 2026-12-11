@@ -41,8 +41,14 @@ jobs:
   run-javascript-tests:
     strategy:
       fail-fast: false
+      # Pull requests run on Linux only; macOS and Windows wait for the push
+      # to master after merging, to keep pull requests out of the queue for
+      # runners.
       matrix:
-        os: [macos-latest, ubuntu-22.04, windows-latest]
+        os: >-
+          ${{ fromJSON(github.event_name == 'pull_request'
+          && '["ubuntu-22.04"]'
+          || '["macos-latest", "ubuntu-22.04", "windows-latest"]') }}
 
     runs-on: ${{ matrix.os }}
 

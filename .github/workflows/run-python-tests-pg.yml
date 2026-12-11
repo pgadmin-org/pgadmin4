@@ -79,20 +79,20 @@ jobs:
       # show up on any platform, so Linux runs every version whilst Windows
       # and macOS run only the newest. One more Linux job runs on the oldest
       # Python we support.
+      #
+      # Pull requests run only the Linux jobs, keeping every server version;
+      # the platform and Python jobs wait for the push to master after
+      # merging, to keep pull requests out of the queue for runners. The
+      # pull request list repeats an existing Linux job, which adds nothing,
+      # so that include is never empty.
       matrix:
         os: [ubuntu-22.04]
         pgver: [15, 16, 17, 18, 19]
         python: [packaged]
-        include:
-          - os: macos-latest
-            pgver: 19
-            python: packaged
-          - os: windows-latest
-            pgver: 19
-            python: packaged
-          - os: ubuntu-22.04
-            pgver: 19
-            python: '3.9'
+        include: >-
+          ${{ fromJSON(github.event_name == 'pull_request'
+          && '[{"os": "ubuntu-22.04", "pgver": 19, "python": "packaged"}]'
+          || '[{"os": "macos-latest", "pgver": 19, "python": "packaged"}, {"os": "windows-latest", "pgver": 19, "python": "packaged"}, {"os": "ubuntu-22.04", "pgver": 19, "python": "3.9"}]') }}
 
     runs-on: ${{ matrix.os }}
 

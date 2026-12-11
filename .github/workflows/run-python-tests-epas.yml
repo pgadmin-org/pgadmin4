@@ -109,7 +109,8 @@ jobs:
 
     strategy:
       fail-fast: false
-      # As for PostgreSQL: Linux runs every version, Windows the newest.
+      # As for PostgreSQL: Linux runs every version, Windows the newest, and
+      # pull requests leave Windows to the push to master after merging.
       matrix:
         os: [ubuntu-22.04]
         pgver: [15, 16, 17, 18]
@@ -117,13 +118,10 @@ jobs:
         exclude:
           - pgver: 18
             postgisver: 34
-        include:
-          - os: ubuntu-22.04
-            pgver: 18
-            postgisver: 36
-          - os: windows-latest
-            pgver: 18
-            postgisver: 36
+        include: >-
+          ${{ fromJSON(github.event_name == 'pull_request'
+          && '[{"os": "ubuntu-22.04", "pgver": 18, "postgisver": 36}]'
+          || '[{"os": "ubuntu-22.04", "pgver": 18, "postgisver": 36}, {"os": "windows-latest", "pgver": 18, "postgisver": 36}]') }}
 
     runs-on: ${{ matrix.os }}
 
