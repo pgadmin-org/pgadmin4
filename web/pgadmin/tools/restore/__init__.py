@@ -30,6 +30,13 @@ from pgadmin.utils.ajax import make_json_response, bad_request, \
 
 import config
 from config import PG_DEFAULT_DRIVER
+from pgadmin.tools.restore.new_database import inspect_archive, \
+    ArchiveInspectionError, CatalogQueryError, Refusal, PLAIN, \
+    PATH_CREATE, PATH_PRECREATE, TARGET_MODE_NEW, adjust_options, \
+    check_options, check_create_privilege, check_plain_file, \
+    check_restore_role, choose_path, create_target, drop_target, \
+    validate_target
+from pgadmin.utils.driver.psycopg3.server_manager import DB_STRING
 from pgadmin.utils.constants import SERVER_NOT_FOUND, RESTRICT_COMMAND
 from pgadmin.tools.user_management.PgAdminPermissions import AllPermissionTypes
 
@@ -65,7 +72,8 @@ class RestoreModule(PgAdminModule):
         Returns:
             list: URL endpoints for backup module
         """
-        return ['restore.create_job', 'restore.utility_exists']
+        return ['restore.create_job', 'restore.utility_exists',
+                'restore.archive_info']
 
 
 # Create blueprint for RestoreModule class
@@ -522,6 +530,202 @@ def use_sql_utility(data, manager, server, filepath):
     return None, utility, args
 
 
+def _open_and_inspect(data, filepath, manager):
+    """Open the backup file and read its format and database name.
+
+    Returns (error response or None, (format, dbname), utility file path,
+    descriptor or None). On success the caller must close the descriptor;
+    on error it is already closed.
+    """
+    utility = manager.utility('restore')
+    ret_val = does_utility_exist(utility)
+    if ret_val:
+        return make_json_response(success=0, errormsg=ret_val), \
+            None, None, None
+
+    utility_file, fd, error = open_utility_file_or_error(
+        filepath, for_write=False, is_directory=os.path.isdir(filepath))
+    if error:
+        return error, None, None, None
+
+    try:
+        info = inspect_archive(
+            utility, utility_file,
+            pass_fds=(fd,) if fd is not None else ())
+    except BaseException as e:
+        if fd is not None:
+            os.close(fd)
+        if not isinstance(e, (ArchiveInspectionError, OSError)):
+            raise
+        if isinstance(e, OSError):
+            message = _("The restore utility could not be run.")
+        else:
+            # pg_restore's message names the file it was given; show the
+            # user's own relative name instead of the storage path.
+            message = str(e)
+            for absolute in {filepath, utility_file}:
+                message = message.replace(absolute, data['file'])
+            message = message or _("The backup file could not be read.")
+        return make_json_response(success=0, errormsg=message), \
+            None, None, None
+    return None, info, utility_file, fd
+
+
+def _tree_connection_pid(manager, database):
+    """Backend pid of pgAdmin's open Object Explorer connection to the
+    database, or None. Looked up without registering a new connection."""
+    tree = manager.connections.get(DB_STRING.format(database))
+    if tree is None or not tree.connected():
+        return None
+    status, pid = tree.execute_scalar('SELECT pg_catalog.pg_backend_pid()')
+    return pid if status else None
+
+
+def _validate_new_database_job(data, filepath, server, manager, conn,
+                               driver):
+    """Phase 1 of restoring into a new database: every check that can
+    fail, with no side effects.
+
+    Returns (error response, None) or (None, plan), where plan is a dict:
+        path: PATH_CREATE or PATH_PRECREATE, from the file's own contents
+        data: the request data with adjust_options() applied and 'format'
+            set from the file
+        utility: the utility to launch
+        args: its argument list, naming filepath
+        utility_file: the file path to give the utility at launch
+        fd: the open descriptor behind utility_file, or None; the caller
+            must close it
+        drop_oid: oid of the existing database to drop, or None
+        exclude_pid: backend pid of the Object Explorer connection to the
+            target, or None
+    """
+    error, info, utility_file, fd = _open_and_inspect(
+        data, filepath, manager)
+    if error:
+        return error, None
+
+    handed_on = False
+    try:
+        fmt, archive_dbname, archive_format = info
+        target = data['database']
+        path = choose_path(fmt, archive_dbname, target)
+        adjusted = adjust_options(data, path, manager.db)
+        if fmt == PLAIN:
+            check_plain_file(utility_file, fd)
+            adjusted['format'] = 'plain'
+            error_msg, utility, args = use_sql_utility(
+                adjusted, manager, server, filepath)
+        else:
+            check_options(adjusted, archive_format, manager.version)
+            adjusted['format'] = 'directory' if os.path.isdir(filepath) \
+                else 'custom'
+            error_msg, utility, args = use_restore_utility(
+                adjusted, manager, server, driver, conn, filepath)
+        if error_msg is not None:
+            return make_json_response(success=0, errormsg=error_msg), None
+
+        exclude_pid = _tree_connection_pid(manager, target)
+        drop_oid = validate_target(
+            conn, target, manager.db,
+            data.get('replace') is True, data.get('confirmed_oid'),
+            exclude_pid)
+        check_create_privilege(conn, target)
+        if path == PATH_CREATE and not data.get('role'):
+            # pg_restore logs in without the server's Role setting.
+            check_create_privilege(conn, target, 'session_user')
+        if fmt != PLAIN:
+            check_restore_role(conn, target, data.get('role'), path,
+                               manager.version)
+        handed_on = True
+        return None, dict(
+            path=path, data=adjusted, utility=utility, args=args,
+            utility_file=utility_file, fd=fd, drop_oid=drop_oid,
+            exclude_pid=exclude_pid)
+    except Refusal as e:
+        return make_json_response(
+            status=e.status, success=0, errormsg=e.message,
+            data={'reason': e.reason, **e.extra}), None
+    except CatalogQueryError as e:
+        return internal_server_error(errormsg=str(e)), None
+    finally:
+        if fd is not None and not handed_on:
+            os.close(fd)
+
+
+def _start_restore(server, manager, data, utility, args, utility_file, fd,
+                   database):
+    """Start the restore in the background and return its BatchProcess.
+    The caller closes fd."""
+    # The file is the value of psql's --file option, or pg_restore's final
+    # positional argument.
+    launch_args = list(args)
+    if fd is not None:
+        idx = args.index('--file') + 1 \
+            if data['format'] == 'plain' else len(args) - 1
+        launch_args[idx] = utility_file
+
+    p = BatchProcess(
+        desc=RestoreMessage(
+            server.id,
+            data['file'].encode('utf-8') if hasattr(
+                data['file'], 'encode'
+            ) else data['file'],
+            *args,
+            database=database
+        ),
+        cmd=utility, args=args, manager_obj=manager
+    )
+    p.set_env_variables(server)
+    p.start(args=launch_args,
+            pass_fds=(fd,) if fd is not None else ())
+    return p
+
+
+def _job_response(p):
+    return make_json_response(
+        data={'job_id': p.id, 'desc': p.desc.message, 'Success': 1}
+    )
+
+
+def _new_database_job(data, filepath, server, manager, conn, driver):
+    """Restore into a new database: validate, then act."""
+    error, plan = _validate_new_database_job(
+        data, filepath, server, manager, conn, driver)
+    if error:
+        return error
+
+    adjusted = plan['data']
+    target = adjusted['target_database']
+    dropped = False
+    try:
+        if plan['drop_oid'] is not None:
+            drop_target(conn, manager, plan['drop_oid'], target)
+            dropped = True
+        if plan['path'] == PATH_PRECREATE:
+            # psql runs without --role.
+            owner = adjusted.get('role') \
+                if adjusted['format'] != 'plain' else None
+            create_target(conn, manager, target, owner or None)
+        p = _start_restore(
+            server, manager, adjusted, plan['utility'], plan['args'],
+            plan['utility_file'], plan['fd'], target)
+    except Refusal as e:
+        return make_json_response(
+            status=e.status, success=0, errormsg=e.message,
+            data={'reason': e.reason, **e.extra})
+    except Exception as e:
+        current_app.logger.exception(e)
+        message = str(e)
+        if dropped:
+            message = _('The original database "%s" has been dropped.') \
+                % target + ' ' + message
+        return make_json_response(status=410, success=0, errormsg=message)
+    finally:
+        if plan['fd'] is not None:
+            os.close(plan['fd'])
+    return _job_response(p)
+
+
 @blueprint.route('/job/<int:sid>', methods=['POST'], endpoint='create_job')
 @permissions_required(AllPermissionTypes.tools_restore)
 @pga_login_required
@@ -552,6 +756,10 @@ def create_restore_job(sid):
     if is_error:
         return errmsg
 
+    if data.get('target_mode') == TARGET_MODE_NEW:
+        return _new_database_job(
+            data, filepath, server, manager, conn, driver)
+
     if data['format'] == 'plain':
         error_msg, utility, args = use_sql_utility(
             data, manager, server, filepath)
@@ -578,30 +786,9 @@ def create_restore_job(sid):
     if error:
         return error
 
-    # The file is the value of psql's --file option, or pg_restore's final
-    # positional argument.
-    launch_args = list(args)
-    if fd is not None:
-        idx = args.index('--file') + 1 \
-            if data['format'] == 'plain' else len(args) - 1
-        launch_args[idx] = utility_file
-
     try:
-        p = BatchProcess(
-            desc=RestoreMessage(
-                server.id,
-                data['file'].encode('utf-8') if hasattr(
-                    data['file'], 'encode'
-                ) else data['file'],
-                *args,
-                database=data['database']
-            ),
-            cmd=utility, args=args, manager_obj=manager
-        )
-        p.set_env_variables(server)
-        p.start(args=launch_args,
-                pass_fds=(fd,) if fd is not None else ())
-        jid = p.id
+        p = _start_restore(server, manager, data, utility, args,
+                           utility_file, fd, data['database'])
     except Exception as e:
         current_app.logger.exception(e)
         return make_json_response(
@@ -612,10 +799,7 @@ def create_restore_job(sid):
     finally:
         if fd is not None:
             os.close(fd)
-    # Return response
-    return make_json_response(
-        data={'job_id': jid, 'desc': p.desc.message, 'Success': 1}
-    )
+    return _job_response(p)
 
 
 @blueprint.route(
@@ -654,3 +838,29 @@ def check_utility_exists(sid):
         )
 
     return make_json_response(success=1)
+
+
+@blueprint.route(
+    '/archive_info/<int:sid>', methods=['POST'], endpoint='archive_info'
+)
+@permissions_required(AllPermissionTypes.tools_restore)
+@pga_login_required
+def archive_info(sid):
+    """Report whether a file is an archive or plain SQL, and its dbname."""
+    is_error, errmsg, data, filepath = _get_create_req_data()
+    if is_error:
+        return errmsg
+
+    is_error, errmsg, driver, manager, conn, connected, server = \
+        _connect_server(sid)
+    if is_error:
+        return errmsg
+
+    error, info, utility_file, fd = _open_and_inspect(
+        data, filepath, manager)
+    if error:
+        return error
+    if fd is not None:
+        os.close(fd)
+
+    return make_json_response(data={'format': info[0], 'dbname': info[1]})

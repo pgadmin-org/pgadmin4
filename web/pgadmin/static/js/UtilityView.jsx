@@ -74,8 +74,8 @@ UtilityView.propTypes = {
 };
 
 /* The entry point for rendering React based view in properties, called in node.js */
-function UtilityViewContent({schema, treeNodeInfo, actionType, formType, onClose,
-  onSave, extraData, saveBtnName, urlBase, sqlHelpUrl, helpUrl, isTabView=true}) {
+export function UtilityViewContent({schema, treeNodeInfo, actionType, formType, onClose,
+  onSave, onSaveError, extraData, saveBtnName, urlBase, sqlHelpUrl, helpUrl, isTabView=true}) {
 
   const pgAdmin = usePgAdmin();
   const serverInfo = treeNodeInfo && ('server' in treeNodeInfo) && pgAdmin.Browser.serverInfo?.[treeNodeInfo.server._id];
@@ -92,12 +92,24 @@ function UtilityViewContent({schema, treeNodeInfo, actionType, formType, onClose
   let nodeObj = extraData.nodeType? pgAdmin.Browser.Nodes[extraData.nodeType]: undefined;
   let itemNodeData = extraData?.itemNodeData ? itemNodeData: undefined;
 
+  const post = (isNew, body)=>api({
+    url: url(),
+    method: isNew ? 'POST' : 'PUT',
+    data: body,
+  });
+
   /* on save button callback, promise required */
   const onSaveClick = (isNew, data)=>new Promise((resolve, reject)=>{
-    return api({
-      url: url(),
-      method: isNew ? 'POST' : 'PUT',
-      data: {...data, ...extraData},
+    return post(isNew, {...data, ...extraData}).catch((err)=>{
+      /* onSaveError may resolve extra fields to resend the request with,
+       * or false when the user cancelled */
+      return Promise.resolve(onSaveError?.(err, data)).then((extra)=>{
+        if(extra === false) {
+          throw Object.assign(Error(gettext('Cancelled')), {cancelled: true});
+        }
+        if(!extra) throw err;
+        return post(isNew, {...data, ...extraData, ...extra});
+      });
     }).then((res)=>{
       /* Don't warn the user before closing dialog */
       resolve(res.data);
@@ -218,6 +230,7 @@ UtilityViewContent.propTypes = {
   actionType: PropTypes.string,
   formType: PropTypes.string,
   onSave: PropTypes.func,
+  onSaveError: PropTypes.func,
   onClose: PropTypes.func,
   extraData: PropTypes.object,
   saveBtnName: PropTypes.string,

@@ -10,6 +10,13 @@
 import BaseUISchema from 'sources/SchemaView/base_schema.ui';
 import gettext from 'sources/gettext';
 import { isEmptyString } from 'sources/validators';
+import _ from 'lodash';
+import { BgProcessManagerEvents, BgProcessManagerProcessState } from '../../../../misc/bgprocess/static/js/BgProcessConstants';
+
+export const TARGET_MODE_NEW_DATABASE = 'new_database';
+/* Each check opens a connection and may run pg_restore, so typed paths are
+ * checked only once typing pauses. */
+export const ARCHIVE_INFO_DELAY = 400;
 
 export class RestoreSectionSchema extends BaseUISchema {
   constructor(fieldOptions={}) {
@@ -17,6 +24,7 @@ export class RestoreSectionSchema extends BaseUISchema {
 
     this.fieldOptions = {
       selectedNodeType: undefined,
+      targetMode: undefined,
       ...fieldOptions,
     };
 
@@ -33,6 +41,15 @@ export class RestoreSectionSchema extends BaseUISchema {
           this.selectedNodeType !== 'trigger' &&
           this.selectedNodeType !== 'trigger_function' &&
           (state.only_data || state.only_schema);
+  }
+
+  /* A new, empty database has no tables for Data or Post-data alone. */
+  needsPreData(state, id) {
+    if(this.fieldOptions.targetMode && !state.pre_data) {
+      state[id] = false;
+      return true;
+    }
+    return false;
   }
 
   get baseFields() {
@@ -53,9 +70,9 @@ export class RestoreSectionSchema extends BaseUISchema {
       type: 'switch',
       group: gettext('Sections'),
       inlineGroup: 'sections',
-      deps: ['only_data', 'only_schema'],
+      deps: ['only_data', 'only_schema', 'pre_data'],
       disabled: function(state) {
-        return obj.isDisabled(state);
+        return obj.needsPreData(state, 'data') || obj.isDisabled(state);
       },
     }, {
       id: 'post_data',
@@ -63,9 +80,9 @@ export class RestoreSectionSchema extends BaseUISchema {
       type: 'switch',
       group: gettext('Sections'),
       inlineGroup: 'sections',
-      deps: ['only_data', 'only_schema'],
+      deps: ['only_data', 'only_schema', 'pre_data'],
       disabled: function(state) {
-        return obj.isDisabled(state);
+        return obj.needsPreData(state, 'post_data') || obj.isDisabled(state);
       },
     }];
   }
@@ -81,6 +98,7 @@ export class RestoreTypeObjSchema extends BaseUISchema {
 
     this.fieldOptions = {
       selectedNodeType: undefined,
+      targetMode: undefined,
       ...fieldOptions,
     };
 
@@ -89,6 +107,12 @@ export class RestoreTypeObjSchema extends BaseUISchema {
 
   get idAttribute() {
     return 'id';
+  }
+
+  isDatabaseLevel() {
+    return this.selectedNodeType === 'database' ||
+      this.selectedNodeType === 'schema' ||
+      Boolean(this.fieldOptions.targetMode);
   }
 
   get baseFields() {
@@ -104,7 +128,11 @@ export class RestoreTypeObjSchema extends BaseUISchema {
         if(obj.selectedNodeType == 'table') {
           state.only_data = true;
         }
-        return (obj.selectedNodeType !== 'database' && obj.selectedNodeType !== 'schema') ||
+        // A freshly created, empty database has no tables to load data into.
+        if(obj.fieldOptions.targetMode) {
+          return true;
+        }
+        return !obj.isDatabaseLevel() ||
           (state.pre_data ||
             state.data ||
             state.post_data ||
@@ -123,7 +151,7 @@ export class RestoreTypeObjSchema extends BaseUISchema {
         if(obj.selectedNodeType == 'index' || obj.selectedNodeType == 'function') {
           state.only_schema = true;
         }
-        return (obj.selectedNodeType !== 'database' && obj.selectedNodeType !== 'schema') ||
+        return !obj.isDatabaseLevel() ||
           (state.pre_data ||
             state.data ||
             state.post_data ||
@@ -140,7 +168,11 @@ export class RestoreTypeObjSchema extends BaseUISchema {
       min_version: 180000,
       deps: ['pre_data', 'data', 'post_data', 'only_data', 'only_schema'],
       disabled: function(state) {
-        return (obj.selectedNodeType !== 'database' && obj.selectedNodeType !== 'schema') ||
+        // Statistics alone leave a new database empty.
+        if(obj.fieldOptions.targetMode) {
+          return true;
+        }
+        return !obj.isDatabaseLevel() ||
           (state.pre_data ||
             state.data ||
             state.post_data ||
@@ -165,6 +197,7 @@ export class RestoreSaveOptSchema extends BaseUISchema {
 
     this.fieldOptions = {
       nodeInfo: null,
+      targetMode: undefined,
       ...fieldOptions,
     };
   }
@@ -175,6 +208,7 @@ export class RestoreSaveOptSchema extends BaseUISchema {
 
 
   get baseFields() {
+    let obj = this;
     return [{
       id: 'dns_owner',
       label: gettext('Owner'),
@@ -266,7 +300,8 @@ export class RestoreSaveOptSchema extends BaseUISchema {
       min_version: 180000,
       deps: ['only_schema'],
       disabled: function(state) {
-        return state.only_schema;
+        // A new database needs the schema.
+        return Boolean(obj.fieldOptions.targetMode) || state.only_schema;
       },
     }, {
       id: 'no_statistics',
@@ -371,6 +406,162 @@ export function getRestoreMiscellaneousSchema(fieldOptions) {
   return new RestoreMiscellaneousSchema(fieldOptions);
 }
 
+/* Errors from archive_info arrive as an HTTP error or as success 0. */
+function archiveInfoErrorMessage(err) {
+  return err?.response?.data?.errormsg ?? err?.message ??
+    gettext('Could not read the backup file.');
+}
+
+export class RestoreTargetSchema extends BaseUISchema {
+  constructor(fieldOptions={}) {
+    super();
+
+    this.fieldOptions = {
+      archiveInfo: null,
+      archiveInfoSeq: {value: 0},
+      ...fieldOptions,
+    };
+  }
+
+  get idAttribute() {
+    return 'id';
+  }
+
+  /* Settings attached to the database itself only travel with pg_restore's
+   * --create, and the Do not save options suppress them there too. */
+  settingsNotRestored(state) {
+    return state.database !== state.archive_dbname ||
+      state.format === 'plain' ||
+      Boolean(state.dns_owner || state.dns_privilege || state.dns_comments);
+  }
+
+  get baseFields() {
+    let obj = this;
+    return [{
+      id: 'database',
+      label: gettext('Database name'),
+      type: 'text',
+      noEmpty: true,
+    }, {
+      id: 'settings_note',
+      type: 'note',
+      text: gettext('Some database settings from the backup (owner, encoding, locale, privileges, comment and configuration) will not be restored.'),
+      deps: ['database', 'archive_dbname', 'format', 'dns_owner',
+        'dns_privilege', 'dns_comments'],
+      visible: (state)=>obj.settingsNotRestored(state),
+    }, {
+      id: 'replace',
+      label: gettext('Replace existing database'),
+      type: 'switch',
+    }, {
+      id: 'archive_dbname',
+      type: 'text',
+      visible: false,
+      exclude: true,
+      deps: ['file'],
+      depChange: (state, source)=>{
+        if(_.isEqual(source, ['file'])) {
+          /* The previous file's name must not drive the path rules while
+           * the new file is checked, but autofill still compares with it. */
+          return {
+            archive_error: undefined,
+            archive_dbname: undefined,
+            prev_archive_dbname: state.archive_dbname === undefined ?
+              state.prev_archive_dbname : state.archive_dbname,
+          };
+        }
+      },
+      deferredDepChange: (state, source)=>{
+        const file = state.file;
+        if(!_.isEqual(source, ['file'])) {
+          return;
+        }
+        /* A file chosen again starts a new check, so an older one for the
+         * same name must not apply. */
+        const latest = obj.fieldOptions.archiveInfoSeq;
+        const seq = ++latest.value;
+        if(isEmptyString(file)) {
+          return;
+        }
+        const skip = ()=>({});
+        const isLatest = (current)=>(
+          latest.value === seq && current.file === file);
+        return new Promise((resolve)=>setTimeout(resolve, ARCHIVE_INFO_DELAY))
+          .then(()=>{
+            if(latest.value !== seq) return skip;
+            return obj.fieldOptions.archiveInfo(file).then((info)=>(current)=>{
+              if(!isLatest(current)) return {};
+              const changes = {archive_dbname: info.dbname, archive_error: undefined};
+              if(isEmptyString(current.database) ||
+                  current.database === current.prev_archive_dbname) {
+                changes.database = info.dbname ?? '';
+              }
+              if(info.format === 'plain') {
+                Object.assign(changes, {
+                  format: 'plain', no_of_jobs: undefined, role: undefined,
+                });
+              } else if(current.format === 'plain') {
+                changes.format = 'custom';
+              }
+              return changes;
+            }, (err)=>(current)=>(
+              isLatest(current) ?
+                {archive_error: archiveInfoErrorMessage(err)} : {}
+            ));
+          });
+      },
+    }];
+  }
+}
+
+/* For UtilityView's onSaveError: confirm a replace the server asked about,
+ * then resend bound to the oid of the database the user agreed to drop. */
+export function confirmReplaceOnSaveError(notifier, serverLabel) {
+  return (err, data)=>{
+    const body = err?.response?.data?.data;
+    if(body?.reason !== 'needs_confirmation') {
+      return Promise.resolve(undefined);
+    }
+    return new Promise((resolve)=>{
+      notifier.confirm(
+        gettext('Drop and Restore'),
+        gettext(
+          'Drop database "%s" on server "%s" and replace it with the contents of %s? This cannot be undone.',
+          _.escape(data.database), _.escape(serverLabel), _.escape(data.file)
+        ),
+        ()=>resolve({confirmed_oid: body.oid}),
+        ()=>resolve(false),
+        gettext('Drop and Restore'),
+        gettext('Cancel'),
+      );
+    });
+  };
+}
+
+/* Call refresh once the given background job has ended. */
+export function refreshWhenJobEnds(bgProcessManager, jobId, refresh) {
+  const endStates = [
+    BgProcessManagerProcessState.PROCESS_FINISHED,
+    BgProcessManagerProcessState.PROCESS_FAILED,
+    BgProcessManagerProcessState.PROCESS_TERMINATED,
+  ];
+  let done = false, seen = false;
+  const listener = ()=>{
+    const proc = bgProcessManager.procList.find((p)=>p.id == jobId);
+    seen = seen || Boolean(proc);
+    /* Not listed until the next sync; gone after that means acknowledged,
+     * which only an ended job can be. */
+    const ended = proc ? endStates.includes(proc.process_state) : seen;
+    if(done || !ended) return;
+    done = true;
+    bgProcessManager.deregisterListener(
+      BgProcessManagerEvents.LIST_UPDATED, listener);
+    refresh();
+  };
+  bgProcessManager.registerListener(
+    BgProcessManagerEvents.LIST_UPDATED, listener);
+}
+
 //Restore Schema
 export default class RestoreSchema extends BaseUISchema {
 
@@ -389,12 +580,15 @@ export default class RestoreSchema extends BaseUISchema {
       functions: undefined,
       triggers: undefined,
       trigger_funcs: undefined,
-      indexes: undefined
+      indexes: undefined,
+      ...(fieldOptions.targetMode ? {replace: false} : {}),
     });
 
     this.fieldOptions = {
       encoding: null,
       role: null,
+      targetMode: undefined,
+      archiveInfo: null,
       ...fieldOptions,
     };
 
@@ -405,6 +599,9 @@ export default class RestoreSchema extends BaseUISchema {
     this.getRestoreMiscellaneousSchema = restoreMiscellaneousSchema;
     this.treeNodeInfo = treeNodeInfo;
     this.pgBrowser = pgBrowser;
+    /* baseFields builds a new target schema on every call, so the latest
+     * backup file check is tracked here. */
+    this.archiveInfoSeq = {value: 0};
 
     this.formatOptions = this.getFormatOptions();
   }
@@ -417,6 +614,15 @@ export default class RestoreSchema extends BaseUISchema {
     return state.format == 'plain';
   }
 
+  /* pg_restore creates the database itself (--create) when the backup is
+   * restored under its own name, and rejects --single-transaction then. */
+  restoresWithCreate(state) {
+    return Boolean(this.fieldOptions.targetMode) &&
+      state.format !== 'plain' &&
+      !isEmptyString(state.archive_dbname) &&
+      state.database === state.archive_dbname;
+  }
+
   getFormatOptions() {
     const options = [{
       label: gettext('Custom or tar'),
@@ -426,7 +632,7 @@ export default class RestoreSchema extends BaseUISchema {
       value: 'directory',
     }];
 
-    if(this.fieldOptions.nodeType == 'database') {
+    if(this.fieldOptions.nodeType == 'database' || this.fieldOptions.targetMode) {
       options.splice(1, 0, {
         label: gettext('Plain'),
         value: 'plain',
@@ -438,7 +644,16 @@ export default class RestoreSchema extends BaseUISchema {
 
   get baseFields() {
     let obj = this;
-    return [{
+    const targetFields = obj.fieldOptions.targetMode ? [{
+      type: 'nested-fieldset',
+      label: gettext('Target'),
+      schema: new RestoreTargetSchema({
+        archiveInfo: obj.fieldOptions.archiveInfo,
+        archiveInfoSeq: obj.archiveInfoSeq,
+      }),
+      visible: true,
+    }] : [];
+    return [...targetFields, {
       id: 'format',
       label: gettext('Format'),
       disabled: false,type: 'select',
@@ -515,13 +730,15 @@ export default class RestoreSchema extends BaseUISchema {
       id: 'include_create_database',
       label: gettext('Include CREATE DATABASE statement'),
       type: 'switch',
-      group: 'query-options'
+      group: 'query-options',
+      visible: !obj.fieldOptions.targetMode,
     }, {
       id: 'clean',
       label: gettext('Clean before restore'),
       type: 'switch',
       group: 'query-options',
       inlineGroup: 'clean',
+      visible: !obj.fieldOptions.targetMode,
       disabled: function(state) {
         if(obj.selectedNodeType === 'function' || obj.selectedNodeType === 'trigger_function') {
           state.clean = true;
@@ -534,6 +751,7 @@ export default class RestoreSchema extends BaseUISchema {
       type: 'switch',
       group: 'query-options',
       inlineGroup: 'clean',
+      visible: !obj.fieldOptions.targetMode,
       deps: ['clean'],
       disabled: function(state) {
         if (state.clean) {
@@ -546,8 +764,15 @@ export default class RestoreSchema extends BaseUISchema {
       id: 'single_transaction',
       label: gettext('Single transaction'),
       type: 'switch',
-      disabled: false,
       group: 'query-options',
+      deps: ['database', 'archive_dbname', 'format'],
+      disabled: function(state) {
+        if(obj.restoresWithCreate(state)) {
+          state.single_transaction = false;
+          return true;
+        }
+        return false;
+      },
     }, {
       id: 'table-options', type: 'group', label: gettext('Table Options'),
       disabled: function(state) {
@@ -592,6 +817,9 @@ export default class RestoreSchema extends BaseUISchema {
       if (!state.file) {
         errmsg = gettext('Please provide a filename.');
         setError('file', errmsg);
+        return true;
+      } else if (this.fieldOptions.targetMode && state.archive_error) {
+        setError('file', state.archive_error);
         return true;
       } else {
         setError('file', null);
