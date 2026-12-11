@@ -21,7 +21,6 @@ import secrets
 import uuid
 
 from pgadmin.utils.route import BaseSocketTestGenerator
-from regression import parent_node_dict
 from regression.python_test_utils import test_utils as utils
 
 SCHEMA_NAME = 'test_virtual_generated_diff'
@@ -66,34 +65,44 @@ class SchemaDiffVirtualGeneratedTestCase(BaseSocketTestGenerator):
     SOCKET_NAMESPACE = '/schema_diff'
 
     def setUp(self):
+        # Generated columns can only be virtual from PostgreSQL 18. Skip
+        # before the socket is opened, as tearDown() does not run after a
+        # skip in setUp().
+        if self.server_information['server_version'] < 180000:
+            self.skipTest(
+                "Virtual generated columns not supported below PG 18")
+
         super().setUp()
 
-        # Generated columns can only be virtual from PostgreSQL 18.
+        self.src_database = "db_vgen_diff_src_%s" % str(uuid.uuid4())[1:8]
+        self.tar_database = "db_vgen_diff_tar_%s" % str(uuid.uuid4())[1:8]
+
+        # Register each drop before the create, so a database is dropped
+        # even if a later step of setUp() fails.
+        self.addCleanup(self.drop_database, self.src_database)
+        self.src_db_id = utils.create_database(self.server, self.src_database)
+        self.addCleanup(self.drop_database, self.tar_database)
+        self.tar_db_id = utils.create_database(self.server, self.tar_database)
+
+        self.execute_sql(self.src_database, SOURCE_DDL.format(SCHEMA_NAME))
+        self.execute_sql(self.tar_database, TARGET_DDL.format(SCHEMA_NAME))
+
+    def drop_database(self, db_name):
+        """
+        Drop one of the test databases, if it exists.
+
+        :param db_name: Database to drop
+        """
         connection = utils.get_db_connection(self.server['db'],
                                              self.server['username'],
                                              self.server['db_password'],
                                              self.server['host'],
                                              self.server['port'],
                                              self.server['sslmode'])
-        pg_cursor = connection.cursor()
-        pg_cursor.execute("SHOW server_version_num")
-        server_version = int(pg_cursor.fetchone()[0])
-        connection.close()
-        if server_version < 180000:
-            self.skipTest(
-                "Virtual generated columns not supported below PG 18")
-
-        self.src_database = "db_vgen_diff_src_%s" % str(uuid.uuid4())[1:8]
-        self.tar_database = "db_vgen_diff_tar_%s" % str(uuid.uuid4())[1:8]
-
-        self.src_db_id = utils.create_database(self.server, self.src_database)
-        self.tar_db_id = utils.create_database(self.server, self.tar_database)
-
-        self.server = parent_node_dict["server"][-1]["server"]
-        self.server_id = parent_node_dict["server"][-1]["server_id"]
-
-        self.execute_sql(self.src_database, SOURCE_DDL.format(SCHEMA_NAME))
-        self.execute_sql(self.tar_database, TARGET_DDL.format(SCHEMA_NAME))
+        try:
+            utils.drop_database(connection, db_name)
+        finally:
+            connection.close()
 
     def execute_sql(self, db_name, sql):
         """
@@ -108,13 +117,15 @@ class SchemaDiffVirtualGeneratedTestCase(BaseSocketTestGenerator):
                                              self.server['host'],
                                              self.server['port'],
                                              self.server['sslmode'])
-        old_isolation_level = connection.isolation_level
-        utils.set_isolation_level(connection, 0)
-        pg_cursor = connection.cursor()
-        pg_cursor.execute(sql)
-        utils.set_isolation_level(connection, old_isolation_level)
-        connection.commit()
-        connection.close()
+        try:
+            old_isolation_level = connection.isolation_level
+            utils.set_isolation_level(connection, 0)
+            pg_cursor = connection.cursor()
+            pg_cursor.execute(sql)
+            utils.set_isolation_level(connection, old_isolation_level)
+            connection.commit()
+        finally:
+            connection.close()
 
     def compare(self):
         """
@@ -208,15 +219,3 @@ class SchemaDiffVirtualGeneratedTestCase(BaseSocketTestGenerator):
             self.assertEqual(compared['status'], 'Identical',
                              '{0}: {1}'.format(title,
                                                compared.get('diff_ddl')))
-
-    def tearDown(self):
-        """This function drops the added databases"""
-        super().tearDown()
-        for db_name in (self.src_database, self.tar_database):
-            connection = utils.get_db_connection(self.server['db'],
-                                                 self.server['username'],
-                                                 self.server['db_password'],
-                                                 self.server['host'],
-                                                 self.server['port'],
-                                                 self.server['sslmode'])
-            utils.drop_database(connection, db_name)
