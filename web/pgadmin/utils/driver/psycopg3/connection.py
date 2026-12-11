@@ -1271,7 +1271,45 @@ WHERE db.datname = current_database()""")
         """
 
         query = query.encode(self.python_encoding)
-        cur.execute(query, params, prepare=prepare)
+        try:
+            cur.execute(query, params, prepare=prepare)
+        except psycopg.Error as pe:
+            self._close_if_disconnected(pe)
+            raise
+
+    def _close_if_disconnected(self, err):
+        """
+        Close the connection when err shows the transport to the server
+        failed but libpq has not marked the connection as bad.
+
+        Some socket errors (for example EADDRNOTAVAIL after a network
+        change) leave libpq reporting the connection as open whilst it is
+        still waiting for the result of the failed query, so every later
+        query fails with "another command is already in progress" and
+        connected() never notices. Closing it lets the callers' existing
+        reconnect handling take over.
+        """
+        if not self.conn or self.conn.closed or \
+                not self.is_disconnected(err):
+            return
+
+        current_app.logger.warning(
+            "Closing the connection to the database server (#{server_id}) "
+            "for the connection - '{conn_id}' after a transport "
+            "error.".format(
+                server_id=self.manager.sid,
+                conn_id=self.conn_id
+            )
+        )
+        try:
+            if self.async_ == 1:
+                self._close_async()
+            else:
+                self.conn.close()
+        except Exception as e:
+            current_app.logger.warning(
+                'Failed to close the connection after a transport '
+                'error: {0}'.format(str(e)))
 
     def execute_on_server_as_csv(self, records=2000):
         """
