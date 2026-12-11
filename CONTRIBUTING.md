@@ -107,12 +107,12 @@ $ make install-node
 $ make bundle
 ```
 
-On Windows systems (where "make" is not available), the following commands can be used:
+In Windows Command Prompt, run the following commands. Replace `C:\path\to\pgadmin4` with the path to your checkout:
 
 ```bat
-C:\> cd $PGADMIN4_SRC\web
-C:\$PGADMIN4_SRC\web> yarn install
-C:\$PGADMIN4_SRC\web> yarn run bundle
+cd /d "C:\path\to\pgadmin4\web"
+yarn install
+yarn run bundle
 ```
 
 ### Python Environment
