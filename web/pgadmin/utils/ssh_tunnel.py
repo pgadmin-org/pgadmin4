@@ -24,7 +24,7 @@ in both directions until either side closes.
 import getpass
 import logging
 import os
-import select
+import selectors
 import socket
 import threading
 
@@ -458,8 +458,12 @@ class SSHTunnel:
 
     def _accept_loop(self):
         listener = self._listener
-        wake_r = self._wake_r
+        # A selector rather than select.select(), which cannot wait on a
+        # descriptor numbered 1024 or above.
+        selector = selectors.DefaultSelector()
         try:
+            selector.register(listener, selectors.EVENT_READ)
+            selector.register(self._wake_r, selectors.EVENT_READ)
             while not self._stopping.is_set():
                 if not self.is_active:
                     self.logger.info('SSH transport to %s:%s is down; '
@@ -467,11 +471,10 @@ class SSHTunnel:
                                      self.ssh_host, self.ssh_port)
                     break
                 try:
-                    readable, _, _ = select.select([listener, wake_r], [],
-                                                   [], _LISTENER_POLL)
+                    events = selector.select(_LISTENER_POLL)
                 except (OSError, ValueError):
                     break
-                if listener not in readable:
+                if not any(key.fileobj is listener for key, _ in events):
                     continue
                 try:
                     client, peer = listener.accept()
@@ -481,7 +484,11 @@ class SSHTunnel:
                                  args=(client, peer),
                                  name='SSHTunnel-{0}'.format(peer[1]),
                                  daemon=True).start()
+        except (OSError, ValueError):
+            # The listener or wake socket was closed by stop() first.
+            pass
         finally:
+            selector.close()
             if not self._stopping.is_set():
                 # The transport died: stop accepting connections nobody
                 # can serve. stop() still tidies up the rest.
@@ -525,18 +532,21 @@ class SSHTunnel:
 
     @staticmethod
     def _pump(client, channel):
-        while True:
-            readable, _, _ = select.select([client, channel], [], [])
-            if client in readable:
-                data = client.recv(_BUFFER_SIZE)
-                if not data:
-                    return
-                channel.sendall(data)
-            if channel in readable:
-                data = channel.recv(_BUFFER_SIZE)
-                if not data:
-                    return
-                client.sendall(data)
+        with selectors.DefaultSelector() as selector:
+            selector.register(client, selectors.EVENT_READ)
+            selector.register(channel, selectors.EVENT_READ)
+            while True:
+                ready = [key.fileobj for key, _ in selector.select()]
+                if client in ready:
+                    data = client.recv(_BUFFER_SIZE)
+                    if not data:
+                        return
+                    channel.sendall(data)
+                if channel in ready:
+                    data = channel.recv(_BUFFER_SIZE)
+                    if not data:
+                        return
+                    client.sendall(data)
 
     # ------------------------------------------------------------------
     # Teardown

@@ -238,8 +238,12 @@ class SSHTunnelAuthTestCase(_TunnelFixture, BaseTestGenerator):
             # paramiko replaces every '~' in IdentityFile with the home
             # directory, and Windows runners' temporary directory is an
             # 8.3 short name such as C:\\Users\\RUNNER~1, so use the
-            # long form of the path.
-            path = os.path.realpath(path)
+            # long form of the path when the path as given has one.
+            if '~' in path:
+                path = os.path.realpath(path)
+            if '~' in path:
+                self.skipTest('The temporary directory has a ~ in its '
+                              'name, which IdentityFile cannot express.')
             self.server = SSHTestServer(authorised_key=key)
             config_file = os.path.join(self.tmpdir, 'config')
             with open(config_file, 'w') as f:
@@ -283,6 +287,9 @@ class SSHTunnelFailureTestCase(_TunnelFixture, BaseTestGenerator):
             options['pkey_file'] = path
         elif self.failure == 'missing_key':
             options['pkey_file'] = os.path.join(self.tmpdir, 'absent')
+        elif self.failure == 'refused':
+            # A valid credential, so that it is the connection that fails.
+            options['password'] = PASSWORD
 
         self.tunnel = isolated_tunnel(self.server, **options)
         if self.failure == 'refused':
@@ -296,6 +303,8 @@ class SSHTunnelFailureTestCase(_TunnelFixture, BaseTestGenerator):
         if self.failure == 'none':
             self.assertIn('No password or public key available',
                           str(ctx.exception))
+        elif self.failure == 'refused':
+            self.assertIn('Could not connect to gateway', str(ctx.exception))
         self.assertFalse(self.tunnel.is_active)
         with self.assertRaises(SSHTunnelError):
             self.tunnel.local_bind_port
@@ -399,6 +408,49 @@ class SSHTunnelStopTestCase(_TunnelFixture, BaseTestGenerator):
         self.assertEqual(open_conn.recv(1), b'')
         # Stopping again is harmless.
         self.tunnel.stop()
+
+
+class SSHTunnelHighDescriptorTestCase(_TunnelFixture, BaseTestGenerator):
+    """The tunnel works when its sockets are numbered 1024 or above, which
+    select.select() cannot wait on."""
+
+    def runTest(self):
+        try:
+            import resource
+        except ImportError:
+            self.skipTest('resource is not available on this platform')
+        if not hasattr(os, 'pipe'):
+            self.skipTest('os.pipe is not available on this platform')
+        soft, hard = resource.getrlimit(resource.RLIMIT_NOFILE)
+        wanted = 2048
+        if hard != resource.RLIM_INFINITY and hard < wanted:
+            self.skipTest('The open file limit is below {0}'.format(wanted))
+        if soft != resource.RLIM_INFINITY and soft < wanted:
+            resource.setrlimit(resource.RLIMIT_NOFILE, (wanted, hard))
+            self.addCleanup(resource.setrlimit, resource.RLIMIT_NOFILE,
+                            (soft, hard))
+
+        self.server = SSHTestServer()
+        # Use up the descriptors below 1024 so that the tunnel's are above.
+        fillers = []
+
+        def close_fillers():
+            for fd in fillers:
+                os.close(fd)
+        self.addCleanup(close_fillers)
+        while True:
+            fd = os.open(os.devnull, os.O_RDONLY)
+            if fd >= 1024:
+                os.close(fd)
+                break
+            fillers.append(fd)
+
+        self.tunnel = isolated_tunnel(self.server, password=PASSWORD)
+        self.tunnel.start()
+        self.assertGreaterEqual(self.tunnel._listener.fileno(), 1024)
+        self.assertEqual(round_trip(self.tunnel.local_bind_port),
+                         b'SELECT 1;')
+        self.assertTrue(self.tunnel.is_active)
 
 
 class SSHTunnelTransportLostTestCase(_TunnelFixture, BaseTestGenerator):

@@ -208,3 +208,55 @@ class TestSSHTunnelIdentityFileConfinement(
                 forwarder.call_args.kwargs['pkey_file'],
                 fs_short_path(
                     os.path.join(self.alice, 'mykey')).replace('\\', '/'))
+
+
+class TestSSHTunnelInvalidNumber(
+        _PureUnitTestSetupMixin, BaseTestGenerator):
+    """A tunnel port or keep-alive that is not a number is reported as a
+    failure to create the tunnel, not raised."""
+
+    scenarios = [
+        ('keep-alive', dict(attr='tunnel_keep_alive')),
+        ('port', dict(attr='tunnel_port')),
+    ]
+
+    def runTest(self):
+        manager = _make_manager(0)
+        setattr(manager, self.attr, 'abc')
+        result, forwarder = _run(manager, False, password=None)
+        forwarder.assert_not_called()
+        self.assertFalse(result[0])
+        self.assertIn('Failed to create the SSH tunnel', result[1])
+
+
+class TestSSHTunnelReplacement(
+        _PureUnitTestSetupMixin, BaseTestGenerator):
+    """A tunnel another connection created whilst this one waited for the
+    lock is reused; a dead one is stopped and replaced."""
+
+    scenarios = [
+        ('live tunnel is reused', dict(active=True)),
+        ('dead tunnel is replaced', dict(active=False)),
+    ]
+
+    def runTest(self):
+        manager = _make_manager(0)
+        existing = MagicMock()
+        existing.is_active = self.active
+        manager.tunnel_object = existing
+        manager.tunnel_created = True
+        manager.local_bind_port = 50000
+
+        result, forwarder = _run(manager, False)
+
+        self.assertEqual(result, (True, None))
+        if self.active:
+            existing.stop.assert_not_called()
+            forwarder.assert_not_called()
+            self.assertIs(manager.tunnel_object, existing)
+            self.assertEqual(manager.local_bind_port, 50000)
+        else:
+            existing.stop.assert_called_once()
+            forwarder.assert_called_once()
+            self.assertIs(manager.tunnel_object, forwarder.return_value)
+        self.assertFalse(manager.tunnel_lock.locked())

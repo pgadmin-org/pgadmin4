@@ -76,6 +76,9 @@ class ServerManager(object):
         # without __init__() has it as well. Nothing else is locked while
         # it is held.
         manager.settings_lock = threading.Lock()
+        # Held by create_ssh_tunnel(), so that two connections opened at
+        # once neither stop each other's tunnel nor both create one.
+        manager.tunnel_lock = threading.Lock()
         # Counts the update() calls, each of which releases every
         # connection it finds published and marks every connection of its
         # map superseded, so a connection opened while one ran is not
@@ -737,6 +740,17 @@ WHERE db.oid = {0}""".format(did))
         SSHTunnel class.
         :return: True if tunnel is successfully created else error message.
         """
+        with self.tunnel_lock:
+            # Callers check tunnel_created without the lock, so another
+            # connection may have created the tunnel whilst this one
+            # waited; use it rather than replacing it, which would cut
+            # that connection off.
+            if self.tunnel_created and self.tunnel_object is not None \
+                    and self.tunnel_object.is_active:
+                return True, None
+            return self._create_ssh_tunnel(tunnel_password)
+
+    def _create_ssh_tunnel(self, tunnel_password):
         # Fetch Logged in User Details.
         user = User.query.filter_by(id=current_user.id).first()
         if user is None:
@@ -840,7 +854,8 @@ WHERE db.oid = {0}""".format(did))
             self.tunnel_object.start()
             self.saved_tunnel_password_discarded = False
             self.tunnel_created = True
-        except SSHTunnelError as e:
+        except (SSHTunnelError, ValueError) as e:
+            # ValueError: a tunnel port or keep-alive that is not a number.
             current_app.logger.exception(e)
             return False, gettext(
                 "Failed to create the SSH tunnel. Possible causes:\n"
