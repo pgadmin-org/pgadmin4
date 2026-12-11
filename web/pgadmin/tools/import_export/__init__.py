@@ -514,6 +514,106 @@ def _is_query_parens_balanced(query):
     return depth >= 0
 
 
+_DOLLAR_TAG_RE = re.compile(r'\$(?:[^\W\d]\w*)?\$')
+
+
+def _strip_trailing_semicolons(query):
+    """Strip trailing SQL statement semicolons and whitespace after them.
+
+    pgAdmin wraps a query export inside COPY (...) TO STDOUT (or \\copy
+    (...) on Windows), where PostgreSQL rejects a trailing semicolon
+    inside the parentheses. Scan forward past quoted literals/identifiers
+    and SQL comments so semicolons inside comments (e.g. ``-- c;\\n``)
+    or strings are not mistaken for statement terminators, and trailing
+    newlines terminating ``--`` comments are preserved.
+    """
+    n = len(query)
+    i = 0
+    trailing_semi_start = None
+
+    while i < n:
+        ch = query[i]
+
+        # Single-quoted string literal ('...' with '' escaping)
+        if ch == "'":
+            trailing_semi_start = None
+            i += 1
+            while i < n:
+                if query[i] == "'":
+                    if i + 1 < n and query[i + 1] == "'":
+                        i += 2
+                    else:
+                        i += 1
+                        break
+                else:
+                    i += 1
+            continue
+
+        # Double-quoted identifier ("..." with "" escaping)
+        if ch == '"':
+            trailing_semi_start = None
+            i += 1
+            while i < n:
+                if query[i] == '"':
+                    if i + 1 < n and query[i + 1] == '"':
+                        i += 2
+                    else:
+                        i += 1
+                        break
+                else:
+                    i += 1
+            continue
+
+        # Dollar-quoted string ($tag$...$tag$)
+        if ch == '$':
+            m = _DOLLAR_TAG_RE.match(query, i)
+            if m:
+                trailing_semi_start = None
+                tag = m.group(0)
+                close_pos = query.find(tag, m.end())
+                if close_pos == -1:
+                    i = n
+                else:
+                    i = close_pos + len(tag)
+                continue
+
+        # Line comment (-- ... up to newline; leave newline intact)
+        if ch == '-' and i + 1 < n and query[i + 1] == '-':
+            trailing_semi_start = None
+            i += 2
+            while i < n and query[i] not in ('\n', '\r'):
+                i += 1
+            continue
+
+        # Nested block comment (/* ... */)
+        if ch == '/' and i + 1 < n and query[i + 1] == '*':
+            trailing_semi_start = None
+            depth = 1
+            i += 2
+            while i < n and depth > 0:
+                if query[i:i + 2] == '/*':
+                    depth += 1
+                    i += 2
+                elif query[i:i + 2] == '*/':
+                    depth -= 1
+                    i += 2
+                else:
+                    i += 1
+            continue
+
+        if ch == ';':
+            if trailing_semi_start is None:
+                trailing_semi_start = i
+        elif not ch.isspace():
+            trailing_semi_start = None
+
+        i += 1
+
+    if trailing_semi_start is not None:
+        return query[:trailing_semi_start]
+    return query
+
+
 def update_data_for_import_export(data):
     """
     This function will update the data. Remove unwanted keys based on
@@ -724,6 +824,14 @@ def create_import_export_job(sid):
         if '\x00' in query:
             return bad_request(
                 errormsg=_('The query contains invalid characters.')
+            )
+        # Strip trailing semicolons (and any whitespace after them) so
+        # queries ending with ';' work inside COPY (...), and re-check for
+        # emptiness in case the input consisted solely of semicolons.
+        query = _strip_trailing_semicolons(query)
+        if not query.strip():
+            return bad_request(
+                errormsg=_('Query is required for query-based export.')
             )
         # Replace line breaks with space (required for Windows; also
         # prevents psql metacommand termination on \r or \n). A plain
