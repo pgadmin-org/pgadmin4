@@ -189,6 +189,12 @@ class TestContextReachesPools(BaseTestGenerator):
         self.assertIs(kw['ssl_context'], adapter._tls_context)
         self.assertEqual(adapter._tls_context.minimum_version,
                          ssl.TLSVersion.TLSv1_3)
+        # The hostname check is left to urllib3, which does it after the
+        # handshake; urllib3 1.x cannot reach an IP address host with
+        # check_hostname on.
+        self.assertEqual(adapter._tls_context.verify_mode,
+                         ssl.CERT_REQUIRED)
+        self.assertFalse(adapter._tls_context.check_hostname)
 
         # verify=False: a non-verifying context, not ssl_minimum_version
         # (which urllib3 1.26 rejects as a pool key).
@@ -210,13 +216,18 @@ class TestContextReachesPools(BaseTestGenerator):
                 self.assertIs(pool.conn_kw['ssl_context'], kw['ssl_context'])
 
                 # Through an https:// proxy, the TLS connection to the
-                # proxy uses the same context as the one to the origin.
-                pool = adapter.proxy_manager_for(
+                # proxy uses the same context as the one to the origin,
+                # with urllib3 2; urllib3 1.x keeps its own.
+                proxy_pool = adapter.proxy_manager_for(
                     'https://proxy.example.com:3128').connection_from_host(
                         **host_params, pool_kwargs=kw)
-                self.assertIs(pool.conn_kw['ssl_context'], kw['ssl_context'])
-                self.assertIs(pool.proxy_config.ssl_context,
+                self.assertIs(proxy_pool.conn_kw['ssl_context'],
                               kw['ssl_context'])
+                if urllib3.__version__.startswith('1.'):
+                    self.assertIsNone(proxy_pool.proxy_config.ssl_context)
+                else:
+                    self.assertIs(proxy_pool.proxy_config.ssl_context,
+                                  kw['ssl_context'])
 
         # An http:// proxy carries no TLS of its own, so requests'
         # ProxyManager is used as it is.
@@ -232,8 +243,8 @@ class TestContextReachesPools(BaseTestGenerator):
 
 
 class TestCustomCaBundle(BaseTestGenerator):
-    """When verify is a CA bundle path, only that bundle is trusted: the
-    context urllib3 loads it into starts with no CA certificates."""
+    """When verify is a CA bundle path, only that bundle is trusted: its
+    context holds that bundle's certificates and nothing else."""
 
     def setUp(self):
         unittest.TestCase.setUp(self)
@@ -261,14 +272,13 @@ class TestCustomCaBundle(BaseTestGenerator):
             request, bundle_path)
         context = kw['ssl_context']
         self.assertIsNot(context, adapter._tls_context)
-        self.assertEqual(context.cert_store_stats()['x509_ca'], 0)
-        # What urllib3 does with ca_certs when it connects.
-        self.assertEqual(kw['ca_certs'], bundle_path)
-        context.load_verify_locations(cafile=kw['ca_certs'])
+        # Only the bundle is trusted. It is loaded up front so that it is
+        # there for the connection to an https:// proxy too.
         self.assertEqual(context.cert_store_stats()['x509_ca'], 1)
+        self.assertEqual(kw['ca_certs'], bundle_path)
 
         self.assertEqual(context.verify_mode, ssl.CERT_REQUIRED)
-        self.assertTrue(context.check_hostname)
+        self.assertFalse(context.check_hostname)
         self.assertEqual(context.minimum_version,
                          ssl.TLSVersion.TLSv1_3)
 

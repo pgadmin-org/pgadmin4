@@ -16,13 +16,31 @@ context with those settings applied. This is a separate module so that
 pgadmin.utils.tls stays importable without requests.
 """
 
+import os
 import ssl
 
 import requests
+import urllib3
 from requests.adapters import HTTPAdapter
 from urllib3 import ProxyManager
 
 from pgadmin.utils.tls import apply_tls_settings, create_ssl_context
+
+# urllib3 1.x (Python 3.9) does no hostname check of its own on a context
+# given for an https:// proxy, so the proxy keeps urllib3's context there.
+_PROXY_CONTEXT_SUPPORTED = int(urllib3.__version__.split('.')[0]) >= 2
+
+
+def _hostname_checked_by_urllib3(context):
+    """
+    Leave the hostname check of a verifying context to urllib3, which does
+    it after the handshake whenever the context does not. With
+    check_hostname on, urllib3 1.x fails every connection to an IP address
+    host, because it sends no SNI for one and ssl then refuses to check the
+    hostname.
+    """
+    context.check_hostname = False
+    return context
 
 
 def _unverified_context():
@@ -34,16 +52,22 @@ def _unverified_context():
     return apply_tls_settings(context)
 
 
-def _custom_ca_context():
+def _custom_ca_context(ca_path):
     """
-    Return a verifying context with no CA certificates loaded, for requests
-    whose verify is a CA bundle path. urllib3 loads that bundle (ca_certs or
-    ca_cert_dir) into it, so only the given bundle is trusted rather than
-    the bundle being added to get_ca_file().
+    Return a verifying context that trusts only the given CA bundle file or
+    directory, for requests whose verify is a CA bundle path, rather than
+    adding the bundle to get_ca_file(). The bundle is loaded here so that
+    the connection to an https:// proxy, which shares this context, does
+    not depend on urllib3 loading it.
     """
-    context = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
-    context.check_hostname = True
+    context = _hostname_checked_by_urllib3(
+        ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT))
     context.verify_mode = ssl.CERT_REQUIRED
+    # A missing path is left for requests to report as it always has.
+    if os.path.isdir(ca_path):
+        context.load_verify_locations(capath=ca_path)
+    elif os.path.exists(ca_path):
+        context.load_verify_locations(cafile=ca_path)
     return apply_tls_settings(context)
 
 
@@ -53,7 +77,8 @@ class _TLSProxyManager(ProxyManager):
     uses the same context as the connection to the origin, so it gets the
     same minimum version, groups and verification as that request. By
     default urllib3 builds its own context for the proxy, with its own
-    minimum version.
+    minimum version. urllib3 2 checks the proxy's hostname itself, as it
+    does the origin's.
     """
 
     def connection_from_host(self, host, port=None, scheme='http',
@@ -76,7 +101,8 @@ class TLSAdapter(HTTPAdapter):
     def __init__(self, *args, **kwargs):
         # Contexts are built once (per CA path for custom bundles) because
         # the context is part of urllib3's pool key.
-        self._tls_context = create_ssl_context()
+        self._tls_context = _hostname_checked_by_urllib3(
+            create_ssl_context())
         self._unverified_context = _unverified_context()
         self._custom_ca_contexts = {}
         super().__init__(*args, **kwargs)
@@ -93,7 +119,7 @@ class TLSAdapter(HTTPAdapter):
         elif isinstance(verify, str):
             context = self._custom_ca_contexts.get(verify)
             if context is None:
-                context = _custom_ca_context()
+                context = _custom_ca_context(verify)
                 self._custom_ca_contexts[verify] = context
             pool_kwargs['ssl_context'] = context
         else:
@@ -103,8 +129,8 @@ class TLSAdapter(HTTPAdapter):
     def proxy_manager_for(self, proxy, **proxy_kwargs):
         # requests builds a plain ProxyManager for http(s) proxies; build
         # ours instead for https:// ones, with the same arguments.
-        if proxy not in self.proxy_manager and \
-                proxy.lower().startswith('https://'):
+        if _PROXY_CONTEXT_SUPPORTED and proxy not in self.proxy_manager \
+                and proxy.lower().startswith('https://'):
             self.proxy_manager[proxy] = _TLSProxyManager(
                 proxy,
                 proxy_headers=self.proxy_headers(proxy),
