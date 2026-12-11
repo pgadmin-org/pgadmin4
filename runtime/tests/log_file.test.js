@@ -12,6 +12,7 @@ import assert from 'node:assert/strict';
 import fs from 'fs';
 import os from 'os';
 import path from 'path';
+import { Buffer } from 'buffer';
 import { RotatingLogFile, pruneOldLogs, readLogTail, rotatedLogFile } from '../src/js/log_file.js';
 
 let dir;
@@ -57,6 +58,24 @@ test('reading the log returns only its tail, starting on a whole line', () => {
   const tail = readLogTail(file, 20);
   assert.equal(tail.text, 'third line\n');
   assert.equal(tail.truncated, true);
+
+  // A read that starts exactly at the beginning of a line keeps that line.
+  const boundary = readLogTail(file, 23);
+  assert.equal(boundary.text, 'second line\nthird line\n');
+  assert.equal(boundary.truncated, true);
+});
+
+test('an entry larger than the limit is cut down to its end', () => {
+  const file = logPath(1000);
+  const log = new RotatingLogFile(file, 60);
+
+  log.write('before');
+  log.write('x'.repeat(100) + 'end of a long entry');
+
+  const text = fs.readFileSync(file, 'utf8');
+  assert.ok(Buffer.byteLength(text) <= 60);
+  assert.match(text, /^\[Earlier part of a long entry omitted\]\nx*end of a long entry\n$/);
+  assert.equal(fs.readFileSync(rotatedLogFile(file), 'utf8'), 'before\n');
 });
 
 test('reading a short log fills up from the rotated log', () => {

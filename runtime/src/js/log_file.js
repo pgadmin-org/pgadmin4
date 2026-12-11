@@ -42,8 +42,8 @@ const fileSize = (file) => {
 };
 
 // Read up to maxBytes from the end of a file. If the read starts part way
-// into the file, the partial first line is dropped, which also avoids
-// splitting a multi-byte UTF-8 character.
+// through a line, that partial line is dropped, which also avoids splitting
+// a multi-byte UTF-8 character.
 const readTailBuffer = (file, maxBytes) => {
   let fd;
   try {
@@ -55,8 +55,10 @@ const readTailBuffer = (file, maxBytes) => {
   try {
     const size = fs.fstatSync(fd).size;
     const start = Math.max(0, size - maxBytes);
-    const buffer = Buffer.alloc(size - start);
-    const bytesRead = fs.readSync(fd, buffer, 0, buffer.length, start);
+    // Also read the byte before start, to see whether start begins a line.
+    const readFrom = Math.max(0, start - 1);
+    const buffer = Buffer.alloc(size - readFrom);
+    const bytesRead = fs.readSync(fd, buffer, 0, buffer.length, readFrom);
     let result = buffer.subarray(0, bytesRead);
 
     if (start > 0) {
@@ -90,8 +92,8 @@ export const readLogTail = (logFile, maxBytes = LOG_VIEW_SIZE) => {
   };
 };
 
-// Appends to a log file, rotating it once it reaches maxSize, so the log and
-// its rotated copy together never take much more than twice that.
+// Appends to a log file, rotating it once it reaches maxSize, so neither the
+// log nor its rotated copy is ever larger than that.
 export class RotatingLogFile {
   constructor(logFile, maxSize = MAX_LOG_SIZE) {
     this.logFile = logFile;
@@ -111,8 +113,19 @@ export class RotatingLogFile {
   }
 
   write(data) {
-    const text = data + '\n';
-    const bytes = Buffer.byteLength(text);
+    let text = Buffer.from(data + '\n');
+
+    // Keep only the end of an entry too large for the log on its own.
+    if (text.length > this.maxSize) {
+      const marker = Buffer.from('[Earlier part of a long entry omitted]\n');
+      let start = text.length - Math.max(0, this.maxSize - marker.length);
+      // Do not start part way through a multi-byte UTF-8 character.
+      while (start < text.length && (text[start] & 0xC0) === 0x80) {
+        start++;
+      }
+      text = Buffer.concat([marker, text.subarray(start)]).subarray(0, this.maxSize);
+    }
+    const bytes = text.length;
 
     if (this.size === null) {
       this.size = fileSize(this.logFile);

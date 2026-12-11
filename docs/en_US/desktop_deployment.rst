@@ -103,8 +103,9 @@ Server.
 
 The log is kept in a file whose name is shown at the top of the dialog. Once
 it reaches 10 MB it is renamed with a *.1* suffix, replacing any earlier file
-of that name, and a new log is started. The dialog shows only the most recent
-1 MB of the log; open the files in a text editor to see earlier entries. The
+of that name, and a new log is started. The dialog shows the most recent 1 MB
+of the log at first; click the *Show Earlier Entries* button to add another
+1 MB of earlier entries each time, or open the files in a text editor. The
 log is deleted when pgAdmin 4 is closed normally; if it is not, the logs of
 the three most recent such runs are kept, and older ones are deleted when
 pgAdmin 4 next starts.

@@ -15,7 +15,7 @@ contextBridge.exposeInMainWorld('electronUI', {
   showMessageBox: (options) => ipcRenderer.invoke('showMessageBox', options),
   restartApp: ()=>{ ipcRenderer.send('restartApp'); },
   getServerLogFile: ()=>ipcRenderer.invoke('getServerLogFile'),
-  readServerLog: ()=>ipcRenderer.invoke('readServerLog'),
+  readServerLog: (pages)=>ipcRenderer.invoke('readServerLog', pages),
   checkPortAvailable: (port)=>ipcRenderer.invoke('checkPortAvailable', port),
   openConfigure: ()=>ipcRenderer.invoke('openConfigure'),
 });

@@ -12,7 +12,7 @@ import path from 'path';
 import net from 'net';
 import {platform} from 'os';
 import { app, session } from 'electron';
-import { RotatingLogFile, pruneOldLogs, readLogTail } from './log_file.js';
+import { LOG_VIEW_SIZE, MAX_LOG_SIZE, RotatingLogFile, pruneOldLogs, readLogTail } from './log_file.js';
 
 let pgadminServerProcess = null;
 
@@ -100,22 +100,28 @@ export const getAvailablePort = (fixedPort) => {
 const serverLogFile = path.join(getLocalAppDataPath(), 'pgadmin4.' + (new Date()).getTime().toString() + '.log');
 const serverLog = new RotatingLogFile(serverLogFile);
 
-// This function is used to read the most recent part of the log file and
-// return it, as reading the whole of a large log would freeze the app.
-export const readServerLog = () => {
-  const log = readLogTail(serverLogFile);
+// This function is used to read the most recent part of the log file, as
+// reading the whole of a large log would freeze the app. 'pages' is how many
+// LOG_VIEW_SIZE blocks to read, so the log viewer can show earlier entries
+// on request; it is limited to what the log and its rotated copy can hold.
+export const readServerLog = (pages = 1) => {
+  pages = Math.min(Math.max(1, Math.floor(Number(pages)) || 1),
+    Math.ceil(2 * MAX_LOG_SIZE / LOG_VIEW_SIZE));
+  const log = readLogTail(serverLogFile, pages * LOG_VIEW_SIZE);
   if (!log.exists) {
     let errMsg = 'Unable to read file ' + serverLogFile + '.';
     console.warn(errMsg);
-    return errMsg;
+    return {text: errMsg, truncated: false};
   }
 
   if (log.truncated) {
-    return '[Only the most recent part of the log is shown. Open ' +
-      log.files.join(' and ') + ' in a text editor to see earlier entries.]\n\n' +
-      log.text;
+    return {
+      text: '[Earlier entries are not shown. They can be found in ' +
+        log.files.join(' and ') + '.]\n\n' + log.text,
+      truncated: true,
+    };
   }
-  return log.text;
+  return {text: log.text, truncated: false};
 };
 
 // This function is used to write the data into the log file
