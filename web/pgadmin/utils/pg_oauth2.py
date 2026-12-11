@@ -42,6 +42,7 @@ from flask import has_request_context, session
 
 from pgadmin.utils.auth_method import AUTH_METHOD_OAUTH_DIRECT, \
     AUTH_METHOD_OAUTH_EXCHANGE
+from pgadmin.utils.tls_requests import create_session
 
 _install_lock = threading.Lock()
 logger = logging.getLogger(__name__)
@@ -1070,18 +1071,19 @@ def _post_token_request(
     response, descriptions, or token values.
     """
     try:
-        response = requests.post(
-            endpoint,
-            data=request_data,
-            headers={
-                "Accept": "application/json",
-                "Content-Type": "application/x-www-form-urlencoded",
-            },
-            auth=auth,
-            verify=verify_tls,
-            timeout=_TOKEN_REQUEST_TIMEOUT,
-            allow_redirects=False,
-        )
+        with create_session() as session:
+            response = session.post(
+                endpoint,
+                data=request_data,
+                headers={
+                    "Accept": "application/json",
+                    "Content-Type": "application/x-www-form-urlencoded",
+                },
+                auth=auth,
+                verify=verify_tls,
+                timeout=_TOKEN_REQUEST_TIMEOUT,
+                allow_redirects=False,
+            )
     except requests.exceptions.SSLError:
         raise error_class(
             "TLS verification failed when contacting the OAuth "

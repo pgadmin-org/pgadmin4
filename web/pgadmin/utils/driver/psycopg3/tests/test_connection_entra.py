@@ -110,7 +110,7 @@ class EntraConnectionTest(TokenAuthConnectionTest):
         with patch.object(pg_oauth2.config, 'SERVER_MODE', True), \
                 patch('pgadmin.authenticate.get_auth_sources',
                       return_value=source), \
-                patch.object(pg_oauth2.requests, 'post',
+                patch.object(pg_oauth2.requests.Session, 'post',
                              return_value=self.idp_response) as post:
             self.post = post
             return super()._run(manager)

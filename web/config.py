@@ -507,6 +507,27 @@ UPGRADE_CHECK_KEY = 'pgadmin4'
 CA_FILE = os.path.join(os.path.dirname(os.path.realpath(__file__)),
                        "cacert.pem")
 
+# The minimum TLS version for pgAdmin's own TLS connections: outbound HTTPS
+# requests (upgrade check, AI assistant, pgEdge Starfleet, OAuth2 login and
+# token requests, Azure and Google cloud deployment), LDAP over TLS and, in
+# the container, the Gunicorn HTTPS listener. It does not apply to Amazon Web
+# Services (boto3) calls, cloud deployment child processes or email.
+# Accepted values are 'TLSv1.2' and 'TLSv1.3'; anything else is logged and
+# TLSv1.3 is used. Lower this to 'TLSv1.2' only if a server you connect to
+# cannot do TLS 1.3. This does not affect connections to PostgreSQL servers;
+# use the SSL minimum protocol version setting of each server for those.
+TLS_MIN_VERSION = 'TLSv1.3'
+
+# An optional OpenSSL group list (for example 'X25519MLKEM768:X25519') used
+# for key exchange in the TLS connections above (except the Google cloud
+# deployment API calls), so that hybrid post-quantum groups can be preferred
+# or required. It is only applied when Python provides
+# ssl.SSLContext.set_groups (Python 3.15 or later); on older versions a
+# warning is logged and the setting is ignored. If OpenSSL rejects the list,
+# an error is logged and the defaults are used. None uses the defaults of
+# OpenSSL.
+TLS_GROUPS = None
+
 # Check if the detected browser is supported
 CHECK_SUPPORTED_BROWSER = True
 
