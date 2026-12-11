@@ -108,7 +108,7 @@
     "prop-types": "^15.8.1",
     "rc-dock": "^4.1.0",
     "react": "^19.3.1",
-    "react-arborist": "^3.16.0",
+    "react-arborist": "^5.3.0",
     "react-aspen": "^1.2.0",
     "react-checkbox-tree": "^2.1.1",
     "react-data-grid": "https://github.com/pgadmin-org/react-data-grid.git#38abbb83d40db09a96ef6baceb4e0a88e82c825d",
