@@ -18,6 +18,15 @@ This release contains a number of bug fixes and new features since the release o
     in the container environment. Connections to PostgreSQL servers are not
     affected; they use the SSL minimum protocol version of each server.
 
+.. warning:: The Windows installer and the executables it installs are now
+    signed with a new code signing certificate, and the publisher name
+    shown by Windows has changed from
+    ``Open Source Developer, David John Page`` to
+    ``Open Source Developer David Page``. Windows SmartScreen may warn about
+    the installer until the new certificate has built up a reputation. If you allow software by publisher or certificate, for
+    example with AppLocker or Windows Defender Application Control, update
+    those rules for the new certificate before upgrading.
+
 Supported Database Servers
 **************************
 **PostgreSQL**: 15, 16, 17, 18 and 19
