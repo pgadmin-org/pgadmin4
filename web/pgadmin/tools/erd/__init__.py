@@ -655,11 +655,14 @@ def _conn_id(trans_id):
     Return the connection id of the ERD with this transaction id, creating
     one if the ERD has none yet.
     """
-    conn_ids = session.get(_SESSION_CONN_IDS, {})
+    # Concurrent requests in a session share one session object, so add
+    # to the stored mapping in place rather than replacing it with a copy
+    # that could drop another request's entry.
+    conn_ids = session.setdefault(_SESSION_CONN_IDS, {})
     key = str(trans_id)
     if key not in conn_ids:
         conn_ids[key] = new_conn_id(_CONN_ID_PREFIX)
-        session[_SESSION_CONN_IDS] = conn_ids
+        session.modified = True
     return conn_ids[key]
 
 
@@ -668,10 +671,9 @@ def _pop_conn_id(trans_id):
     Forget the connection id of the ERD with this transaction id, and
     return it, or None if it has none.
     """
-    conn_ids = session.get(_SESSION_CONN_IDS, {})
-    conn_id = conn_ids.pop(str(trans_id), None)
+    conn_id = session.get(_SESSION_CONN_IDS, {}).pop(str(trans_id), None)
     if conn_id is not None:
-        session[_SESSION_CONN_IDS] = conn_ids
+        session.modified = True
     return conn_id
 
 
