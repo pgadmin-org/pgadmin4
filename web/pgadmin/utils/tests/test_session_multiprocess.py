@@ -187,6 +187,40 @@ class TestSingleProcessReadsOnlyTheHeader(
                 if session_module.fcntl else [])))
 
 
+class TestCleanupSkipsLockAndVanishedFiles(
+        _SessionDirMixin, BaseTestGenerator):
+    """Cleanup keeps the write lock, removes expired files, and carries on
+    past a temporary file that put() renamed away mid-listing."""
+
+    scenarios = [('default', dict())]
+
+    def runTest(self):
+        names = ['expired', 'vanished', session_module._SESSION_WRITE_LOCK]
+        for name in names:
+            with open(os.path.join(self.tmpdir, name), 'w'):
+                pass
+            os.utime(os.path.join(self.tmpdir, name), (0, 0))
+
+        real_stat = os.stat
+
+        def stat(path, *args, **kwargs):
+            if path.endswith('vanished'):
+                raise FileNotFoundError(path)
+            return real_stat(path, *args, **kwargs)
+
+        app = Flask(__name__)
+        app.config['SESSION_DB_PATH'] = self.tmpdir
+        with app.app_context(), \
+                patch.object(session_module, 'LAST_CHECK_SESSION_FILES',
+                             None), \
+                patch('pgadmin.utils.session.os.stat', side_effect=stat):
+            session_module.cleanup_session_files()
+
+        self.assertEqual(
+            sorted(os.listdir(self.tmpdir)),
+            sorted(['vanished', session_module._SESSION_WRITE_LOCK]))
+
+
 # Run by each worker process: load the session once, as a process's cache
 # would, wait until every worker has loaded it, then keep changing its own
 # gridData entries and its own top-level key from that copy.

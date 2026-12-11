@@ -754,7 +754,12 @@ def cleanup_session_files():
                     # holds it would let a third take the lock as well.
                     continue
                 absolute_file_name = os.path.join(root, file_name)
-                st = os.stat(absolute_file_name)
+                try:
+                    st = os.stat(absolute_file_name)
+                except FileNotFoundError:
+                    # A temporary file renamed over its session file by
+                    # put() since the directory was listed.
+                    continue
 
                 # Get the last modified time of the session file
                 last_modified_time = \
