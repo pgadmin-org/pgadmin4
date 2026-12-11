@@ -26,7 +26,8 @@ bcrypt==5.1.*
 boto3==1.42.*; python_version <= '3.9'
 boto3==1.44.*; python_version > '3.9'
 certifi==2026.11.20
-cryptography==50.0.*
+cryptography==50.0.*; python_version <= '3.9'
+cryptography==51.0.*; python_version > '3.9'
 Flask-Babel==4.0.*
 Flask-Compress==1.*
 Flask-Login==0.*
@@ -39,15 +40,13 @@ Flask-Security-Too==5.6.*; python_version <= '3.9'
 # semantics, so anything earlier in the 5.8 series would refuse all logins.
 # 5.8.3 fixes an open redirect in the default configuration
 # (GHSA-ccgp-pv8r-95wm), and 5.8.4 a missing identity binding
-# (GHSA-xmfm-chhh-ch9j). 5.9 requires Python 3.11 or later, and changes
-# several defaults (token lifetime, logout methods, secure CSRF cookie), so
-# it is not taken yet.
-# 5.8.4 has since been yanked for breaking two-factor, unified sign-in and
-# WebAuthn setup (pallets-eco/flask-security#1340), none of which pgAdmin
-# enables. pip skips a yanked release for a version range but still installs
-# one pinned with ==, so keep it exact until a fixed 5.8.x is published, then
-# return to a range.
-Flask-Security-Too==5.8.4; python_version > '3.9'
+# (GHSA-xmfm-chhh-ch9j). 5.9 requires Python 3.11 or later, removes
+# flask_security.utils.get_post_login_redirect (which pgAdmin imports) and
+# changes several defaults (token lifetime, logout methods, secure CSRF
+# cookie), so it is not taken yet.
+# 5.8.4 was yanked for breaking two-factor, unified sign-in and WebAuthn
+# setup (pallets-eco/flask-security#1340); 5.8.5 is the fixed release.
+Flask-Security-Too>=5.8.5,<5.9; python_version > '3.9'
 Flask-SocketIO==5.7.*
 Flask-SQLAlchemy==3.1.*
 Flask-WTF==1.2.*; python_version <= '3.9'
