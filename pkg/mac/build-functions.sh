@@ -720,7 +720,7 @@ _check_dmg_ds_store() {
     local ds_store="${SCRIPT_DIR}/dmg.DS_Store"
     local expected
 
-    expected=$(strings -a "${ds_store}" | sed -n 's|^/Volumes/||p' | sort -u)
+    expected=$(strings -a "${ds_store}" | sed -n 's|^.\{0,1\}/Volumes/||p' | sort -u)
 
     if [ -z "${expected}" ] || [ "$(echo "${expected}" | wc -l)" -ne 1 ]; then
         echo "ERROR: Could not find a single volume name in ${ds_store}."
