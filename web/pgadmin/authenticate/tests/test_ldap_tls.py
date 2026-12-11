@@ -11,8 +11,11 @@ import ssl
 from unittest.mock import MagicMock, patch
 
 import config
-from pgadmin.authenticate.ldap import PgAdminTls
 from pgadmin.utils.route import BaseTestGenerator
+from regression.python_test_utils.test_utils import load_ldap_auth_source
+
+# pgAdmin only loads the LDAP source when it is configured, so load it here.
+PgAdminTls = load_ldap_auth_source().PgAdminTls
 
 
 class TestLdapTls(BaseTestGenerator):
