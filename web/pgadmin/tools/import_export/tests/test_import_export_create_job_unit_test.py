@@ -575,6 +575,7 @@ class IECreateJobInjectionTest(BaseTestGenerator):
            return_value=False)
     @patch('pgadmin.tools.import_export.Server')
     @patch('pgadmin.tools.import_export.filename_with_file_manager_path')
+    @patch('pgadmin.tools.import_export.IS_WIN', False)
     @patch('pgadmin.tools.import_export.BatchProcess')
     @patch('pgadmin.utils.driver.{0}.server_manager.ServerManager.'
            'export_password_env'.format(PG_DEFAULT_DRIVER))
@@ -1524,6 +1525,7 @@ class IECreateJobTest(BaseTestGenerator):
     @patch('pgadmin.tools.import_export.Server')
     @patch('pgadmin.tools.import_export.IEMessage')
     @patch('pgadmin.tools.import_export.filename_with_file_manager_path')
+    @patch('pgadmin.tools.import_export.IS_WIN', False)
     @patch('pgadmin.tools.import_export.BatchProcess')
     @patch('pgadmin.utils.driver.{0}.server_manager.ServerManager.'
            'export_password_env'.format(PG_DEFAULT_DRIVER))
@@ -1658,6 +1660,7 @@ class IECreateJobDatabaseRequiredTest(BaseTestGenerator):
          )),
     ]
 
+    @patch('pgadmin.tools.import_export.IS_WIN', False)
     @patch('pgadmin.tools.import_export.BatchProcess')
     def runTest(self, batch_process_mock):
         self.server_id = parent_node_dict["server"][-1]["server_id"]
@@ -1764,6 +1767,7 @@ class IEJsonExportUnitTest(BaseTestGenerator):
              params=dict(
                  filename='query_export.json',
                  format='json',
+                 is_import=False,
                  is_query_export=True,
                  query='SELECT id, name FROM test_table',
                  force_array=True,
@@ -1825,6 +1829,7 @@ class IEJsonExportUnitTest(BaseTestGenerator):
          )),
     ]
 
+    @patch('pgadmin.tools.import_export.IS_WIN', False)
     @patch('pgadmin.tools.import_export.BatchProcess')
     @patch('pgadmin.tools.import_export.does_utility_exist', return_value=None)
     @patch('pgadmin.tools.import_export.filename_with_file_manager_path')
@@ -1846,14 +1851,15 @@ class IEJsonExportUnitTest(BaseTestGenerator):
         manager_mock.user = 'postgres'
         conn_mock.manager = manager_mock
 
+        def qt_ident(_c, *args):
+            return '.'.join(f'"{a}"' for a in args if a)
+
+        def qt_literal(v, _c=None):
+            return "'" + str(v).replace("'", "''") + "'"
+
         driver_mock = MagicMock()
         driver_mock.connection_manager.return_value = manager_mock
-        driver_mock.qtIdent.side_effect = (
-            lambda _c, *args: '.'.join(f'"{a}"' for a in args if a)
-        )
-        driver_mock.qtLiteral.side_effect = (
-            lambda v, _c=None: "'" + str(v).replace("'", "''") + "'"
-        )
+        driver_mock.qtIdent.side_effect = qt_ident
         get_driver_mock.return_value = driver_mock
 
         batch_inst = MagicMock()
@@ -1863,9 +1869,13 @@ class IEJsonExportUnitTest(BaseTestGenerator):
 
         self.server_id = parent_node_dict["server"][-1]["server_id"]
         url = self.import_export_url.format(self.server_id)
-        response = self.tester.post(url,
-                                    data=json.dumps(self.params),
-                                    content_type='html/json')
+        with patch.dict(self.app.jinja_env.filters, {
+            'qtIdent': qt_ident,
+            'qtLiteral': qt_literal,
+        }):
+            response = self.tester.post(url,
+                                        data=json.dumps(self.params),
+                                        content_type='html/json')
 
         self.assertEqual(response.status_code, self.expected_status)
         if self.expected_status != 200:

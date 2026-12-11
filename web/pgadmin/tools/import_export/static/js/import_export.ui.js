@@ -412,7 +412,7 @@ export default class ImportExportSchema extends BaseUISchema {
           }
         },
         disabled:function(state){
-          return (state?.format != 'csv' || state?.is_query_export ? false : state?.is_import);
+          return (state?.format != 'csv' || (state?.is_query_export ? false : state?.is_import));
         },
         helpMessage: gettext('Forces quoting to be used for all non-NULL values in each specified column. NULL output is never quoted. If * is specified, non-NULL values will be quoted in all columns. This option is allowed only in COPY TO, and only when using CSV format.'),
       },

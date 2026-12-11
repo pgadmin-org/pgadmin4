@@ -95,12 +95,19 @@ describe('ImportExportSchema', ()=>{
       );
     });
 
-    it('disables delimiter, null_string, default_string, and reject_limit for json', ()=>{
+    it('disables delimiter, null_string, default_string, reject_limit, and force_quote_columns for json', ()=>{
       const jsonState = {is_import: false, format: 'json', on_error: 'ignore'};
       expect(importExportSchemaObj.fields.find((f)=>f.id == 'delimiter').disabled(jsonState)).toBe(true);
       expect(importExportSchemaObj.fields.find((f)=>f.id == 'null_string').disabled(jsonState)).toBe(true);
       expect(importExportSchemaObj.fields.find((f)=>f.id == 'default_string').disabled(jsonState)).toBe(true);
       expect(importExportSchemaObj.fields.find((f)=>f.id == 'reject_limit').disabled(jsonState)).toBe(true);
+
+      const forceQuote = importExportSchemaObj.fields.find((f)=>f.id == 'force_quote_columns');
+      expect(forceQuote.disabled(jsonState)).toBe(true);
+      expect(forceQuote.disabled({...jsonState, is_query_export: true})).toBe(true);
+      expect(forceQuote.disabled({is_import: false, format: 'csv'})).toBe(false);
+      expect(forceQuote.disabled({is_import: true, format: 'csv', is_query_export: true})).toBe(false);
+      expect(forceQuote.disabled({is_import: true, format: 'csv'})).toBe(true);
     });
   });
 
