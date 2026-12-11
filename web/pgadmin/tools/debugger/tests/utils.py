@@ -233,33 +233,43 @@ def start_listener(self, utils, db_utils):
 
     if self.type == 'indirect':
         # Wait until the listener is waiting for a target.
-        connection = utils.get_db_connection(self.db_name,
-                                             self.server['username'],
-                                             self.server['db_password'],
-                                             self.server['host'],
-                                             self.server['port'],
-                                             self.server['sslmode'])
-        connection.autocommit = True
-        pg_cursor = connection.cursor()
+        connection = None
+        error = None
+        try:
+            connection = utils.get_db_connection(self.db_name,
+                                                 self.server['username'],
+                                                 self.server['db_password'],
+                                                 self.server['host'],
+                                                 self.server['port'],
+                                                 self.server['sslmode'])
+            connection.autocommit = True
+            pg_cursor = connection.cursor()
 
-        def _waiting():
-            if _listener_failed(self):
-                return LISTENER_FAILED
-            pg_cursor.execute(
-                "SELECT count(*) FROM pg_catalog.pg_stat_activity "
-                "WHERE datname = %s AND state = 'active' "
-                "AND query LIKE '%%pldbg_wait_for_target%%' "
-                "AND pid <> pg_catalog.pg_backend_pid()", (self.db_name,))
-            return int(pg_cursor.fetchone()[0]) > 0
+            def _waiting():
+                if _listener_failed(self):
+                    return LISTENER_FAILED
+                pg_cursor.execute(
+                    "SELECT count(*) FROM pg_catalog.pg_stat_activity "
+                    "WHERE datname = %s AND state = 'active' "
+                    "AND query LIKE '%%pldbg_wait_for_target%%' "
+                    "AND pid <> pg_catalog.pg_backend_pid()",
+                    (self.db_name,))
+                return int(pg_cursor.fetchone()[0]) > 0
 
-        ready = wait_for(_waiting)
-        connection.close()
+            ready = wait_for(_waiting)
+        except Exception as e:
+            ready = None
+            error = 'Failed to check the debugger listener: {0}'.format(e)
+        finally:
+            if connection is not None:
+                connection.close()
 
         if ready is LISTENER_FAILED:
             _cleanup_and_fail(self, utils, db_utils, _listener_error(self))
         if ready is None:
-            _cleanup_and_fail(self, utils, db_utils,
-                              'Timed out waiting for the debugger listener.')
+            _cleanup_and_fail(
+                self, utils, db_utils,
+                error or 'Timed out waiting for the debugger listener.')
 
 
 def create_trigger(self, utils):
