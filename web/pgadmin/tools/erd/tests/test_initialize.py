@@ -42,11 +42,15 @@ class ERDInitialize(BaseTestGenerator):
         response = self.tester.post(url)
         self.assertEqual(response.status_code, 200)
         response_data = json.loads(response.data.decode('utf-8'))
+        conn_id = response_data['data'].pop('connId')
+        self.assertTrue(conn_id.startswith('erd_'), conn_id)
         self.assertEqual(response_data['data'], {
-            'connId': str(trans_id),
             'database': self.db_name,
             'serverVersion': self.server_information['server_version'],
         })
+
+        self.tester.delete('/erd/close/{trans_id}/{sgid}/{sid}/{did}'.format(
+            trans_id=trans_id, sgid=self.sgid, sid=self.sid, did=self.did))
 
     def tearDown(self):
         connection = utils.get_db_connection(self.server['db'],
