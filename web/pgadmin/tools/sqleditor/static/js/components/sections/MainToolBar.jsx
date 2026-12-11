@@ -360,8 +360,10 @@ export function MainToolBar({containerRef, onFilterClick, onManageMacros, onAddT
     eventBus.registerListener(QUERY_TOOL_EVENTS.LOAD_FILE_DONE, ()=>{
       setDisableButton('save', true);
     });
-    eventBus.registerListener(QUERY_TOOL_EVENTS.SAVE_FILE_DONE, ()=>{
-      setDisableButton('save', true);
+    eventBus.registerListener(QUERY_TOOL_EVENTS.SAVE_FILE_DONE, (_fileName, success, isDirty)=>{
+      if(success) {
+        setDisableButton('save', !isDirty);
+      }
     });
     eventBus.registerListener(QUERY_TOOL_EVENTS.DATAGRID_CHANGED, (isDirty)=>{
       setDisableButton('save-data', !isDirty);
