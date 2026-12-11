@@ -575,6 +575,7 @@ class IECreateJobInjectionTest(BaseTestGenerator):
            return_value=False)
     @patch('pgadmin.tools.import_export.Server')
     @patch('pgadmin.tools.import_export.filename_with_file_manager_path')
+    @patch('pgadmin.tools.import_export.IS_WIN', False)
     @patch('pgadmin.tools.import_export.BatchProcess')
     @patch('pgadmin.utils.driver.{0}.server_manager.ServerManager.'
            'export_password_env'.format(PG_DEFAULT_DRIVER))
@@ -1524,6 +1525,7 @@ class IECreateJobTest(BaseTestGenerator):
     @patch('pgadmin.tools.import_export.Server')
     @patch('pgadmin.tools.import_export.IEMessage')
     @patch('pgadmin.tools.import_export.filename_with_file_manager_path')
+    @patch('pgadmin.tools.import_export.IS_WIN', False)
     @patch('pgadmin.tools.import_export.BatchProcess')
     @patch('pgadmin.utils.driver.{0}.server_manager.ServerManager.'
            'export_password_env'.format(PG_DEFAULT_DRIVER))
@@ -1658,6 +1660,7 @@ class IECreateJobDatabaseRequiredTest(BaseTestGenerator):
          )),
     ]
 
+    @patch('pgadmin.tools.import_export.IS_WIN', False)
     @patch('pgadmin.tools.import_export.BatchProcess')
     def runTest(self, batch_process_mock):
         self.server_id = parent_node_dict["server"][-1]["server_id"]
@@ -1703,3 +1706,188 @@ class IEUnsafeNonAsciiFilenameTestCase(unittest.TestCase):
                 SERVER_MODE=SERVER_MODE)):
             self.assertEqual(
                 ie._has_unsafe_non_ascii_filename(filename), unsafe)
+
+
+class IEJsonExportUnitTest(BaseTestGenerator):
+    """Test JSON export validation and PG 19+ cmd.sql rendering."""
+
+    import_export_url = '/import_export/job/{0}'
+
+    scenarios = [
+        ('JSON export on PG 19 without FORCE_ARRAY',
+         dict(
+             version=190000,
+             params=dict(
+                 filename='export.json',
+                 format='json',
+                 is_import=False,
+                 force_array=False,
+                 delimiter=',',
+                 null_string='NULL',
+                 header=True,
+                 quote='"',
+                 escape="'",
+                 encoding='UTF8',
+                 database='postgres',
+                 schema='public',
+                 table='test_table',
+                 columns=['id', 'name'],
+                 force_quote_columns=['id'],
+             ),
+             expected_status=200,
+             expected_cmd_opts=['COPY', 'TO', 'STDOUT', 'FORMAT json',
+                                "ENCODING 'UTF8'"],
+             not_expected_cmd_opts=['FORCE_ARRAY', 'DELIMITER', 'NULL',
+                                    'HEADER', 'QUOTE', 'ESCAPE',
+                                    'FORCE_QUOTE'],
+         )),
+        ('JSON export on PG 19 with FORCE_ARRAY',
+         dict(
+             version=190000,
+             params=dict(
+                 filename='export.json',
+                 format='json',
+                 is_import=False,
+                 force_array=True,
+                 delimiter=',',
+                 null_string='NULL',
+                 database='postgres',
+                 schema='public',
+                 table='test_table',
+                 columns=[],
+             ),
+             expected_status=200,
+             expected_cmd_opts=['COPY', 'TO', 'STDOUT', 'FORMAT json',
+                                'FORCE_ARRAY'],
+             not_expected_cmd_opts=['DELIMITER', 'NULL'],
+         )),
+        ('JSON query export on PG 19 with FORCE_ARRAY',
+         dict(
+             version=190000,
+             params=dict(
+                 filename='query_export.json',
+                 format='json',
+                 is_import=False,
+                 is_query_export=True,
+                 query='SELECT id, name FROM test_table',
+                 force_array=True,
+                 delimiter=',',
+                 null_string='NULL',
+                 database='postgres',
+             ),
+             expected_status=200,
+             expected_cmd_opts=['COPY', '(SELECT id, name FROM test_table)',
+                                'TO', 'STDOUT', 'FORMAT json', 'FORCE_ARRAY'],
+             not_expected_cmd_opts=['DELIMITER', 'NULL'],
+         )),
+        ('CSV export on PG 19 ignores force_array',
+         dict(
+             version=190000,
+             params=dict(
+                 filename='export.csv',
+                 format='csv',
+                 is_import=False,
+                 force_array=True,
+                 delimiter=',',
+                 database='postgres',
+                 schema='public',
+                 table='test_table',
+             ),
+             expected_status=200,
+             expected_cmd_opts=['FORMAT csv', "DELIMITER ','"],
+             not_expected_cmd_opts=['FORCE_ARRAY', 'FORMAT json'],
+         )),
+        ('JSON import on PG 19 is rejected',
+         dict(
+             version=190000,
+             params=dict(
+                 filename='import.json',
+                 format='json',
+                 is_import=True,
+                 database='postgres',
+                 schema='public',
+                 table='test_table',
+             ),
+             expected_status=400,
+             expected_err='JSON format is only supported for export '
+                          'operations.',
+         )),
+        ('JSON export on PG 18 is rejected',
+         dict(
+             version=180000,
+             params=dict(
+                 filename='export.json',
+                 format='json',
+                 is_import=False,
+                 database='postgres',
+                 schema='public',
+                 table='test_table',
+             ),
+             expected_status=400,
+             expected_err='JSON format is only supported for PostgreSQL 19 '
+                          'and above.',
+         )),
+    ]
+
+    @patch('pgadmin.tools.import_export.IS_WIN', False)
+    @patch('pgadmin.tools.import_export.BatchProcess')
+    @patch('pgadmin.tools.import_export.does_utility_exist', return_value=None)
+    @patch('pgadmin.tools.import_export.filename_with_file_manager_path')
+    @patch('pgadmin.tools.import_export.open_utility_file_or_error',
+           return_value=('test_file.json', None, None))
+    @patch('pgadmin.tools.import_export._save_import_export_settings')
+    @patch('pgadmin.utils.driver.get_driver')
+    def runTest(self, get_driver_mock, _save_mock, _open_mock,
+                filename_mock, _util_mock, batch_process_mock):
+        filename_mock.return_value = self.params['filename']
+
+        conn_mock = MagicMock()
+        conn_mock.connected.return_value = True
+        manager_mock = MagicMock()
+        manager_mock.version = self.version
+        manager_mock.utility.return_value = '/usr/bin/psql'
+        manager_mock.connection.return_value = conn_mock
+        manager_mock.use_ssh_tunnel = False
+        manager_mock.user = 'postgres'
+        conn_mock.manager = manager_mock
+
+        def qt_ident(_c, *args):
+            return '.'.join(f'"{a}"' for a in args if a)
+
+        def qt_literal(v, _c=None):
+            return "'" + str(v).replace("'", "''") + "'"
+
+        driver_mock = MagicMock()
+        driver_mock.connection_manager.return_value = manager_mock
+        driver_mock.qtIdent.side_effect = qt_ident
+        get_driver_mock.return_value = driver_mock
+
+        batch_inst = MagicMock()
+        batch_inst.id = 1
+        batch_inst.desc.message = 'job'
+        batch_process_mock.return_value = batch_inst
+
+        self.server_id = parent_node_dict["server"][-1]["server_id"]
+        url = self.import_export_url.format(self.server_id)
+        with patch.dict(self.app.jinja_env.filters, {
+            'qtIdent': qt_ident,
+            'qtLiteral': qt_literal,
+        }):
+            response = self.tester.post(url,
+                                        data=json.dumps(self.params),
+                                        content_type='html/json')
+
+        self.assertEqual(response.status_code, self.expected_status)
+        if self.expected_status != 200:
+            self.assertEqual(json.loads(response.data)['errormsg'],
+                             self.expected_err)
+            self.assertFalse(batch_process_mock.called)
+            return
+
+        self.assertTrue(batch_process_mock.called)
+        args = batch_process_mock.call_args_list[0][1]['args']
+        cmd_str = args[args.index('--command') + 1]
+        for opt in getattr(self, 'expected_cmd_opts', []):
+            self.assertIn(opt, cmd_str)
+        for opt in getattr(self, 'not_expected_cmd_opts', []):
+            self.assertNotIn(opt, cmd_str)

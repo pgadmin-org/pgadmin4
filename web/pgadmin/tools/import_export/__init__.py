@@ -277,7 +277,7 @@ def _save_import_export_settings(settings):
 
 # Whitelisted values for fields raw-interpolated into the \copy
 # template. Defined at module level to avoid rebuilding per request.
-_VALID_FORMATS = frozenset({'csv', 'text', 'binary'})
+_VALID_FORMATS = frozenset({'csv', 'text', 'binary', 'json'})
 _VALID_ON_ERROR = frozenset({'stop', 'ignore'})
 _VALID_LOG_VERBOSITY = frozenset({'default', 'verbose'})
 # REJECT_LIMIT takes a positive bigint.
@@ -617,6 +617,21 @@ def create_import_export_job(sid):
     if fmt.lower() not in _VALID_FORMATS:
         return bad_request(errormsg=_('Invalid format specified.'))
     data['format'] = fmt.lower()
+
+    if data['format'] == 'json':
+        if manager.version < 190000:
+            return bad_request(
+                errormsg=_(
+                    'JSON format is only supported for PostgreSQL 19 '
+                    'and above.'
+                )
+            )
+        if data.get('is_import') and not data.get('is_query_export'):
+            return bad_request(
+                errormsg=_(
+                    'JSON format is only supported for export operations.'
+                )
+            )
 
     if 'on_error' in data:
         val = data['on_error']
