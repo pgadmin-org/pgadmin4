@@ -1288,8 +1288,13 @@ WHERE db.datname = current_database()""")
         query fails with "another command is already in progress" and
         connected() never notices. Closing it lets the callers' existing
         reconnect handling take over.
+
+        Errors the server reported carry a SQLSTATE and are left alone,
+        whatever their text says: libpq reports a socket failure without
+        one.
         """
         if not self.conn or self.conn.closed or \
+                getattr(err, 'sqlstate', None) or \
                 not self.is_disconnected(err):
             return
 

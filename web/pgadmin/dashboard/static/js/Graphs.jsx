@@ -222,6 +222,12 @@ export default function Graphs({preferences, sid, did, pageVisible, enablePoll=t
           } else {
             console.error(error);
           }
+        } else if(error.response?.status === 428) {
+          /* The connection was lost after another error was shown, for
+           * example when reconnecting after a socket error failed, so
+           * replace that error with the reconnect guidance.
+           */
+          setErrorMsg(gettext('Please connect to the selected server to view the graph.'));
         }
       });
   }, enablePoll ? pollDelay : -1);

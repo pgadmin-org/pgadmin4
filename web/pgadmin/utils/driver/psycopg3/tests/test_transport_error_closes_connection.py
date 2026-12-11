@@ -54,7 +54,13 @@ class TransportErrorClosesConnectionTest(BaseTestGenerator):
          dict(error=SQL_ERROR, auto_reconnect=True,
               connect_status=None, expect_closed=False,
               expected='error')),
+        ('A server error whose text looks like a transport error leaves '
+         'the connection open and is returned to the caller',
+         dict(error=TRANSPORT_ERROR, sqlstate='P0001', auto_reconnect=True,
+              connect_status=None, expect_closed=False,
+              expected='error')),
     ]
+    sqlstate = None
 
     def runTest(self):
         manager = MagicMock(sid=1)
@@ -76,8 +82,9 @@ class TransportErrorClosesConnectionTest(BaseTestGenerator):
 
         cur = MagicMock()
         # The first attempt fails; a retry after reconnecting succeeds.
-        cur.execute.side_effect = [psycopg.OperationalError(self.error),
-                                   None]
+        error_cls = psycopg.errors.lookup(self.sqlstate) \
+            if self.sqlstate else psycopg.OperationalError
+        cur.execute.side_effect = [error_cls(self.error), None]
         cur.description = None
         cur.nextset.return_value = None
         cur.get_rowcount.return_value = 1
@@ -116,7 +123,7 @@ class TransportErrorClosesConnectionTest(BaseTestGenerator):
         elif self.expected == 'error':
             mock_connect.assert_not_called()
             self.assertFalse(status)
-            self.assertIn('no_such_table', result)
+            self.assertIn(self.error, result)
         elif self.auto_reconnect:
             mock_connect.assert_called_once()
         else:
