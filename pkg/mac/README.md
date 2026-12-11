@@ -119,7 +119,7 @@ ignores the background and the positions, so *_create_dmg* in
 fails the build if it differs from *APP_NAME*. The background must likewise
 stay at *.background/dmg-background.png*. To see the name the file expects:
 
-    strings -a pkg/mac/dmg.DS_Store | grep '^/Volumes/'
+    strings -a pkg/mac/dmg.DS_Store | grep /Volumes/
 
 If *APP_NAME* changes, regenerate the file on a Mac, in a logged-in session
 since Finder does the work:
