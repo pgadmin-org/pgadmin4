@@ -129,3 +129,40 @@ describe('Explain Analysis renders extraInfo sanitized', () => {
     expect(window.__xss2).toBeUndefined();
   });
 });
+
+
+describe('Explain Analysis object names', () => {
+  // Regression for #11018: index, schema, relation and alias names were
+  // passed through _.escape() into display_text, which React then escaped
+  // again when rendering it as a text node, so 'a<b' was shown as 'a&lt;b'.
+  // They must stay as plain text and be escaped only by React.
+
+  it('renders names with HTML special characters as text', () => {
+    const ctx = newExplainContext();
+    nodeExplainTableData({
+      'Node Type': 'Index Scan',
+      'image_text': 'Index Scan',
+      'Index Name': 'i<"x">',
+      'Schema': 's&t',
+      'Relation Name': 'a<b>',
+      'Alias': '<img src=x onerror="window.__xss3=1">',
+      arr_id: 'row-1',
+      level: [1],
+      parent_node: '',
+      _serial: 1,
+    }, ctx);
+
+    const expected = 'Index Scan using i<"x"> on s&t.a<b> as ' +
+      '<img src=x onerror="window.__xss3=1">';
+    expect(lastRow(ctx).display_text).toBe(expected);
+    expect(lastRow(ctx).tooltip_text).toBe(expected);
+
+    const ctrl = render(<ThemedAnalysis explainTable={ctx.explainTable} />);
+    const cell = ctrl.container.querySelector('td[title]');
+    expect(cell.getAttribute('title')).toBe(expected);
+    expect(cell.textContent).toContain(expected);
+    expect(cell.textContent).not.toContain('&lt;');
+    expect(ctrl.container.querySelector('img')).toBeNull();
+    expect(window.__xss3).toBeUndefined();
+  });
+});
