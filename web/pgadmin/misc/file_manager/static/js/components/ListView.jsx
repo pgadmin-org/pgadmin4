@@ -118,7 +118,9 @@ const columns = [
     key: 'Filename',
     name: gettext('Name'),
     renderCell: FileNameFormatter,
-    renderEditCell: FileNameEditor,
+    // FileNameEditor uses hooks, and react-data-grid calls renderEditCell as a
+    // plain function inside memoised code, so render it as an element.
+    renderEditCell: (props)=><FileNameEditor {...props} />,
   },{
     key: 'Properties.DateModified',
     name: gettext('Date Modified'),
@@ -137,7 +139,7 @@ export default function ListView({items, operation, onItemEnter, ...props}) {
   useEffect(()=>{
     if(operation.type) {
       operation.type == 'add' && gridRef.current.scrollToCell({rowIdx: operation.idx});
-      gridRef.current.selectCell({idx: 0, rowIdx: operation.idx}, {
+      gridRef.current.setActivePosition({idx: 0, rowIdx: operation.idx}, {
         enableEditor: true
       });
     }
@@ -149,7 +151,7 @@ export default function ListView({items, operation, onItemEnter, ...props}) {
 
   const onCellKeyDown = useCallback(({mode}, e)=>{
     /* Typing should not open the editor */
-    if(mode == 'SELECT' && e.code != 'ArrowDown' && e.code != 'ArrowUp') {
+    if(mode == 'ACTIVE' && e.code != 'ArrowDown' && e.code != 'ArrowUp') {
       e.preventGridDefault();
     }
   }, []);
