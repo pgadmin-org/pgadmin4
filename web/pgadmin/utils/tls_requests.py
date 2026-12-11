@@ -119,7 +119,11 @@ class TLSAdapter(HTTPAdapter):
         elif isinstance(verify, str):
             context = self._custom_ca_contexts.get(verify)
             if context is None:
-                context = _custom_ca_context(verify)
+                try:
+                    context = _custom_ca_context(verify)
+                except ssl.SSLError as e:
+                    # As requests reports a bundle urllib3 cannot load.
+                    raise requests.exceptions.SSLError(e, request=request)
                 self._custom_ca_contexts[verify] = context
             pool_kwargs['ssl_context'] = context
         else:

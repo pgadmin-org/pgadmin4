@@ -15,6 +15,7 @@ from unittest.mock import MagicMock, patch
 
 import certifi
 import config
+import requests
 import urllib3
 from pgadmin.utils.route import BaseTestGenerator
 import pgadmin.utils.tls as tls
@@ -286,3 +287,12 @@ class TestCustomCaBundle(BaseTestGenerator):
         _, again = adapter.build_connection_pool_key_attributes(
             request, bundle_path)
         self.assertIs(again['ssl_context'], context)
+
+        # A bundle that cannot be loaded is reported as requests reports
+        # one, so callers that handle SSLError still do.
+        fd, bad_path = tempfile.mkstemp(suffix='.pem')
+        self.addCleanup(os.remove, bad_path)
+        with os.fdopen(fd, 'w') as f:
+            f.write('not a PEM certificate\n')
+        with self.assertRaises(requests.exceptions.SSLError):
+            adapter.build_connection_pool_key_attributes(request, bad_path)
