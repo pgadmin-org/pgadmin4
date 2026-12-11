@@ -88,6 +88,10 @@ const gotTheLock = app.requestSingleInstanceLock();
 if (!gotTheLock) {
   app.quit();
 } else {
+  // Remove logs left behind by earlier runs, now that no other instance can
+  // be using them.
+  misc.pruneOldServerLogs();
+
   app.on('second-instance', () => {
     // Someone tried to run a second instance, we should focus our window.
     if (pgAdminMainScreen) {
