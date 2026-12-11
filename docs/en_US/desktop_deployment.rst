@@ -129,6 +129,25 @@ will be available on Unix systems (~/.local/share/pgadmin/),
 on Mac OS X (~/Library/Preferences/pgadmin),
 and on Windows (%APPDATA%/pgadmin).
 
+Display Problems
+----------------
+
+If the desktop window is blank, flickers or draws incorrectly, the cause may be
+the graphics driver rather than pgAdmin. Starting the runtime with the
+``--disable-gpu`` command line option turns off GPU hardware acceleration, which
+often works around such problems:
+
+* **Windows**: run ``pgAdmin4.exe --disable-gpu`` from the *runtime* folder of
+  the installation directory. To make the change permanent, add
+  ``--disable-gpu`` to the end of the *Target* field in the properties of the
+  pgAdmin 4 shortcut.
+* **macOS**: run ``open -a "pgAdmin 4" --args --disable-gpu`` in a terminal.
+* **Linux**: run ``/usr/pgadmin4/bin/pgadmin4 --disable-gpu``.
+
+If the option makes no difference, please report the problem, attaching the
+output of *View logs...* captured whilst the window is still blank, before
+restarting pgAdmin.
+
 For details on the auto-update system for the desktop application, see
 
 .. toctree::
