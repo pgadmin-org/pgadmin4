@@ -556,6 +556,21 @@ WHERE db.oid = {0}""".format(did))
 
         return False, True, my_id
 
+    def connection_by_id(self, conn_id):
+        """
+        Return the connection already registered under conn_id, or None.
+
+        Unlike connection(), this neither creates a connection nor connects
+        one. The key is the same CONN_STRING the manager stores, and the
+        map is read under settings_lock, which connection() and release()
+        hold while they publish or remove an entry.
+        """
+        if conn_id is None:
+            return None
+        key = CONN_STRING.format(conn_id)
+        with self.settings_lock:
+            return self.connections.get(key)
+
     def release(self, database=None, conn_id=None, did=None):
         # Stop the SSH tunnel if release() function calls without
         # any parameter.
