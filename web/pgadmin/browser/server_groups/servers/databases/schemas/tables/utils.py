@@ -1505,6 +1505,75 @@ class BaseTableView(PGChildNodeView, BasePartitionTable, VacuumSettings):
             str(old_data.get('attnum')) in str(indkey).split(' ') and \
             not BaseTableView._notvalid_notnull_changed(data, old_data)
 
+    @staticmethod
+    def _generated_column_change(data, old_data, server_version):
+        """
+        Report how a generated column's expression, or whether it is
+        stored or virtual (PostgreSQL 18+), is to be changed. Schema Diff
+        is the only caller to change either.
+
+        PostgreSQL 17 added ALTER COLUMN ... SET EXPRESSION AS, but nothing
+        changes the kind, so a column whose kind changes, or whose
+        expression changes before 17, is dropped and added again.
+
+        :param data: New column properties
+        :param old_data: Column properties as they stand
+        :param server_version: Server version number
+        :return: 'recreate', 'set_expression', or None when neither changes
+        """
+        if old_data.get('colconstype') != 'g' or \
+                data.get('colconstype', 'g') != 'g':
+            return None
+
+        if data.get('attgenerated') and old_data.get('attgenerated') and \
+                data['attgenerated'] != old_data['attgenerated']:
+            return 'recreate'
+
+        if data.get('genexpr') and \
+                data['genexpr'] != old_data.get('genexpr'):
+            return 'set_expression' if server_version >= 170000 \
+                else 'recreate'
+
+        return None
+
+    def _recreate_generated_column(self, data, old_data):
+        """
+        Return the SQL that drops a generated column and adds it again with
+        its new properties, for a change _generated_column_change() finds
+        PostgreSQL cannot make in place.
+
+        :param data: New column properties, which Schema Diff passes in full
+        :param old_data: Column properties as they stand
+        :return: SQL
+        """
+        column = dict(data)
+        for key in ('name', 'cltype', 'attlen', 'attprecision',
+                    'hasSqrBracket', 'collspcname', 'attnotnull',
+                    'colconstype', 'genexpr', 'attgenerated'):
+            if key not in column:
+                column[key] = old_data.get(key)
+
+        # The column comes back with no privileges, so all of the new
+        # ones are granted, whatever the diff of them is.
+        acl = column.get('attacl')
+        if isinstance(acl, dict):
+            column['attacl'] = acl.get('added', acl.get('changed', []))
+        elif acl:
+            column['attacl'] = parse_priv_to_db(acl, ['a', 'r', 'w', 'x'])
+
+        return render_template(
+            "/".join([self.column_template_path,
+                      'recreate_generated.sql']),
+            data=column, o_data=old_data, conn=self.conn
+        ).strip('\n') + self.double_newline + render_template(
+            "/".join([self.column_template_path, self._DELETE_SQL]),
+            data=dict(old_data, schema=data['schema'], table=data['table']),
+            conn=self.conn
+        ).strip('\n') + self.double_newline + render_template(
+            "/".join([self.column_template_path, self._CREATE_SQL]),
+            data=column, conn=self.conn
+        ).strip('\n') + self.double_newline
+
     def _check_for_column_update(self, columns, data, column_sql, tid,
                                  notvalid_notnull=None, pk_notnull=None):
         """
@@ -1557,6 +1626,13 @@ class BaseTableView(PGChildNodeView, BasePartitionTable, VacuumSettings):
                 # Sql for alter column
                 if c.get('inheritedfrom', None) is None and \
                         c.get('inheritedfromtable', None) is None:
+                    generated_change = self._generated_column_change(
+                        c, old_col_data, self.manager.version)
+                    if generated_change == 'recreate':
+                        column_sql += self._recreate_generated_column(
+                            c, old_col_data)
+                        continue
+
                     col_data = c
                     if pk_notnull is not None and \
                             self._drops_pk_column_notnull(c, old_col_data):
@@ -1567,7 +1643,9 @@ class BaseTableView(PGChildNodeView, BasePartitionTable, VacuumSettings):
                     column_sql += render_template("/".join(
                         [self.column_template_path, self._UPDATE_SQL]),
                         data=col_data, o_data=old_col_data, conn=self.conn,
-                        defer_notvalid_notnull=notvalid_notnull is not None
+                        defer_notvalid_notnull=notvalid_notnull is not None,
+                        set_generated_expression=(
+                            generated_change == 'set_expression')
                     ).strip('\n') + self.double_newline
 
                     if notvalid_notnull is not None and \

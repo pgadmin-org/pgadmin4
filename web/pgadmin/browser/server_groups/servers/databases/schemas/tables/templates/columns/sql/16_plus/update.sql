@@ -49,18 +49,26 @@ SELECT setval({{data.serial_seq_create.name|qtLiteral(conn)}}, {{serial_last}})
         AND {{serial_last}} {{ '<=' if serial_desc else '>=' }} {{data.serial_seq_create.start|int}}{% endif %};
 
 {% endif %}
+{###  A generated column's expression is held where a default would be, but it has no default to set or drop ###}
+{% set is_generated = o_data.colconstype == 'g' and (data.colconstype is not defined or data.colconstype == 'g') %}
+{###  Change a generated column's expression in place (PostgreSQL 17+). The table's update SQL decides this, and drops and adds the column again where PostgreSQL cannot (#11054). ###}
+{% if set_generated_expression %}
+ALTER TABLE IF EXISTS {{conn|qtIdent(data.schema, data.table)}}
+    ALTER COLUMN {% if data.name %}{{conn|qtTypeIdent(data.name)}}{% else %}{{conn|qtTypeIdent(o_data.name)}}{% endif %} SET EXPRESSION AS ({{data.genexpr}});
+
+{% endif %}
 {###  Alter column default value ###}
 {% if is_view_only and data.defval is defined and data.defval is not none and data.defval != '' and data.defval != o_data.defval %}
 ALTER VIEW {{conn|qtIdent(data.schema, data.table)}}
     ALTER COLUMN {% if data.name %}{{conn|qtTypeIdent(data.name)}}{% else %}{{conn|qtTypeIdent(o_data.name)}}{% endif %} SET DEFAULT {{data.defval}};
 
-{% elif data.defval is defined and data.defval is not none and data.defval != '' and data.defval != o_data.defval %}
+{% elif data.defval is defined and data.defval is not none and data.defval != '' and data.defval != o_data.defval and not is_generated %}
 ALTER TABLE IF EXISTS {{conn|qtIdent(data.schema, data.table)}}
     ALTER COLUMN {% if data.name %}{{conn|qtTypeIdent(data.name)}}{% else %}{{conn|qtTypeIdent(o_data.name)}}{% endif %} SET DEFAULT {{data.defval}};
 
 {% endif %}
 {###  Drop column default value ###}
-{% if data.defval is defined and (data.defval == '' or data.defval is none) and data.defval != o_data.defval %}
+{% if data.defval is defined and (data.defval == '' or data.defval is none) and data.defval != o_data.defval and not is_generated %}
 ALTER TABLE IF EXISTS {{conn|qtIdent(data.schema, data.table)}}
     ALTER COLUMN {% if data.name %}{{conn|qtTypeIdent(data.name)}}{% else %}{{conn|qtTypeIdent(o_data.name)}}{% endif %} DROP DEFAULT;
 
