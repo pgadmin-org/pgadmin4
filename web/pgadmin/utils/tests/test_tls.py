@@ -209,6 +209,21 @@ class TestContextReachesPools(BaseTestGenerator):
                     **host_params, pool_kwargs=kw)
                 self.assertIs(pool.conn_kw['ssl_context'], kw['ssl_context'])
 
+                # Through an https:// proxy, the TLS connection to the
+                # proxy uses the same context as the one to the origin.
+                pool = adapter.proxy_manager_for(
+                    'https://proxy.example.com:3128').connection_from_host(
+                        **host_params, pool_kwargs=kw)
+                self.assertIs(pool.conn_kw['ssl_context'], kw['ssl_context'])
+                self.assertIs(pool.proxy_config.ssl_context,
+                              kw['ssl_context'])
+
+        # An http:// proxy carries no TLS of its own, so requests'
+        # ProxyManager is used as it is.
+        self.assertIs(
+            type(adapter.proxy_manager_for('http://proxy.example.com:3128')),
+            urllib3.ProxyManager)
+
         # The OAuth2 login client's sessions use the same adapter.
         from pgadmin.authenticate.oauth2 import _TLSOAuth2App
         oauth_session = _TLSOAuth2App.client_cls(client_id='test-client')

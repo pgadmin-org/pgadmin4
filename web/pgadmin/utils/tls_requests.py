@@ -20,6 +20,7 @@ import ssl
 
 import requests
 from requests.adapters import HTTPAdapter
+from urllib3 import ProxyManager
 
 from pgadmin.utils.tls import apply_tls_settings, create_ssl_context
 
@@ -44,6 +45,29 @@ def _custom_ca_context():
     context.check_hostname = True
     context.verify_mode = ssl.CERT_REQUIRED
     return apply_tls_settings(context)
+
+
+class _TLSProxyManager(ProxyManager):
+    """
+    A ProxyManager for https:// proxies whose TLS connection to the proxy
+    uses the same context as the connection to the origin, so it gets the
+    same minimum version, groups and verification as that request. By
+    default urllib3 builds its own context for the proxy, with its own
+    minimum version.
+    """
+
+    def connection_from_host(self, host, port=None, scheme='http',
+                             pool_kwargs=None):
+        context = (pool_kwargs or {}).get('ssl_context')
+        if context is not None:
+            # The proxy configuration is part of the pool key, so each
+            # context gets its own pool.
+            pool_kwargs = dict(
+                pool_kwargs,
+                _proxy_config=self.proxy_config._replace(
+                    ssl_context=context))
+        return super().connection_from_host(
+            host, port=port, scheme=scheme, pool_kwargs=pool_kwargs)
 
 
 class TLSAdapter(HTTPAdapter):
@@ -75,6 +99,20 @@ class TLSAdapter(HTTPAdapter):
         else:
             pool_kwargs['ssl_context'] = self._tls_context
         return host_params, pool_kwargs
+
+    def proxy_manager_for(self, proxy, **proxy_kwargs):
+        # requests builds a plain ProxyManager for http(s) proxies; build
+        # ours instead for https:// ones, with the same arguments.
+        if proxy not in self.proxy_manager and \
+                proxy.lower().startswith('https://'):
+            self.proxy_manager[proxy] = _TLSProxyManager(
+                proxy,
+                proxy_headers=self.proxy_headers(proxy),
+                num_pools=self._pool_connections,
+                maxsize=self._pool_maxsize,
+                block=self._pool_block,
+                **proxy_kwargs)
+        return super().proxy_manager_for(proxy, **proxy_kwargs)
 
 
 def mount_tls_adapter(session):
