@@ -230,6 +230,11 @@ should list one container, marked `[Default Container]`, with `RSA` and
 here means Remote Desktop, the wrong driver mode, no restart since changing
 it, or a card that is not seated.
 
+After a renewal the card holds a container for each key pair, and the new
+one is not necessarily the default. It is the one not already named as the
+`Key Container` of the existing certificate in `certutil -store My`; see
+'Renewing the certificate' below.
+
 The other Certum providers are no use for this key: `cryptoCertum3 KSP` only
 sees the card's Secure profile, and the code-signing key is in the Common
 profile, whilst `cryptoCertum3 CSP` fails with `NTE_BAD_PROVIDER`.
@@ -244,6 +249,21 @@ store is why the build signs with `/sm`.
 `certutil -store My` will then show the certificate, issued by `Certum Code
 Signing 2021 CA`, with its `Cert Hash(sha1)` thumbprint and `No key provider
 information`, which is expected at this point.
+
+If it does not, look in the other stores before anything else. Card Manager
+has been seen to put the certificate in Local Machine, Other People
+(`AddressBook`) despite Personal being chosen:
+
+```powershell
+Get-ChildItem Cert:\LocalMachine -Recurse | Where-Object Issuer -like '*Certum Code Signing*'
+```
+
+If it turns up there, copy it into Personal as Administrator:
+
+```powershell
+[IO.File]::WriteAllBytes('signer.cer', (Get-Item Cert:\LocalMachine\AddressBook\<thumbprint>).Export('Cert'))
+certutil -addstore My signer.cer
+```
 
 ### 4. Link the certificate to the key
 
@@ -309,6 +329,41 @@ The one-step form, `signtool sign /sm /n "<certificate subject>" /fd sha256
 ... test.exe`, fails after about a second, without asking for the PIN, with
 `SignerSign() failed. (-1073741275/0xc0000225)`. That is expected, and is not
 a setup fault; see below.
+
+### Renewing the certificate
+
+The certificate lasts a year, and a renewal is a new key pair on the same
+card rather than a new certificate for the old key, so steps 2 to 5 are
+repeated for it. Steps 0 and 1 are not, since the driver mode and reader are
+unchanged.
+
+The key pair is generated from Certum's website, not from Card Manager,
+whatever Certum's instructions appear to say: the "Generate key pair" button
+is on the certificate's activation page in the Certum shop, and it hands over
+to the Certum SignService application, which must be installed and running,
+to create the key on the card. Do it at the console, as SignService asks for
+the Common profile PIN, and generating the key can take several minutes.
+Once the certificate is issued, install it from Card Manager as in step 3
+and link it to the new container as in step 4.
+
+Two things to check afterwards:
+
+- **The subject name may change.** Certum has been known to change the
+  formatting of the name between renewals, such as dropping a comma or a
+  middle name, so check the new certificate's subject and update the
+  `PGADMIN_WINDOWS_CSC` repository variable to match. Until that is done,
+  builds carry on signing with the old certificate, which is a convenient way
+  to switch over at a moment of your choosing, but only until the old one
+  expires, after which the build fails. The old certificate can then
+  be left in the store, since its name no longer matches.
+- **The subject name may not change.** If the old and new certificates have
+  the same subject, `sign-files.bat` finds two and refuses to sign, and it
+  carries on refusing after the old one expires. Test the new one with
+  `/sha1 <thumbprint>` in place of `/n` in step 5, then take the old one out
+  of the store before the next build. This has not been needed yet, so
+  removing it (`certutil -delstore My "<old thumbprint>"`) is untested; as in
+  'Undoing it all', whether that can also delete the key on the card is not
+  known, so take a snapshot first.
 
 ### Undoing it all
 
