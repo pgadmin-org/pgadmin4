@@ -641,6 +641,13 @@ def initialize_erd(trans_id, sgid, sid, did):
                     session.get('allow_save_password', None) else False,
                     }
         )
+    finally:
+        # The page registers its close request before this one returns, so
+        # the ERD may have been closed whilst the connection was opening.
+        # Close would then have found nothing to release, so release the
+        # connection here rather than leave it with no mapping.
+        if _peek_conn_id(trans_id) != conn_id and manager is not None:
+            release_conn_by_id(manager, conn_id, did)
     return make_json_response(
         data={
             'connId': conn_id,
@@ -664,6 +671,14 @@ def _conn_id(trans_id):
         conn_ids[key] = new_conn_id(_CONN_ID_PREFIX)
         session.modified = True
     return conn_ids[key]
+
+
+def _peek_conn_id(trans_id):
+    """
+    Return the connection id of the ERD with this transaction id, or None
+    if it has none, without creating one.
+    """
+    return session.get(_SESSION_CONN_IDS, {}).get(str(trans_id))
 
 
 def _pop_conn_id(trans_id):
