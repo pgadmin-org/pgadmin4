@@ -136,6 +136,11 @@ class TestReconnectDoesNotBlockOtherServers(
                 self.assertFalse(second.is_alive(),
                                  'the request for the other server waited '
                                  'for the reconnect')
+                # Otherwise the second request may only have returned
+                # because the reconnect gave up after DEADLINE.
+                self.assertTrue(first.is_alive(),
+                                'the reconnect finished before the request '
+                                'for the other server returned')
                 self.assertIs(results[2], other)
                 other._restore_connections.assert_called_once_with()
             finally:
