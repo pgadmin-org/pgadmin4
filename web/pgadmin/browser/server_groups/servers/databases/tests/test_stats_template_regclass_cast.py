@@ -291,6 +291,98 @@ class StatsTemplateRegclassCastTestCase(BaseTestGenerator):
                 forbid_call_re=r"pgstatindex\('",
             ),
         ),
+        (
+            'Table stats (18_plus) — pgstattuple(tid::oid::regclass)',
+            dict(
+                template_root=_abs(
+                    'pgadmin', 'browser', 'server_groups', 'servers',
+                    'databases', 'schemas', 'tables', 'templates'),
+                template='tables/sql/18_plus/stats.sql',
+                ctx=dict(
+                    tid=12345,
+                    schema_name='public',
+                    table_name=APOSTROPHE_NAME,
+                    is_pgstattuple=True,
+                    conn=_FakeConn(),
+                ),
+                expected_call='pgstattuple(12345::oid::regclass)',
+                forbid_call_re=r"pgstattuple\('",
+            ),
+        ),
+        (
+            'Table stats (19_plus) — pgstattuple(tid::oid::regclass)',
+            dict(
+                template_root=_abs(
+                    'pgadmin', 'browser', 'server_groups', 'servers',
+                    'databases', 'schemas', 'tables', 'templates'),
+                template='tables/sql/19_plus/stats.sql',
+                ctx=dict(
+                    tid=12345,
+                    schema_name='public',
+                    table_name=APOSTROPHE_NAME,
+                    is_pgstattuple=True,
+                    conn=_FakeConn(),
+                ),
+                expected_call='pgstattuple(12345::oid::regclass)',
+                forbid_call_re=r"pgstattuple\('",
+            ),
+        ),
+        (
+            'Exclusion constraint stats (19_plus) — '
+            'pgstatindex(exid::oid::regclass)',
+            dict(
+                template_root=_abs(
+                    'pgadmin', 'browser', 'server_groups', 'servers',
+                    'databases', 'schemas', 'tables', 'templates'),
+                template='exclusion_constraint/sql/19_plus/stats.sql',
+                ctx=dict(
+                    exid=11111,
+                    schema='public',
+                    name=APOSTROPHE_NAME,
+                    is_pgstattuple=True,
+                    conn=_FakeConn(),
+                ),
+                expected_call='pgstatindex(11111::oid::regclass)',
+                forbid_call_re=r"pgstatindex\('",
+            ),
+        ),
+        (
+            'Index constraint stats (19_plus) — '
+            'pgstatindex(cid::oid::regclass)',
+            dict(
+                template_root=_abs(
+                    'pgadmin', 'browser', 'server_groups', 'servers',
+                    'databases', 'schemas', 'tables', 'templates'),
+                template='index_constraint/sql/19_plus/stats.sql',
+                ctx=dict(
+                    cid=22222,
+                    schema='public',
+                    name=APOSTROPHE_NAME,
+                    is_pgstattuple=True,
+                    conn=_FakeConn(),
+                ),
+                expected_call='pgstatindex(22222::oid::regclass)',
+                forbid_call_re=r"pgstatindex\('",
+            ),
+        ),
+        (
+            'Index stats (19_plus) — pgstatindex(idx::oid::regclass)',
+            dict(
+                template_root=_abs(
+                    'pgadmin', 'browser', 'server_groups', 'servers',
+                    'databases', 'schemas', 'tables', 'templates'),
+                template='indexes/sql/19_plus/stats.sql',
+                ctx=dict(
+                    idx=33333,
+                    schema='public',
+                    index=APOSTROPHE_NAME,
+                    is_pgstattuple=True,
+                    conn=_FakeConn(),
+                ),
+                expected_call='pgstatindex(33333::oid::regclass)',
+                forbid_call_re=r"pgstatindex\('",
+            ),
+        ),
     ]
 
     def setUp(self):
