@@ -76,7 +76,8 @@ def get_version_mapping_directories():
     :param server_type:
     :return:
     """
-    return ({'name': "18_plus", 'number': 180000},
+    return ({'name': "19_plus", 'number': 190000},
+            {'name': "18_plus", 'number': 180000},
             {'name': "17_plus", 'number': 170000},
             {'name': "16_plus", 'number': 160000},
             {'name': "15_plus", 'number': 150000},
