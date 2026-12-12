@@ -1,0 +1,76 @@
+{
+  "scenarios": [
+    {
+      "type": "create",
+      "name": "Create FDW for foreign table",
+      "endpoint": "NODE-foreign_data_wrapper.obj",
+      "sql_endpoint": "NODE-foreign_data_wrapper.sql_id",
+      "data": {
+        "name": "test_fdw_for_ft_columns_virtual",
+        "fdwacl": [],
+        "fdwoptions": []
+      },
+      "store_object_id": "True"
+    },
+    {
+      "type": "create",
+      "name": "Create foreign server for foreign table",
+      "endpoint": "NODE-foreign_server.obj",
+      "sql_endpoint": "NODE-foreign_server.sql_id",
+      "data": {
+        "name": "test_fs_for_ft_columns_virtual"
+      },
+      "store_object_id": "True"
+    },
+    {
+      "type": "create",
+      "name": "Create Foreign Table for testing virtual generated columns.",
+      "endpoint": "NODE-foreign_table.obj",
+      "sql_endpoint": "NODE-foreign_table.sql_id",
+      "data": {
+        "name": "ft_virtual_generated",
+        "columns": [],
+        "schema": "public",
+        "basensp": "public",
+        "ftsrvname": "test_fs_for_ft_columns_virtual",
+        "owner": "<OWNER>",
+        "ftoptions": [],
+        "inherits": [],
+        "relacl": [],
+        "seclabels": []
+      },
+      "store_object_id": "True"
+    },
+    {
+      "type": "create",
+      "name": "Create FT Column with integer & virtual generated always with expression",
+      "endpoint": "NODE-foreign_table_column.obj",
+      "sql_endpoint": "NODE-foreign_table_column.sql_id",
+      "msql_endpoint": "NODE-foreign_table_column.msql",
+      "data": {
+        "name": "col_virtual",
+        "description": "test comment",
+        "cltype": "bigint",
+        "coloptions": [],
+        "colconstype": "g",
+        "is_tlength": false,
+        "is_precision": false,
+        "genexpr": "1000+1",
+        "attgenerated": "v",
+        "attoptions": []
+      },
+      "expected_sql_file": "create_column_with_integer_virtual_generated_always.sql",
+      "expected_msql_file": "create_column_with_integer_virtual_generated_always.msql"
+    },
+    {
+      "type": "delete",
+      "name": "Drop FT Column with integer & virtual generated always with expression",
+      "endpoint": "NODE-foreign_table_column.obj_id",
+      "sql_endpoint": "NODE-foreign_table_column.sql_id",
+      "data": {
+        "name": "col_virtual"
+      },
+      "post_scenario_sql": "DROP FOREIGN DATA WRAPPER test_fdw_for_ft_columns_virtual CASCADE;"
+    }
+  ]
+}

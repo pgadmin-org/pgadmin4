@@ -15,7 +15,7 @@ CREATE FOREIGN TABLE{% if add_not_exists_clause %} IF NOT EXISTS{% endif %} {{ c
 {% if c.attnotnull %} NOT NULL{% endif %}
 {% if c.defval is defined and c.defval is not none and c.defval != '' and c.colconstype != 'g' %} DEFAULT {{c.defval}}{% endif %}
 {% if c.colconstype == 'g' and c.genexpr and c.genexpr != '' %}
- GENERATED ALWAYS AS {{c.genexpr}} STORED{% endif %}
+ GENERATED ALWAYS AS ({{c.genexpr}}) {% if c.attgenerated == 'v' %}VIRTUAL{% else %}STORED{% endif %}{% endif %}
 {% if c.collname %} COLLATE {{c.collname}}{% endif %}
 {% if not loop.last %},
 {% endif %}

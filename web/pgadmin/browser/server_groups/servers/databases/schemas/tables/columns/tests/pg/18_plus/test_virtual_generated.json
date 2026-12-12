@@ -1,0 +1,51 @@
+{
+  "scenarios": [
+    {
+      "type": "create",
+      "name": "Create Table for testing virtual generated columns (v.18+)",
+      "endpoint": "NODE-table.obj",
+      "sql_endpoint": "NODE-table.sql_id",
+      "data": {
+        "name": "table_virtual_generated",
+        "is_partitioned": false,
+        "columns": [],
+        "schema": "testschema"
+      },
+      "store_object_id": true
+    },
+    {
+      "type": "create",
+      "name": "Create Column (Integer/Numeric type) with Virtual Generated feature",
+      "endpoint": "NODE-column.obj",
+      "sql_endpoint": "NODE-column.sql_id",
+      "msql_endpoint": "NODE-column.msql",
+      "data": {
+        "name": "col_virtual",
+        "description": "Comment for create",
+        "cltype": "bigint",
+        "attacl": [],
+        "is_primary_key": false,
+        "attnotnull": false,
+        "attlen": "",
+        "attprecision": "",
+        "colconstype": "g",
+        "genexpr": "1 + 2 + 3",
+        "attgenerated": "v",
+        "attoptions": [],
+        "seclabels": []
+      },
+      "expected_sql_file": "create_column_int_generated_virtual.sql",
+      "expected_msql_file": "create_column_int_generated_virtual.msql"
+    },
+    {
+      "type": "delete",
+      "name": "Drop Column (Integer/Numeric type) with Virtual Generated feature",
+      "endpoint": "NODE-column.obj_id",
+      "sql_endpoint": "NODE-column.sql_id",
+      "data": {
+        "name": "col_virtual"
+      },
+      "post_scenario_sql": "DROP TABLE testschema.table_virtual_generated;"
+    }
+  ]
+}
