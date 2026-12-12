@@ -123,6 +123,14 @@ describe('SubscriptionSchema', () => {
     ).rejects.toThrow('Publications cannot be fetched');
   });
 
+  it('create slot is not tied to the local host with a foreign server', () => {
+    let state = {host: schemaObj.node_info['node_info'].host,
+      port: schemaObj.node_info['node_info'].port};
+    expect(schemaObj.isSameDB(state)).toBe(true);
+    state.server = 'fs1';
+    expect(schemaObj.isSameDB(state)).toBe(false);
+  });
+
   it('PostgreSQL 19 options', () => {
     for(const id of ['server', 'retain_dead_tuples', 'max_retention_duration', 'retention_active', 'wal_receiver_timeout']) {
       expect(_.find(schemaObj.fields, (f)=>f.id==id).min_version).toBe(190000);

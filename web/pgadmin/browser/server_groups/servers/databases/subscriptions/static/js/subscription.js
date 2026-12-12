@@ -80,7 +80,7 @@ define('pgadmin.node.subscription', [
         return new SubscriptionSchema(
           {
             role:()=>getNodeListByName('role', treeNodeInfo, itemNodeData),
-            foreignServers:()=>getNodeAjaxOptions('get_foreign_servers', this, treeNodeInfo, itemNodeData),
+            foreignServers:()=>getNodeAjaxOptions('get_foreign_servers', this, treeNodeInfo, itemNodeData, {useCache: false}),
             getPublication: (host, password, port, username, db,
               connectTimeout, passfile, sslmode,
               sslcompression, sslcert, sslkey,

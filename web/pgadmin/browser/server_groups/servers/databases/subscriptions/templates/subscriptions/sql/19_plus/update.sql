@@ -63,8 +63,9 @@ ALTER SUBSCRIPTION {{ conn|qtIdent(o_data.name) }}
     SERVER {{ conn|qtIdent(data.server) }};
 
 {% endif %}
-{###  Alter subscription connection info ###}
-{% if data.host or data.port or data.username or data.db or data.connect_timeout or data.passfile or data.sslmode or data.sslcompression or data.sslcert or data.sslkey or data.sslrootcert or data.sslcrl %}
+{###  Alter subscription connection info, unless a foreign server is in use ###}
+{% set server = data.server if data.server is defined else o_data.server %}
+{% if not server and (data.host or data.port or data.username or data.db or data.connect_timeout or data.passfile or data.sslmode or data.sslcompression or data.sslcert or data.sslkey or data.sslrootcert or data.sslcrl) %}
 ALTER SUBSCRIPTION {{ conn|qtIdent(o_data.name) }}
     CONNECTION '{% if o_data.host %}host={{ o_data.host }}{% endif %}{% if o_data.port %} port={{ o_data.port }}{% endif %}{% if o_data.username %} user={{ o_data.username }}{% endif %}{% if o_data.db %} dbname={{ o_data.db }}{% endif %}{% if o_data.connect_timeout %} connect_timeout={{ o_data.connect_timeout }}{% endif %}{% if data.passfile %} passfile={{ o_data.passfile }}{% endif %}{% if o_data.sslmode %} sslmode={{ o_data.sslmode }}{% endif %}{% if data.sslcompression %} sslcompression={{ data.sslcompression }}{% endif %}{% if data.sslcert %} sslcert={{ data.sslcert }}{% endif %}{% if data.sslkey %} sslkey={{ data.sslkey }}{% endif %}{% if data.sslrootcert %} sslrootcert={{ data.sslrootcert }}{% endif %}{% if data.sslcrl %} sslcrl={{ data.sslcrl }}{% endif %}';
 {% endif %}

@@ -105,6 +105,26 @@ class SubscriptionPG19TemplatesTestCase(BaseTestGenerator):
             expected=['ALTER SUBSCRIPTION test_sub SERVER "Test FS2";'],
             not_expected=['CONNECTION', 'SET ('],
         )),
+        ('Switch to a foreign server after editing the host', dict(
+            template='update.sql',
+            o_data=dict(OLD_DATA, host='192.0.2.1', port='5432',
+                        username='test_user', db='test_db'),
+            data={'server': 'test_fs', 'host': '192.0.2.2'},
+            expected=['ALTER SUBSCRIPTION test_sub SERVER test_fs;'],
+            not_expected=['CONNECTION'],
+        )),
+        ('Switch from a foreign server to a connection string', dict(
+            template='update.sql',
+            # The view copies the new connection settings into o_data.
+            o_data=dict(OLD_DATA, server='test_fs', host='192.0.2.2',
+                        port=5432, username='test_user', db='test_db'),
+            data={'server': None, 'host': '192.0.2.2', 'port': 5432,
+                  'username': 'test_user', 'db': 'test_db'},
+            expected=["ALTER SUBSCRIPTION test_sub CONNECTION "
+                      "'host=192.0.2.2 port=5432 user=test_user "
+                      "dbname=test_db';"],
+            not_expected=['SERVER'],
+        )),
     ]
 
     def setUp(self):

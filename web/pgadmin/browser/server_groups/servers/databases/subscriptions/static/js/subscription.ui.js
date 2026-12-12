@@ -77,6 +77,10 @@ export default class SubscriptionSchema extends BaseUISchema{
     return !this.isNew();
   }
   isSameDB(state){
+    // The host and port fields are not used with a foreign server.
+    if(this.isServer(state)) {
+      return false;
+    }
     let host = state.host,
       port = state.port;
 
@@ -349,7 +353,7 @@ export default class SubscriptionSchema extends BaseUISchema{
       type: 'switch', mode: ['create'],
       group: gettext('With'),
       disabled: obj.isSameDB,
-      readonly: obj.isConnect, deps :['connect', 'host', 'port'],
+      readonly: obj.isConnect, deps :['connect', 'host', 'port', 'server'],
       helpMessage: gettext('Specifies whether the command should create the replication slot on the publisher. This field will be disabled and set to false if the subscription connects to the same database. Otherwise, the CREATE SUBSCRIPTION call will hang.'),
       helpMessageMode: ['edit', 'create'],
       depChange: (state) => {
