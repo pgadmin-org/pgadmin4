@@ -16,7 +16,7 @@ no Postgres server, so setUp() skips BaseTestGenerator.setUp()'s
 connect_server(). login_user is patched to capture which account would
 have been logged in, without touching the session.
 
-LDAPAuthentication is imported inside runTest() rather than at module
+LDAPAuthentication is loaded inside runTest() rather than at module
 level for the same reason given in test_webserver_remote_user_trust.py:
 test_auth_gating.py evicts the authenticate modules from sys.modules, so
 a module-level import would bind a class that patch() no longer reaches.
@@ -28,6 +28,7 @@ import config
 from pgadmin.model import db, User
 from pgadmin.utils.constants import INTERNAL, LDAP
 from pgadmin.utils.route import BaseTestGenerator
+from regression.python_test_utils.test_utils import load_ldap_auth_source
 from regression.python_test_utils.user_utils import add_user, \
     push_app_context
 
@@ -98,7 +99,7 @@ class LDAPLoginAuthSourceBindingTestCase(BaseTestGenerator):
         self.users[auth_source] = db.session.get(User, uid)
 
     def runTest(self):
-        from pgadmin.authenticate.ldap import LDAPAuthentication
+        LDAPAuthentication = load_ldap_auth_source().LDAPAuthentication
 
         config.LDAP_DN_CASE_SENSITIVE = self.case_sensitive
 
@@ -147,7 +148,7 @@ class LDAPFormUserOtherAccountTestCase(BaseTestGenerator):
             self.users[username] = db.session.get(User, uid)
 
     def runTest(self):
-        from pgadmin.authenticate.ldap import LDAPAuthentication
+        LDAPAuthentication = load_ldap_auth_source().LDAPAuthentication
 
         auth = LDAPAuthentication()
         auth.username = self.AUTHENTICATED
@@ -196,7 +197,7 @@ class LDAPAutoCreateAuthSourceBindingTestCase(BaseTestGenerator):
             add_user(self, self.MIXED_CASE_USERNAME, auth_source)
 
     def runTest(self):
-        from pgadmin.authenticate.ldap import LDAPAuthentication
+        LDAPAuthentication = load_ldap_auth_source().LDAPAuthentication
 
         auth = LDAPAuthentication()
         auth.username = self.login_name

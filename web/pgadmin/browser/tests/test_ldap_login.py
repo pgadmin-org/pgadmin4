@@ -14,6 +14,9 @@ from regression.python_test_utils import test_utils as utils
 from regression.test_setup import config_data
 from pgadmin.utils.constants import LDAP, INTERNAL
 
+# pgAdmin only loads the LDAP source when it is configured, so load it here.
+utils.load_ldap_auth_source()
+
 
 class LDAPLoginTestCase(BaseTestGenerator):
     """

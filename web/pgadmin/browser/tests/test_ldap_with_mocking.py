@@ -13,10 +13,12 @@ from pgadmin.utils.route import BaseTestGenerator
 from regression.python_test_utils import test_utils as utils
 from regression.python_test_utils.user_utils import add_user
 from regression.test_setup import config_data
-from pgadmin.authenticate.registry import AuthSourceRegistry
 from unittest.mock import patch
 from pgadmin.utils.constants import LDAP, INTERNAL
 from pgadmin.model import db, User
+
+# pgAdmin only loads the LDAP source when it is configured, so load it here.
+LDAPAuthentication = utils.load_ldap_auth_source().LDAPAuthentication
 
 
 class LDAPLoginMockTestCase(BaseTestGenerator):
@@ -139,15 +141,15 @@ class LDAPLoginMockTestCase(BaseTestGenerator):
             self._internal_user().login_attempts = attempts
             db.session.commit()
 
-    @patch.object(AuthSourceRegistry._registry[LDAP], 'connect',
+    @patch.object(LDAPAuthentication, 'connect',
                   return_value=[True, "Done"])
-    @patch.object(AuthSourceRegistry._registry[LDAP], 'search_ldap_user',
+    @patch.object(LDAPAuthentication, 'search_ldap_user',
                   return_value=[True, ''])
     def runTest(self, search_mock_obj, conn_mock_obj):
         """This function checks ldap login functionality."""
         if not self.ldap_bind:
             conn_mock_obj.return_value = [False, "Invalid credentials"]
-        AuthSourceRegistry._registry[LDAP].dedicated_user = False
+        LDAPAuthentication.dedicated_user = False
         res = self.tester.login(self.username, self.password, True)
         # The "Gravatar image for X" HTML is no longer server-rendered
         # in the React SPA. Verify successful login via session state.
