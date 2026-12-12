@@ -136,6 +136,26 @@
 {% endif %}
 {% endif %}
 
+{# Change the default privileges/ACLs for large objects (PostgreSQL 18 and later) #}
+{% if data.deflargeobjectacl %}
+{% if 'deleted' in data.deflargeobjectacl %}
+{% for priv in data.deflargeobjectacl.deleted %}
+{{ DEFAULT_PRIVILEGE.RESETALL(conn, 'LARGE OBJECTS', priv.grantee, priv.grantor) }}
+{% endfor %}
+{% endif %}
+{% if 'changed' in data.deflargeobjectacl %}
+{% for priv in data.deflargeobjectacl.changed %}
+{{ DEFAULT_PRIVILEGE.RESETALL(conn, 'LARGE OBJECTS', priv.grantee, priv.grantor) }}
+{{ DEFAULT_PRIVILEGE.APPLY(conn, 'LARGE OBJECTS', priv.grantee, priv.without_grant, priv.with_grant, priv.grantor) }}
+{% endfor %}
+{% endif %}
+{% if 'added' in data.deflargeobjectacl %}
+{% for priv in data.deflargeobjectacl.added %}
+{{ DEFAULT_PRIVILEGE.APPLY(conn, 'LARGE OBJECTS', priv.grantee, priv.without_grant, priv.with_grant, priv.grantor) }}
+{% endfor %}
+{% endif %}
+{% endif %}
+
 {# Change the security labels #}
 {% if data.seclabels and data.seclabels|length > 0 %}
 {% set seclabels = data.seclabels %}

@@ -15,14 +15,18 @@ import { getPrivilegesForTableAndLikeObjects } from '../../schemas/tables/static
 
 
 export class DefaultPrivSchema extends BaseUISchema {
-  constructor(getPrivilegeRoleSchema, nodeInfo) {
+  // Large objects can only have default privileges set for the whole
+  // database (PostgreSQL rejects IN SCHEMA for them), so only the database
+  // dialog asks for that section.
+  constructor(getPrivilegeRoleSchema, nodeInfo, includeLargeObjects=false) {
     super();
     this.getPrivilegeRoleSchema = getPrivilegeRoleSchema;
     this.nodeInfo = nodeInfo;
+    this.includeLargeObjects = includeLargeObjects;
   }
 
   get baseFields() {
-    return [
+    let fields = [
       {
         id: 'deftblacl', type: 'collection', group: gettext('Tables'),
         schema: this.getPrivilegeRoleSchema(getPrivilegesForTableAndLikeObjects(this.getServerVersion())),
@@ -47,6 +51,15 @@ export class DefaultPrivSchema extends BaseUISchema {
         canAdd: true, canDelete: true, uniqueCol : ['grantee', 'grantor'],
       },
     ];
+    if (this.includeLargeObjects) {
+      fields.push({
+        id: 'deflargeobjectacl', type: 'collection', group: gettext('Large Objects'),
+        schema: this.getPrivilegeRoleSchema(['r', 'w']), min_version: 180000,
+        mode: ['edit', 'create'],
+        canAdd: true, canDelete: true, uniqueCol : ['grantee', 'grantor'],
+      });
+    }
+    return fields;
   }
 }
 
@@ -74,6 +87,7 @@ export default class DatabaseSchema extends BaseUISchema {
       defseqacl: [],
       is_template: false,
       deftypeacl: [],
+      deflargeobjectacl: [],
       schema_res: [],
       ...initValues,
     });
@@ -269,6 +283,9 @@ export default class DatabaseSchema extends BaseUISchema {
       },{
         id: 'typeacl', label: gettext('Default TYPE privileges'), type: 'text',
         group: gettext('Security'), mode: ['properties'], min_version: 90200,
+      },{
+        id: 'largeobjectacl', label: gettext('Default LARGE OBJECT privileges'), type: 'text',
+        group: gettext('Security'), mode: ['properties'], min_version: 180000,
       },
       {
         id: 'datacl', label: gettext('Privileges'), type: 'collection',
@@ -296,7 +313,7 @@ export default class DatabaseSchema extends BaseUISchema {
       },{
         type: 'nested-tab', group: gettext('Default Privileges'),
         mode: ['edit'],
-        schema: new DefaultPrivSchema(this.getPrivilegeRoleSchema, this.nodeInfo),
+        schema: new DefaultPrivSchema(this.getPrivilegeRoleSchema, this.nodeInfo, true),
       },
       {
         id: 'schema_res', label: gettext('Schema restriction'),

@@ -55,4 +55,15 @@ describe('PrivilegeSchema', ()=>{
     let {ctrl, user} = await getCreateView(defPrivObj);
     await addNewDatagridRow(user, ctrl);
   });
+
+  it('DefaultPrivSchema offers large objects only when asked', ()=>{
+    let getRoleSchema = (privileges)=>getNodePrivilegeRoleSchema({}, {server: {user: {name: 'postgres'}}}, {}, privileges);
+    let ids = (obj)=>obj.baseFields.map((f)=>f.id);
+
+    expect(ids(new DefaultPrivSchema(getRoleSchema))).not.toContain('deflargeobjectacl');
+
+    let lobField = new DefaultPrivSchema(getRoleSchema, {}, true).baseFields
+      .find((f)=>f.id == 'deflargeobjectacl');
+    expect(lobField.min_version).toBe(180000);
+  });
 });
