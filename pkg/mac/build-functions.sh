@@ -710,7 +710,37 @@ open(sys.argv[2], "w").write(tpl)' "${template}" "${plist}"
     }
 }
 
+_check_dmg_ds_store() {
+    # dmg.DS_Store holds the disk image's window and icon layout, and its
+    # background image alias records the path of the volume it was made on,
+    # /Volumes/<name>. On a volume with any other name Finder ignores the
+    # background and the icon positions without complaint, so the image would
+    # ship unstyled whilst the build succeeded. The name is read from the file
+    # itself, so this cannot drift from what the file actually contains.
+    local ds_store="${SCRIPT_DIR}/dmg.DS_Store"
+    local expected
+
+    expected=$(strings -a "${ds_store}" | sed -n 's|^.\{0,1\}/Volumes/||p' | sort -u)
+
+    if [ -z "${expected}" ] || [ "$(echo "${expected}" | wc -l)" -ne 1 ]; then
+        echo "ERROR: Could not find a single volume name in ${ds_store}."
+        echo "       See 'Disk image layout' in pkg/mac/README.md."
+        exit 1
+    fi
+
+    if [ "${expected}" != "${APP_NAME}" ]; then
+        echo "ERROR: ${ds_store} was made for a volume named '${expected}', but"
+        echo "       APP_NAME is '${APP_NAME}', so the disk image would have no"
+        echo "       background or icon layout. Regenerate the file for the new"
+        echo "       name as described under 'Disk image layout' in"
+        echo "       pkg/mac/README.md."
+        exit 1
+    fi
+}
+
 _create_dmg() {
+    _check_dmg_ds_store
+
     # Build the image straight from a staged directory, rather than mounting a
     # read/write volume, populating it and unmounting again.
     #
