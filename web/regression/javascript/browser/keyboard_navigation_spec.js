@@ -15,6 +15,7 @@ jest.mock('../../../pgadmin/static/js/pgadmin', () =>
 import pgAdmin from 'sources/pgadmin';
 import '../../../pgadmin/browser/static/js/keyboard';
 import * as keyShort from '../../../pgadmin/static/js/keyboard_shortcuts';
+import hotkeys from 'hotkeys-js';
 
 // Cycling between workspace tabs must stay in the workspace: the object
 // explorer is a tab-set of its own, and the SQL editor, ERD and Schema Diff
@@ -337,21 +338,25 @@ describe('keyboardNavigation.bindRightPanel', () => {
  * (issue #10985). */
 describe('keyboardNavigation.triggerIframeEventsBroadcast', () => {
   const nav = pgAdmin.Browser.keyboardNavigation;
-  let postMessageSpy, isMacSpy;
+  let parentPostMessage, parentSpy, isMacSpy;
 
   beforeEach(() => {
     isMacSpy = jest.spyOn(keyShort, 'isMac');
-    postMessageSpy = jest.spyOn(nav.iframeEventsChannel, 'postMessage')
-      .mockImplementation(() => {});
+    parentPostMessage = jest.fn();
+    parentSpy = jest.spyOn(window, 'parent', 'get')
+      .mockReturnValue({postMessage: parentPostMessage});
     nav.shortcutsString = 'alt+meta+arrowright,ctrl+alt+pagedown';
   });
 
   afterEach(() => {
-    postMessageSpy.mockRestore();
+    parentSpy.mockRestore();
     isMacSpy.mockRestore();
   });
 
   const keyEvent = (init) => new KeyboardEvent('keydown', init);
+  const sent = (shortcut) => [
+    {type: 'pgadmin-iframe-shortcut', shortcut}, window.location.origin,
+  ];
 
   it.each([
     ['Cmd on macOS', true,
@@ -366,7 +371,7 @@ describe('keyboardNavigation.triggerIframeEventsBroadcast', () => {
     isMacSpy.mockReturnValue(mac);
 
     expect(nav.triggerIframeEventsBroadcast(keyEvent(init))).toBe(true);
-    expect(postMessageSpy).toHaveBeenCalledWith(expected);
+    expect(parentPostMessage).toHaveBeenCalledWith(...sent(expected));
   });
 
   it('recognises a Cmd shortcut as one of pgAdmin\'s own', () => {
@@ -376,6 +381,75 @@ describe('keyboardNavigation.triggerIframeEventsBroadcast', () => {
       {key: 'ArrowRight', altKey: true, metaKey: true}), true)).toBe(true);
     expect(nav.triggerIframeEventsBroadcast(keyEvent(
       {key: 'ArrowLeft', altKey: true, metaKey: true}), true)).toBe(false);
-    expect(postMessageSpy).toHaveBeenCalledTimes(1);
+    expect(parentPostMessage).toHaveBeenCalledTimes(1);
+  });
+
+  // A tool opened in its own browser tab handles its shortcuts itself, so
+  // sending them on would run each one twice.
+  it('sends nothing from a top-level page', () => {
+    parentSpy.mockReturnValue(window);
+    const selfPostMessage = jest.spyOn(window, 'postMessage');
+
+    expect(nav.triggerIframeEventsBroadcast(keyEvent(
+      {key: 'PageDown', altKey: true, ctrlKey: true}))).toBe(true);
+    expect(selfPostMessage).not.toHaveBeenCalled();
+    selfPostMessage.mockRestore();
+  });
+});
+
+/* The main window acts only on shortcuts posted by its own tool iframes.
+ * They used to go over a BroadcastChannel, which reached every pgAdmin page
+ * open in the browser, so a shortcut pressed in one page's tool also cycled
+ * or closed tabs in the others (issue #7232). */
+describe('keyboardNavigation iframe shortcut listener', () => {
+  const nav = pgAdmin.Browser.keyboardNavigation;
+  let addListenerSpy, triggerSpy;
+
+  beforeAll(() => {
+    addListenerSpy = jest.spyOn(window, 'addEventListener');
+    nav.init();
+    nav.init();
+  });
+
+  afterAll(() => {
+    addListenerSpy.mockRestore();
+  });
+
+  beforeEach(() => {
+    triggerSpy = jest.spyOn(hotkeys, 'trigger').mockImplementation(() => {});
+  });
+
+  afterEach(() => {
+    triggerSpy.mockRestore();
+  });
+
+  const post = (data, origin = window.location.origin) => {
+    window.dispatchEvent(new MessageEvent('message', {data, origin}));
+  };
+
+  it('is added once however often init runs', () => {
+    expect(addListenerSpy.mock.calls.filter(([type]) => type === 'message'))
+      .toHaveLength(1);
+  });
+
+  it('triggers a shortcut posted by a tool iframe', () => {
+    post({type: 'pgadmin-iframe-shortcut', shortcut: 'alt+ctrl+pagedown'});
+
+    expect(triggerSpy).toHaveBeenCalledTimes(1);
+    expect(triggerSpy).toHaveBeenCalledWith('alt+ctrl+pagedown');
+  });
+
+  it.each([
+    ['from another origin', {type: 'pgadmin-iframe-shortcut',
+      shortcut: 'alt+ctrl+pagedown'}, 'https://other.example.com'],
+    ['of another type', {type: 'something-else',
+      shortcut: 'alt+ctrl+pagedown'}, undefined],
+    ['that is a bare string', 'alt+ctrl+pagedown', undefined],
+    ['without a shortcut string', {type: 'pgadmin-iframe-shortcut',
+      shortcut: {}}, undefined],
+  ])('ignores a message %s', (_label, data, origin) => {
+    post(data, origin);
+
+    expect(triggerSpy).not.toHaveBeenCalled();
   });
 });
