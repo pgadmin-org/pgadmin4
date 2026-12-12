@@ -253,6 +253,34 @@ describe('ColumnSchema', ()=>{
     });
   });
 
+  describe('attgenerated', ()=>{
+    const getField = (schema)=>_.find(schema.fields, (f)=>f.id=='attgenerated');
+
+    it('offers STORED and VIRTUAL from PostgreSQL 18, defaulting to STORED', ()=>{
+      let schema = createSchemaObj();
+      let field = getField(schema);
+      expect(field.min_version).toBe(180000);
+      expect(field.options.map((o)=>o.value)).toEqual(['s', 'v']);
+      expect(schema.defaults.attgenerated).toBe('s');
+    });
+
+    it('is shown only for a generated column', ()=>{
+      let schema = createSchemaObj();
+      let field = getField(schema);
+      expect(field.deps).toContain('colconstype');
+      expect(field.visible.call(schema, {colconstype: 'g'})).toBe(true);
+      expect(field.visible.call(schema, {colconstype: 'n'})).toBe(false);
+      expect(field.visible.call(schema, {colconstype: 'i'})).toBe(false);
+    });
+
+    it('can be set only on a new column', ()=>{
+      let schema = createSchemaObj();
+      let readonly = getField(schema).readonly;
+      expect(readonly.call(schema, {attnum: undefined, colconstype: 'g'})).toBe(false);
+      expect(readonly.call(schema, {attnum: 2, colconstype: 'g', attgenerated: 'v'})).toBe(true);
+    });
+  });
+
   describe('notnull_notvalid', ()=>{
     const getField = (schema)=>_.find(schema.fields, (f)=>f.id=='notnull_notvalid');
     const pg18Table = ()=>({server: {version: 180000}, schema: {}, table: {}});

@@ -208,6 +208,17 @@ describe('ForeignTableColumnSchema', ()=>{
     await getEditView(schemaObj, getInitData);
   });
 
+  it('attgenerated', ()=>{
+    let field = _.find(schemaObj.fields, (f)=>f.id=='attgenerated');
+    expect(field.min_version).toBe(180000);
+    expect(field.options.map((o)=>o.value)).toEqual(['s', 'v']);
+    expect(schemaObj.defaults.attgenerated).toBe('s');
+    expect(field.visible.call(schemaObj, {colconstype: 'g'})).toBe(true);
+    expect(field.visible.call(schemaObj, {colconstype: 'n'})).toBe(false);
+    expect(field.readonly.call(schemaObj, {attnum: undefined, colconstype: 'g'})).toBe(false);
+    expect(field.readonly.call(schemaObj, {attnum: 2, colconstype: 'g', attgenerated: 'v'})).toBe(true);
+  });
+
   it('column editable', ()=>{
     let state = {};
     let editable = _.find(schemaObj.fields, (f)=>f.id=='name').editable;
