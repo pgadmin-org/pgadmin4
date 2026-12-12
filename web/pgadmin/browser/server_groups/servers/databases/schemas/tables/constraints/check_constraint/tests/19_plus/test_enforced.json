@@ -1,0 +1,131 @@
+{
+  "scenarios": [
+    {
+      "type": "create",
+      "name": "Create Table for enforced Check Constraint",
+      "endpoint": "NODE-table.obj",
+      "sql_endpoint": "NODE-table.sql_id",
+      "data": {
+        "name": "tableforconenf",
+        "columns": [
+          {
+            "name": "col1",
+            "cltype": "integer",
+            "is_primary_key": true
+          }
+        ],
+        "is_partitioned": false,
+        "schema": "testschema",
+        "spcname": "pg_default"
+      },
+      "store_object_id": true
+    },
+    {
+      "type": "create",
+      "name": "Create enforced Check Constraint",
+      "endpoint": "NODE-check_constraint.obj",
+      "sql_endpoint": "NODE-check_constraint.sql_id",
+      "msql_endpoint": "NODE-check_constraint.msql",
+      "data": {
+        "name": "Chk_enf",
+        "consrc": "col1 > 5",
+        "connoinherit": false,
+        "convalidated": false,
+        "conenforced": true
+      },
+      "expected_sql_file": "create_check_constraint_enforced.sql",
+      "expected_msql_file": "create_check_constraint_enforced_msql.sql"
+    },
+    {
+      "type": "alter",
+      "name": "Alter Check Constraint to not enforced",
+      "endpoint": "NODE-check_constraint.obj_id",
+      "sql_endpoint": "NODE-check_constraint.sql_id",
+      "msql_endpoint": "NODE-check_constraint.msql_id",
+      "data": {
+        "conenforced": false,
+        "convalidated": true
+      },
+      "expected_sql_file": "alter_check_constraint_set_not_enforced.sql",
+      "expected_msql_file": "alter_check_constraint_set_not_enforced_msql.sql"
+    },
+    {
+      "type": "alter",
+      "name": "Alter Check Constraint to enforced",
+      "endpoint": "NODE-check_constraint.obj_id",
+      "sql_endpoint": "NODE-check_constraint.sql_id",
+      "msql_endpoint": "NODE-check_constraint.msql_id",
+      "data": {
+        "conenforced": true,
+        "convalidated": false
+      },
+      "expected_sql_file": "create_check_constraint_enforced.sql",
+      "expected_msql_file": "alter_check_constraint_enforced_msql.sql"
+    },
+    {
+      "type": "delete",
+      "name": "Drop enforced Check Constraint",
+      "endpoint": "NODE-check_constraint.delete_id",
+      "data": {
+        "name": "Chk_enf"
+      }
+    },
+    {
+      "type": "create",
+      "name": "Create Check Constraint that is not valid",
+      "endpoint": "NODE-check_constraint.obj",
+      "sql_endpoint": "NODE-check_constraint.sql_id",
+      "msql_endpoint": "NODE-check_constraint.msql",
+      "data": {
+        "name": "Chk_enf_nv",
+        "consrc": "col1 > 10",
+        "connoinherit": false,
+        "convalidated": true,
+        "conenforced": true
+      },
+      "expected_sql_file": "create_check_constraint_enforced_not_valid.sql",
+      "expected_msql_file": "create_check_constraint_enforced_not_valid_msql.sql"
+    },
+    {
+      "type": "alter",
+      "name": "Alter Check Constraint that is not valid to not enforced",
+      "endpoint": "NODE-check_constraint.obj_id",
+      "sql_endpoint": "NODE-check_constraint.sql_id",
+      "msql_endpoint": "NODE-check_constraint.msql_id",
+      "data": {
+        "conenforced": false
+      },
+      "expected_sql_file": "alter_check_constraint_not_valid_not_enforced.sql",
+      "expected_msql_file": "alter_check_constraint_not_valid_not_enforced_msql.sql"
+    },
+    {
+      "type": "alter",
+      "name": "Enforcing a Check Constraint validates it",
+      "endpoint": "NODE-check_constraint.obj_id",
+      "sql_endpoint": "NODE-check_constraint.sql_id",
+      "msql_endpoint": "NODE-check_constraint.msql_id",
+      "data": {
+        "conenforced": true,
+        "convalidated": false
+      },
+      "expected_sql_file": "alter_check_constraint_not_valid_enforced.sql",
+      "expected_msql_file": "alter_check_constraint_not_valid_enforced_msql.sql"
+    },
+    {
+      "type": "delete",
+      "name": "Drop Check Constraint that was not valid",
+      "endpoint": "NODE-check_constraint.delete_id",
+      "data": {
+        "name": "Chk_enf_nv"
+      }
+    },
+    {
+      "type": "delete",
+      "name": "Drop Table for enforced Check Constraint",
+      "endpoint": "NODE-table.delete_id",
+      "data": {
+        "name": "tableforconenf"
+      }
+    }
+  ]
+}
