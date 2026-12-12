@@ -360,13 +360,14 @@ export default class SubscriptionSchema extends BaseUISchema{
       type: 'switch', mode: ['edit'],
       group: gettext('With'),
       min_version: 190000,
-      helpMessage: gettext('Re-synchronise the data of all subscribed sequences with the publisher. Refresh the publication first if the set of published sequences has changed.'),
+      helpMessage: gettext('Re-synchronise the data of all subscribed sequences with the publisher. Cannot be combined with Refresh publication?, which must be run on its own beforehand if the set of published sequences has changed.'),
       helpMessageMode: ['edit', 'create'],
-      deps:['enabled'], disabled: function(state){
-        if (state.enabled)
-          return false;
-        state.refresh_seq = false;
-        return true;
+      deps:['enabled', 'refresh_pub'],
+      disabled: (state) => !state.enabled || Boolean(state.refresh_pub),
+      depChange: (state) => {
+        if (state.refresh_seq && (!state.enabled || state.refresh_pub)) {
+          return {refresh_seq: false};
+        }
       },
     },{
       id: 'connect', label: gettext('Connect?'),
