@@ -160,6 +160,10 @@ class SubscriptionView(PGChildNodeView, SchemaDiffObjectCompare):
     * get_publications(gid, sid, did)
       - This function returns the publications list
 
+    * get_foreign_servers(gid, sid, did)
+      - This function returns the foreign servers that a subscription can
+      use for its connection (PostgreSQL 19 and later)
+
     * get_templates(gid, sid, did)
       - This function returns subscription templates.
 
@@ -214,6 +218,7 @@ class SubscriptionView(PGChildNodeView, SchemaDiffObjectCompare):
         'dependency': [{'get': 'dependencies'}],
         'dependent': [{'get': 'dependents'}],
         'get_publications': [{}, {'get': 'get_publications'}],
+        'get_foreign_servers': [{}, {'get': 'get_foreign_servers'}],
         'delete': [{'delete': 'delete'}, {'delete': 'delete'}]
     })
 
@@ -783,6 +788,36 @@ class SubscriptionView(PGChildNodeView, SchemaDiffObjectCompare):
                 errormsg=result,
                 status=200
             )
+
+    @check_precondition
+    def get_foreign_servers(self, gid, sid, did, *args, **kwargs):
+        """
+        This function returns the foreign servers whose foreign data wrapper
+        has a connection function, so they can be used as the connection
+        for a subscription. Only PostgreSQL 19 and later support this, so
+        an empty list is returned for older servers.
+
+        Args:
+            gid: Server Group ID
+            sid: Server ID
+            did: Database ID
+        """
+        res = []
+        if self.manager.version < 190000:
+            return make_json_response(data=res, status=200)
+
+        sql = render_template(
+            "/".join([self.template_path, 'foreign_servers.sql']),
+            conn=self.conn
+        )
+        status, r_set = self.conn.execute_dict(sql)
+        if not status:
+            return internal_server_error(errormsg=r_set)
+
+        for row in r_set['rows']:
+            res.append({'label': row['srvname'], 'value': row['srvname']})
+
+        return make_json_response(data=res, status=200)
 
     @check_precondition
     def sql(self, gid, sid, did, subid, json_resp=True):

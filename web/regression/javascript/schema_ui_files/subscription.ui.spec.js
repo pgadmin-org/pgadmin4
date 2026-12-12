@@ -8,6 +8,7 @@
 //////////////////////////////////////////////////////////////
 
 
+import _ from 'lodash';
 import SubscriptionSchema from '../../../pgadmin/browser/server_groups/servers/databases/subscriptions/static/js/subscription.ui';
 import {genericBeforeEach, getCreateView, getEditView, getPropertiesView} from '../genericFunctions';
 
@@ -82,6 +83,49 @@ describe('SubscriptionSchema', () => {
 
     state.port = 5432;
     schemaObj.validate(state, setError);
+    expect(setError).toHaveBeenCalledWith('db', '\'Database\' cannot be empty.');
+
+    state.db = 'postgres';
+    schemaObj.validate(state, setError);
     expect(setError).toHaveBeenCalledWith('pub', 'Publication must be specified.');
+  });
+
+  it('validate with a foreign server', () => {
+    let setError = jest.fn();
+    let state = {server: 'fs1', host: '', username: '', port: null, db: null};
+
+    expect(schemaObj.validate(state, setError)).toBe(true);
+    expect(setError).toHaveBeenCalledWith('host', null);
+    expect(setError).toHaveBeenCalledWith('db', null);
+    expect(setError).toHaveBeenCalledWith('pub', 'Publication must be specified.');
+
+    setError.mockClear();
+    state.pub = ['pub1'];
+    expect(schemaObj.validate(state, setError)).toBe(false);
+  });
+
+  it('foreign server disables the connection settings', () => {
+    for(const id of ['host', 'port', 'db', 'username', 'password', 'connect_timeout', 'passfile', 'sslmode']) {
+      let field = _.find(schemaObj.fields, (f)=>f.id==id);
+      expect(field.disabled.call(schemaObj, {server: 'fs1'})).toBe(true);
+      expect(field.disabled.call(schemaObj, {server: ''})).toBe(false);
+    }
+    let sslcert = _.find(schemaObj.fields, (f)=>f.id=='sslcert' && f.type=='file');
+    expect(sslcert.disabled.call(schemaObj, {server: 'fs1', sslmode: 'require'})).toBe(true);
+    expect(sslcert.disabled.call(schemaObj, {sslmode: 'require'})).toBe(false);
+  });
+
+  it('publications cannot be fetched through a foreign server', async () => {
+    let pub = _.find(schemaObj.fields, (f)=>f.id=='pub');
+    expect(pub.disabled.call(schemaObj, {server: 'fs1'})).toBe(false);
+    await expect(
+      pub.type({server: 'fs1'}).controlProps.getOptionsOnRefresh()
+    ).rejects.toThrow('Publications cannot be fetched');
+  });
+
+  it('PostgreSQL 19 options', () => {
+    for(const id of ['server', 'retain_dead_tuples', 'max_retention_duration', 'retention_active', 'wal_receiver_timeout']) {
+      expect(_.find(schemaObj.fields, (f)=>f.id==id).min_version).toBe(190000);
+    }
   });
 });
