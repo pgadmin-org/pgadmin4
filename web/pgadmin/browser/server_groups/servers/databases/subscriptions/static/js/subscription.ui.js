@@ -40,6 +40,7 @@ export default class SubscriptionSchema extends BaseUISchema{
       copy_data_after_refresh:false,
       sync:'off',
       refresh_pub: false,
+      refresh_seq: false,
       password: '',
       sslmode: 'prefer',
       sslcompression: false,
@@ -353,6 +354,19 @@ export default class SubscriptionSchema extends BaseUISchema{
           copy_data_after_refresh = true;
         }
         state.copy_data_after_refresh = copy_data_after_refresh;
+      },
+    },{
+      id: 'refresh_seq', label: gettext('Refresh sequences?'),
+      type: 'switch', mode: ['edit'],
+      group: gettext('With'),
+      min_version: 190000,
+      helpMessage: gettext('Re-synchronise the data of all subscribed sequences with the publisher. Refresh the publication first if the set of published sequences has changed.'),
+      helpMessageMode: ['edit', 'create'],
+      deps:['enabled'], disabled: function(state){
+        if (state.enabled)
+          return false;
+        state.refresh_seq = false;
+        return true;
       },
     },{
       id: 'connect', label: gettext('Connect?'),

@@ -68,5 +68,27 @@ describe('PublicationSchema', ()=>{
     expect(status).toBe(true);
   });
 
+  it('pubtable and pubschema disabled for all sequences', ()=>{
+    let pubtableDisabled = _.find(schemaObj.fields, (f)=>f.id=='pubtable').disabled;
+    let pubschemaDisabled = _.find(schemaObj.fields, (f)=>f.id=='pubschema').disabled;
+    let state = {pubtable: [{table_name: 'public.t1'}], pubschema: ['s1'], all_sequences: true};
+    expect(pubtableDisabled(state)).toBe(true);
+    expect(pubschemaDisabled(state)).toBe(true);
+    expect(state.pubtable).toEqual([]);
+    expect(state.pubschema).toBeUndefined();
+  });
+
+  it('except_tables disabled unless all tables', ()=>{
+    let disabled = _.find(schemaObj.fields, (f)=>f.id=='except_tables').disabled;
+    expect(disabled({all_table: false})).toBe(true);
+    expect(disabled({all_table: true})).toBe(false);
+  });
+
+  it('except_tables cleared when all tables is switched off', ()=>{
+    let depChange = _.find(schemaObj.fields, (f)=>f.id=='except_tables').depChange;
+    expect(depChange({all_table: false, except_tables: ['public.t1']})).toEqual({except_tables: []});
+    expect(depChange({all_table: true, except_tables: ['public.t1']})).toBeUndefined();
+  });
+
 });
 

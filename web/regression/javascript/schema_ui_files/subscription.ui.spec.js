@@ -64,6 +64,14 @@ describe('SubscriptionSchema', () => {
     expect(status).toBe(false);
   });
 
+  it('refresh_seq disabled unless enabled', () => {
+    let disabled = _.find(schemaObj.fields, (f) => f.id == 'refresh_seq').disabled;
+    let state = {enabled: false, refresh_seq: true};
+    expect(disabled(state)).toBe(true);
+    expect(state.refresh_seq).toBe(false);
+    expect(disabled({enabled: true, refresh_seq: true})).toBe(false);
+  });
+
   it('validate', () => {
     let state = {};
     let setError = jest.fn();

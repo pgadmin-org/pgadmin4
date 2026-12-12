@@ -1,0 +1,182 @@
+{
+  "scenarios": [
+    {
+      "type": "create",
+      "name": "Create Table For Publication Except",
+      "endpoint": "NODE-table.obj",
+      "sql_endpoint": "NODE-table.sql_id",
+      "data": {
+        "name": "test_table_pub_except_1",
+        "columns": [
+          {
+            "name": "id",
+            "cltype": "integer",
+            "is_primary_key": true
+          }
+        ],
+        "is_partitioned": false,
+        "schema": "public",
+        "spcname": "pg_default"
+      },
+      "store_object_id": true
+    },
+    {
+      "type": "create",
+      "name": "Create Second Table For Publication Except",
+      "endpoint": "NODE-table.obj",
+      "sql_endpoint": "NODE-table.sql_id",
+      "data": {
+        "name": "test_table_pub_except_2",
+        "columns": [
+          {
+            "name": "id",
+            "cltype": "integer",
+            "is_primary_key": true
+          }
+        ],
+        "is_partitioned": false,
+        "schema": "public",
+        "spcname": "pg_default"
+      },
+      "store_object_id": true
+    },
+    {
+      "type": "create",
+      "name": "Create Publication for all tables except one table and all sequences",
+      "endpoint": "NODE-publication.obj",
+      "sql_endpoint": "NODE-publication.sql_id",
+      "msql_endpoint": "NODE-publication.msql",
+      "data": {
+        "name": "test_publication_except",
+        "evnt_insert": true,
+        "evnt_update": true,
+        "evnt_delete": true,
+        "evnt_truncate": true,
+        "pubowner": "<OWNER>",
+        "publish_via_partition_root": false,
+        "all_table": true,
+        "all_sequences": true,
+        "except_tables": [
+          "public.test_table_pub_except_1"
+        ],
+        "only_table": false,
+        "pubtable": "",
+        "pubschema": ""
+      },
+      "expected_sql_file": "create_publication_except_sequences.sql",
+      "expected_msql_file": "create_publication_except_sequences_msql.sql"
+    },
+    {
+      "type": "alter",
+      "name": "Alter Publication to except two tables",
+      "endpoint": "NODE-publication.obj_id",
+      "sql_endpoint": "NODE-publication.sql_id",
+      "msql_endpoint": "NODE-publication.msql_id",
+      "data": {
+        "except_tables": [
+          "public.test_table_pub_except_1",
+          "public.test_table_pub_except_2"
+        ]
+      },
+      "expected_sql_file": "alter_publication_except_two_tables.sql",
+      "expected_msql_file": "alter_publication_except_two_tables_msql.sql"
+    },
+    {
+      "type": "alter",
+      "name": "Alter Publication to clear the except list",
+      "endpoint": "NODE-publication.obj_id",
+      "sql_endpoint": "NODE-publication.sql_id",
+      "msql_endpoint": "NODE-publication.msql_id",
+      "data": {
+        "except_tables": []
+      },
+      "expected_sql_file": "alter_publication_except_none.sql",
+      "expected_msql_file": "alter_publication_except_none_msql.sql"
+    },
+    {
+      "type": "delete",
+      "name": "Drop publication for all tables except",
+      "endpoint": "NODE-publication.delete_id",
+      "data": {
+        "name": "test_publication_except"
+      }
+    },
+    {
+      "type": "create",
+      "name": "Create Publication for all tables except one table",
+      "endpoint": "NODE-publication.obj",
+      "sql_endpoint": "NODE-publication.sql_id",
+      "msql_endpoint": "NODE-publication.msql",
+      "data": {
+        "name": "test_publication_except_only",
+        "evnt_insert": true,
+        "evnt_update": true,
+        "evnt_delete": true,
+        "evnt_truncate": true,
+        "pubowner": "<OWNER>",
+        "publish_via_partition_root": false,
+        "all_table": true,
+        "all_sequences": false,
+        "except_tables": [
+          "public.test_table_pub_except_2"
+        ],
+        "only_table": false,
+        "pubtable": "",
+        "pubschema": ""
+      },
+      "expected_sql_file": "create_publication_except.sql",
+      "expected_msql_file": "create_publication_except_msql.sql"
+    },
+    {
+      "type": "alter",
+      "name": "Alter Publication without sequences to clear the except list",
+      "endpoint": "NODE-publication.obj_id",
+      "sql_endpoint": "NODE-publication.sql_id",
+      "msql_endpoint": "NODE-publication.msql_id",
+      "data": {
+        "except_tables": []
+      },
+      "expected_sql_file": "alter_publication_except_none_no_sequences.sql",
+      "expected_msql_file": "alter_publication_except_none_no_sequences_msql.sql"
+    },
+    {
+      "type": "delete",
+      "name": "Drop publication for all tables except one table",
+      "endpoint": "NODE-publication.delete_id",
+      "data": {
+        "name": "test_publication_except_only"
+      }
+    },
+    {
+      "type": "create",
+      "name": "Create Publication for all sequences",
+      "endpoint": "NODE-publication.obj",
+      "sql_endpoint": "NODE-publication.sql_id",
+      "msql_endpoint": "NODE-publication.msql",
+      "data": {
+        "name": "test_publication_sequences",
+        "evnt_insert": true,
+        "evnt_update": true,
+        "evnt_delete": true,
+        "evnt_truncate": true,
+        "pubowner": "<OWNER>",
+        "publish_via_partition_root": false,
+        "all_table": false,
+        "all_sequences": true,
+        "only_table": false,
+        "pubtable": "",
+        "pubschema": ""
+      },
+      "expected_sql_file": "create_publication_sequences.sql",
+      "expected_msql_file": "create_publication_sequences_msql.sql"
+    },
+    {
+      "type": "delete",
+      "name": "Drop publication for all sequences",
+      "endpoint": "NODE-publication.delete_id",
+      "data": {
+        "name": "test_publication_sequences"
+      }
+    }
+  ]
+}
