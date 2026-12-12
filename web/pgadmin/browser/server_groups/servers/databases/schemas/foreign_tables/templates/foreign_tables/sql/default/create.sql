@@ -4,6 +4,18 @@
 {% set is_columns = [] %}
 {% if data %}
 CREATE FOREIGN TABLE{% if add_not_exists_clause %} IF NOT EXISTS{% endif %} {{ conn|qtIdent(data.basensp, data.name) }}(
+{### LIKE is accepted from PostgreSQL 18; get_sql() only sets like_relation on such servers. ###}
+{% if data.like_relation %}
+{% set ns = namespace(has_local_cols=false) %}
+{% for c in data.columns or [] %}{% if (not c.inheritedfrom or c.inheritedfrom =='' or  c.inheritedfrom == None or  c.inheritedfrom == 'None' ) %}{% set ns.has_local_cols = true %}{% endif %}{% endfor %}
+    LIKE {{ data.like_relation }}{% if data.like_comments %}
+ INCLUDING COMMENTS{% endif %}{% if data.like_constraints %}
+ INCLUDING CONSTRAINTS{% endif %}{% if data.like_default_value %}
+ INCLUDING DEFAULTS{% endif %}{% if data.like_generated %}
+ INCLUDING GENERATED{% endif %}{% if data.like_statistics %}
+ INCLUDING STATISTICS{% endif %}{% if ns.has_local_cols %},{% endif %}
+
+{% endif %}
 {% if data.columns %}
 {% for c in data.columns %}
 {% if (not c.inheritedfrom or c.inheritedfrom =='' or  c.inheritedfrom == None or  c.inheritedfrom == 'None' ) %}

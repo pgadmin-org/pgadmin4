@@ -9,7 +9,7 @@
 
 
 import BaseUISchema from 'sources/SchemaView/base_schema.ui';
-import ForeignTableSchema, { ColumnSchema, CheckConstraintSchema } from '../../../pgadmin/browser/server_groups/servers/databases/schemas/foreign_tables/static/js/foreign_table.ui';
+import ForeignTableSchema, { ColumnSchema, CheckConstraintSchema, ForeignTableLikeSchema } from '../../../pgadmin/browser/server_groups/servers/databases/schemas/foreign_tables/static/js/foreign_table.ui';
 import {genericBeforeEach, getCreateView, getEditView, getPropertiesView} from '../genericFunctions';
 
 class MockSchema extends BaseUISchema {
@@ -172,6 +172,31 @@ describe('ForeignTableSchema', ()=>{
 
 });
 
+
+describe('ForeignTableLikeSchema', ()=>{
+  let likeObj = new ForeignTableLikeSchema([]);
+
+  it('offers only the like_options CREATE FOREIGN TABLE accepts', ()=>{
+    expect(likeObj.fields.map((f)=>f.id)).toEqual([
+      'like_relation', 'like_comments', 'like_constraints',
+      'like_default_value', 'like_generated', 'like_statistics',
+    ]);
+    likeObj.fields.forEach((f)=>expect(f.min_version).toBe(180000));
+  });
+
+  it('disables and resets the options without a relation', ()=>{
+    expect(likeObj.isRelationDisable({like_relation: null})).toBe(true);
+    expect(likeObj.isRelationDisable({like_relation: 1234})).toBe(false);
+    expect(likeObj.resetVals({like_relation: null, like_comments: true})).toEqual({
+      like_comments: false,
+      like_constraints: false,
+      like_default_value: false,
+      like_generated: false,
+      like_statistics: false,
+    });
+    expect(likeObj.resetVals({like_relation: 1234})).toBeUndefined();
+  });
+});
 
 describe('ForeignTableColumnSchema', ()=>{
 

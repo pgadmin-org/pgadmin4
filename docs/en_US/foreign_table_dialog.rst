@@ -43,6 +43,23 @@ Use the fields in the *Definition* tab to define the external data source:
 * Use the drop-down listbox next to *Inherits* to specify a parent table. The
   foreign table will inherit all of its columns. This field is optional.
 
+On PostgreSQL 18 and above, use the fields in the **Like** box, shown only
+whilst creating a foreign table, to copy the column names, data types and
+not-null constraints of an existing table, view, materialized view or foreign
+table; later changes to that relation are not applied to the new foreign table.
+
+* Use the drop-down listbox next to *Relation* to select the relation to copy.
+* Move the switch next to *With comments?* to the *Yes* position to copy
+  comments.
+* Move the switch next to *With constraints?* to the *Yes* position to copy
+  check constraints.
+* Move the switch next to *With default values?* to the *Yes* position to copy
+  default values.
+* Move the switch next to *With generated?* to the *Yes* position to copy
+  generation expressions.
+* Move the switch next to *With statistics?* to the *Yes* position to copy
+  extended statistics.
+
 Click the *Columns* tab to continue.
 
 .. image:: images/foreign_table_columns.png
