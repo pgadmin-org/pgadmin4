@@ -1490,6 +1490,11 @@ def set_clear_breakpoint(trans_id, line_no, set_type):
 
     query_type = ''
 
+    if not conn.connected():
+        return make_json_response(
+            data={'status': False, 'result': SERVER_CONNECTION_CLOSED}
+        )
+
     # We need to find out function OID before sending the foid to set the
     # breakpoint because it may possible that debugging function has multi
     # level function for debugging so we need to save the debug level to
@@ -1519,34 +1524,29 @@ def set_clear_breakpoint(trans_id, line_no, set_type):
         )
     foid = rows[frame_id]['func']
 
-    # Check the result of the stack before setting the breakpoint
-    if conn.connected():
-        if set_type == 1:
-            query_type = 'set_breakpoint'
-        else:
-            query_type = 'clear_breakpoint'
+    if set_type == 1:
+        query_type = 'set_breakpoint'
+    else:
+        query_type = 'clear_breakpoint'
 
-        sql = render_template(
-            "/".join([template_path, query_type + ".sql"]),
-            session_id=de_inst.debugger_data['session_id'],
-            foid=foid, line_number=line_no
+    sql = render_template(
+        "/".join([template_path, query_type + ".sql"]),
+        session_id=de_inst.debugger_data['session_id'],
+        foid=foid, line_number=line_no
+    )
+
+    status, result = execute_dict_search_path(
+        conn, sql, de_inst.debugger_data['search_path'])
+
+    if not status:
+        return internal_server_error(errormsg=result)
+
+    if result == BUSY:
+        return make_json_response(
+            data={'status': 'Busy', 'result': []}
         )
 
-        status, result = execute_dict_search_path(
-            conn, sql, de_inst.debugger_data['search_path'])
-
-        if not status:
-            return internal_server_error(errormsg=result)
-
-        if result == BUSY:
-            return make_json_response(
-                data={'status': 'Busy', 'result': []}
-            )
-
-        result = result['rows']
-    else:
-        status = False
-        result = SERVER_CONNECTION_CLOSED
+    result = result['rows']
 
     return make_json_response(
         data={'status': status, 'result': result}
@@ -1678,6 +1678,9 @@ def deposit_parameter_value(trans_id):
     else:
         template_path = DEBUGGER_SQL_V3_PATH
 
+    status = False
+    result = gettext('No value was supplied.')
+
     if conn.connected():
         # get the data sent through post from client
         data = json.loads(request.data)
@@ -1780,8 +1783,9 @@ def select_frame(trans_id, frame_id):
         if not status:
             return internal_server_error(errormsg=result)
     else:
-        status = False
-        result = SERVER_CONNECTION_CLOSED
+        return make_json_response(
+            data={'status': False, 'result': SERVER_CONNECTION_CLOSED}
+        )
 
     return make_json_response(
         data={'status': status, 'result': result['rows']}
