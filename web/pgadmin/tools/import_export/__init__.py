@@ -278,10 +278,19 @@ def _save_import_export_settings(settings):
 # Whitelisted values for fields raw-interpolated into the \copy
 # template. Defined at module level to avoid rebuilding per request.
 _VALID_FORMATS = frozenset({'csv', 'text', 'binary'})
-_VALID_ON_ERROR = frozenset({'stop', 'ignore'})
-_VALID_LOG_VERBOSITY = frozenset({'default', 'verbose'})
+_VALID_ON_ERROR = frozenset({'stop', 'ignore', 'set_null'})
+_VALID_LOG_VERBOSITY = frozenset({'default', 'verbose', 'silent'})
+# The first server version accepting each of these values. They are
+# checked only where cmd.sql would use them, so a value saved from an
+# earlier import does not make an export, say, fail.
+_MIN_VERSION_ON_ERROR = {'set_null': 190000}
+_MIN_VERSION_LOG_VERBOSITY = {'silent': 180000}
 # REJECT_LIMIT takes a positive bigint.
 _MAX_REJECT_LIMIT = 9223372036854775807
+# HEADER takes a non-negative integer (an int32) on PostgreSQL 19 and
+# above; header_lines is only sent with the Header switch on, so 0 is
+# not accepted.
+_MAX_HEADER_LINES = 2147483647
 
 
 def _copy_filename_literal(filename):
@@ -621,7 +630,7 @@ def update_data_for_import_export(data):
     """
     keys_not_required_with_query = ['on_error', 'log_verbosity',
                                     'reject_limit', 'freeze',
-                                    'default_string']
+                                    'default_string', 'header_lines']
     if data.get('is_query_export') is True:
         for k in keys_not_required_with_query:
             data.pop(k, None)
@@ -718,6 +727,14 @@ def create_import_export_job(sid):
         return bad_request(errormsg=_('Invalid format specified.'))
     data['format'] = fmt.lower()
 
+    # ON_ERROR and LOG_VERBOSITY are only used on PostgreSQL 17 and above,
+    # by a COPY FROM in text or csv format, and LOG_VERBOSITY only with
+    # ON_ERROR ignore or set_null.
+    uses_on_error = manager.version >= 170000 and \
+        bool(data.get('is_import')) and \
+        data.get('is_query_export') is not True and \
+        data['format'] in ('csv', 'text')
+
     if 'on_error' in data:
         val = data['on_error']
         if not isinstance(val, str):
@@ -729,6 +746,14 @@ def create_import_export_job(sid):
                 errormsg=_('Invalid on_error value.')
             )
         data['on_error'] = val.lower()
+        if uses_on_error and manager.version < \
+                _MIN_VERSION_ON_ERROR.get(data['on_error'], 0):
+            return bad_request(
+                errormsg=_('On Error {0} requires PostgreSQL {1} or '
+                           'later.').format(
+                    data['on_error'],
+                    _MIN_VERSION_ON_ERROR[data['on_error']] // 10000)
+            )
 
     if 'log_verbosity' in data:
         val = data['log_verbosity']
@@ -741,6 +766,17 @@ def create_import_export_job(sid):
                 errormsg=_('Invalid log_verbosity value.')
             )
         data['log_verbosity'] = val.lower()
+        if uses_on_error and \
+                data.get('on_error') in ('ignore', 'set_null') and \
+                manager.version < \
+                _MIN_VERSION_LOG_VERBOSITY.get(data['log_verbosity'], 0):
+            return bad_request(
+                errormsg=_('Log Verbosity {0} requires PostgreSQL {1} or '
+                           'later.').format(
+                    data['log_verbosity'],
+                    _MIN_VERSION_LOG_VERBOSITY[data['log_verbosity']] //
+                    10000)
+            )
 
     # REJECT_LIMIT is interpolated raw as well, so accept only a positive
     # integer (sent as a number, or as a string of digits). An empty value
@@ -761,6 +797,24 @@ def create_import_export_job(sid):
                 errormsg=_('Reject limit must be a positive integer.')
             )
         data['reject_limit'] = val
+
+    # HEADER <integer> is interpolated raw too, so the number of header
+    # lines to skip on import must be a positive integer. An empty value
+    # means the default of one line, so plain HEADER is used.
+    val = data.get('header_lines')
+    if val is None or val == '':
+        data.pop('header_lines', None)
+    else:
+        if isinstance(val, str) and val.isascii() and val.isdigit():
+            digits = val.lstrip('0') or '0'
+            if len(digits) <= len(str(_MAX_HEADER_LINES)):
+                val = int(digits)
+        if isinstance(val, bool) or not isinstance(val, int) or \
+                not 0 < val <= _MAX_HEADER_LINES:
+            return bad_request(
+                errormsg=_('Header lines must be a positive integer.')
+            )
+        data['header_lines'] = val
 
     # A schema, table or column name is interpolated into psql's \copy
     # command via qtIdent(), which does not escape a backslash; reject one
