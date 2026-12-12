@@ -97,9 +97,11 @@ class TestReconnectDoesNotBlockOtherServers(
 
         def slow_reconnect():
             # Stands in for connect() waiting for the connection timeout
-            # of a server that cannot be reached.
+            # of a server that cannot be reached. It waits, untimed, for
+            # the finally below, so it cannot finish (and, with a global
+            # lock, let the other request through) before the assertions.
             reconnecting.set()
-            give_up.wait(DEADLINE)
+            give_up.wait()
 
         unreachable._restore_connections = slow_reconnect
         other._restore_connections = MagicMock()
@@ -136,11 +138,6 @@ class TestReconnectDoesNotBlockOtherServers(
                 self.assertFalse(second.is_alive(),
                                  'the request for the other server waited '
                                  'for the reconnect')
-                # Otherwise the second request may only have returned
-                # because the reconnect gave up after DEADLINE.
-                self.assertTrue(first.is_alive(),
-                                'the reconnect finished before the request '
-                                'for the other server returned')
                 self.assertIs(results[2], other)
                 other._restore_connections.assert_called_once_with()
             finally:
