@@ -125,15 +125,18 @@ maintenance:
 * Click *REPACK* to rewrite the selected table into a new file without dead
   space, optionally reordering the rows by an index. When a database is
   selected, every table and materialized view in it on which you have the
-  MAINTAIN privilege is repacked. REPACK replaces *VACUUM FULL* and *CLUSTER*,
-  and is available from v19 onwards.
+  MAINTAIN privilege is repacked, or, with *USING INDEX*, only those with a
+  clustering index. REPACK is available from v19 onwards as an alternative to
+  *VACUUM FULL* and *CLUSTER*, which remain available.
 
    * Move the *ANALYZE* switch to the *Yes* position to analyze the table once
      it has been repacked.
 
    * Move the *CONCURRENTLY* switch to the *Yes* position to repack the table
-     while allowing reads and writes on it; these are blocked only briefly,
-     when the old and new files are swapped at the end.
+     while allowing reads and writes on it for most of the operation. An
+     exclusive lock is still taken at the end to swap the old and new files;
+     it is typically held only briefly, but acquiring it can be delayed by
+     long-running transactions, and other sessions queue behind it.
 
    * Move the *USING INDEX* switch to the *Yes* position to reorder the rows by
      the index each table has been marked to cluster on. When an index is
