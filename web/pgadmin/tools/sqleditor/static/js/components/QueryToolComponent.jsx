@@ -721,15 +721,13 @@ export default function QueryToolComponent({params, pgWindow, pgAdmin, selectedN
   };
 
   useEffect(()=>{
-    const fileDone = (fileName, success=true)=>{
+    const fileDone = (fileName, success, isDirty = false)=>{
       if(success) {
         setQtStatePartial({
           current_file: fileName
         });
-        isDirtyRef.current = false;
+        isDirtyRef.current = isDirty;
         setPanelTitle(qtPanelDocker, qtPanelId, fileName, {...qtState, current_file: fileName}, isDirtyRef.current);
-
-        if(isSaveToolDataEnabled('sqleditor'))eventBus.current.fireEvent(QUERY_TOOL_EVENTS.TRIGGER_SAVE_QUERY_TOOL_DATA);
       }
       eventBus.current.fireEvent(QUERY_TOOL_EVENTS.EDITOR_LAST_FOCUS);
     };
@@ -775,7 +773,12 @@ export default function QueryToolComponent({params, pgWindow, pgAdmin, selectedN
           );
         }
       }],
-      [QUERY_TOOL_EVENTS.LOAD_FILE_DONE, fileDone],
+      [QUERY_TOOL_EVENTS.LOAD_FILE_DONE, (fileName, success = true)=>{
+        fileDone(fileName, success);
+        if (success && isSaveToolDataEnabled('sqleditor')) {
+          eventBus.current.fireEvent(QUERY_TOOL_EVENTS.TRIGGER_SAVE_QUERY_TOOL_DATA);
+        }
+      }],
       [QUERY_TOOL_EVENTS.SAVE_FILE_DONE, fileDone],
       [QUERY_TOOL_EVENTS.QUERY_CHANGED, (isDirty)=>{
         if(isDirtyRef.current === isDirty) return;

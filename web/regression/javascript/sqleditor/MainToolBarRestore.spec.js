@@ -128,6 +128,31 @@ describe('MainToolBar toolbar options restore', () => {
     jest.clearAllMocks();
   });
 
+  it('keeps Save enabled when newer edits remain or the save fails', async () => {
+    const {container} = renderToolBar(true);
+    const saveButton = () => container.querySelector('button[data-label="Save File"]');
+
+    await act(async () => {
+      eventBus.fireEvent(QUERY_TOOL_EVENTS.QUERY_CHANGED, true);
+    });
+    expect(saveButton()).toBeEnabled();
+
+    await act(async () => {
+      eventBus.fireEvent(QUERY_TOOL_EVENTS.SAVE_FILE_DONE, '/tmp/query.sql', true, true);
+    });
+    expect(saveButton()).toBeEnabled();
+
+    await act(async () => {
+      eventBus.fireEvent(QUERY_TOOL_EVENTS.SAVE_FILE_DONE, null, false);
+    });
+    expect(saveButton()).toBeEnabled();
+
+    await act(async () => {
+      eventBus.fireEvent(QUERY_TOOL_EVENTS.SAVE_FILE_DONE, '/tmp/query.sql', true, false);
+    });
+    expect(saveButton()).toBeDisabled();
+  });
+
   it('publishes the current options for saving with the tab state', async () => {
     renderToolBar(true);
     await waitFor(() => {
