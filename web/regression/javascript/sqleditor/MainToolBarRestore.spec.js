@@ -85,11 +85,11 @@ describe('MainToolBar toolbar options restore', () => {
   let eventBus, queryToolCtx;
   const ThemedMainToolBar = withTheme(MainToolBar);
 
-  const renderToolBar = (connected, isQueryTool=true, connectionStatus=null) => {
+  const renderToolBar = (connected, isQueryTool=true, connectionStatus=null, serverVersion=null) => {
     const containerRef = React.createRef();
     const ui = (conn) => (
       <QueryToolContext.Provider value={queryToolCtx}>
-        <QueryToolConnectionContext.Provider value={{connected: conn, obtainingConn: false, connectionStatus}}>
+        <QueryToolConnectionContext.Provider value={{connected: conn, obtainingConn: false, connectionStatus, serverVersion}}>
           <QueryToolEventsContext.Provider value={eventBus}>
             <div ref={containerRef}>
               <ThemedMainToolBar containerRef={containerRef} onFilterClick={()=>{/* noop */}}
@@ -135,6 +135,38 @@ describe('MainToolBar toolbar options restore', () => {
         auto_commit: true, open_in_new_tab: false,
       }));
     });
+  });
+
+  it('sends I/O only for Explain Analyze and only when selected', async () => {
+    const triggered = jest.fn();
+    eventBus.registerListener(QUERY_TOOL_EVENTS.TRIGGER_EXECUTION, triggered);
+    const {getByRole, findByText} = renderToolBar(true, true, null, 190000);
+
+    fireDomEvent.click(getByRole('button', {name: 'Explain Analyze'}));
+    await waitFor(() => {
+      expect(triggered).toHaveBeenLastCalledWith(expect.objectContaining({analyze: true, io: false}));
+    });
+
+    fireDomEvent.click(getByRole('button', {name: 'Explain Settings'}));
+    fireDomEvent.click(await findByText('I/O'));
+
+    fireDomEvent.click(getByRole('button', {name: 'Explain'}));
+    await waitFor(() => {
+      expect(triggered).toHaveBeenLastCalledWith(expect.objectContaining({analyze: false, io: false}));
+    });
+
+    fireDomEvent.click(getByRole('button', {name: 'Explain Analyze'}));
+    await waitFor(() => {
+      expect(triggered).toHaveBeenLastCalledWith(expect.objectContaining({analyze: true, io: true}));
+    });
+  });
+
+  it('does not offer I/O on PostgreSQL 18', async () => {
+    const {getByRole, findByText, queryByText} = renderToolBar(true, true, null, 180000);
+    fireDomEvent.click(getByRole('button', {name: 'Explain Settings'}));
+
+    await findByText('Memory');
+    expect(queryByText('I/O')).not.toBeInTheDocument();
   });
 
   it('restores saved options and applies changed execute options once connected', async () => {

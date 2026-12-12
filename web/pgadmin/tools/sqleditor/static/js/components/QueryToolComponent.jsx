@@ -180,6 +180,7 @@ export default function QueryToolComponent({params, pgWindow, pgAdmin, selectedN
     connected_once: false,
     connection_status: null,
     connection_status_msg: '',
+    serverVersion: null,
     server_cursor: preferencesStore.getPreferencesForModule('sqleditor').server_cursor === true,
     params: {
       ...params,
@@ -453,10 +454,11 @@ export default function QueryToolComponent({params, pgWindow, pgAdmin, selectedN
       dbname: selectedConn.database_name
     };
     api.post(baseUrl, getInitialiseRequestData(qtState.params, requestParams, toolbarOptionsRef.current))
-      .then(()=>{
+      .then(({data})=>{
         setQtStatePartial({
           connected: true,
           connected_once: true,
+          serverVersion: data?.data?.serverVersion ?? null,
           obtaining_conn: false,
         });
         //this condition works if user is in View/Edit Data or user does not saved server or tunnel password and disconnected the server and executing the query
@@ -895,6 +897,7 @@ export default function QueryToolComponent({params, pgWindow, pgAdmin, selectedN
                 bgcolor: connectionData.bgcolor,
               },
               connected: Boolean(respData.data.trans_id),
+              serverVersion: respData.data.serverVersion ?? null,
               obtaining_conn: false,
             };
           });
@@ -1148,6 +1151,7 @@ export default function QueryToolComponent({params, pgWindow, pgAdmin, selectedN
     connected: qtState.connected,
     obtainingConn: qtState.obtaining_conn,
     connectionStatus: qtState.connection_status,
+    serverVersion: qtState.serverVersion,
   }), [qtState]);
 
   /* Push only those things in context which do not change frequently */
