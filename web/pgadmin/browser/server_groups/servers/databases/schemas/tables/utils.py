@@ -2579,28 +2579,12 @@ class BaseTableView(PGChildNodeView, BasePartitionTable, VacuumSettings):
                     res['toast_autovacuum_enabled']]
             # Enable custom autovaccum only if one of the options is set
             # or autovacuum is set
-            res['autovacuum_custom'] = any([
-                res['autovacuum_vacuum_threshold'],
-                res['autovacuum_vacuum_scale_factor'],
-                res['autovacuum_analyze_threshold'],
-                res['autovacuum_analyze_scale_factor'],
-                res['autovacuum_vacuum_cost_delay'],
-                res['autovacuum_vacuum_cost_limit'],
-                res['autovacuum_freeze_min_age'],
-                res['autovacuum_freeze_max_age'],
-                res['autovacuum_freeze_table_age']]) or \
+            res['autovacuum_custom'] = \
+                self.has_custom_vacuum_settings(res, 'table') or \
                 res['autovacuum_enabled'] in ('t', 'f')
 
-            res['toast_autovacuum'] = any([
-                res['toast_autovacuum_vacuum_threshold'],
-                res['toast_autovacuum_vacuum_scale_factor'],
-                res['toast_autovacuum_analyze_threshold'],
-                res['toast_autovacuum_analyze_scale_factor'],
-                res['toast_autovacuum_vacuum_cost_delay'],
-                res['toast_autovacuum_vacuum_cost_limit'],
-                res['toast_autovacuum_freeze_min_age'],
-                res['toast_autovacuum_freeze_max_age'],
-                res['toast_autovacuum_freeze_table_age']]) or \
+            res['toast_autovacuum'] = \
+                self.has_custom_vacuum_settings(res, 'toast') or \
                 res['toast_autovacuum_enabled'] in ('t', 'f')
 
     def get_access_methods(self):
