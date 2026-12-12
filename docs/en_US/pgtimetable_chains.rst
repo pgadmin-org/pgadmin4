@@ -14,8 +14,8 @@ A task may be a series of *SQL* statements, a *BUILTIN* pg_timetable command (su
 or an operating system *PROGRAM* program/batch/shell script.
 
 Switches on the *pgTimeTable Chain* dialog (accessed
-through the *Properties* context menu) allow you to modify a chain or disable the whole chain,
-as well as modify tasks within the chain.
+through the *Properties* context menu) allow you to modify a chain, disable the whole chain,
+and, when supported by your pg_timetable schema, disable individual tasks within the chain.
 
 When you highlight the name of a defined chain in the pgAdmin tree control, the
 *Properties* tab of the main pgAdmin window will display details about the chain,
@@ -167,6 +167,10 @@ order.
 Use the fields on the *General* tab to define the task:
 
 * Provide a name for the task in the *Name* field.
+* When the ``timetable.task.live`` column exists, move the *Enabled?* switch
+  to *Yes* to allow the task to run, or *No* to disable it.  Disabled tasks
+  are shown with a grey task icon in the tree.  This switch is hidden when
+  the column is not available in your pg_timetable schema.
 * Use the *Order* field to specify the execution order of the task within the
   chain.  Tasks are executed in ascending order by this value.
 * Use the *Kind* drop-down to select the type of task:

@@ -29,6 +29,7 @@ export default class PgtChainSchema extends BaseUISchema {
     });
 
     this.fieldOptions = {
+      has_task_live: false,
       ...fieldOptions,
     };
     this.getPgtChainTaskSchema = getPgtChainTaskSchema;
@@ -104,10 +105,13 @@ export default class PgtChainSchema extends BaseUISchema {
       },{
         id: 'ctasks', label: '', group: gettext('Tasks'),
         type: 'collection', mode: ['edit', 'create'],
-        schema: this.getPgtChainTaskSchema(),
+        schema: this.getPgtChainTaskSchema({
+          has_task_live: this.fieldOptions.has_task_live,
+        }),
         canEdit: true, canAdd: true, canDelete: true,
         columns: [
-          'task_order',  'task_name', 'kind', 'ignore_error',
+          'task_order', 'task_name', 'kind', 'ignore_error',
+          ...(this.fieldOptions.has_task_live ? ['live'] : []),
         ],
         depChange: (state, source, topState, actionObj) => {
           if (actionObj.type === SCHEMA_STATE_ACTIONS.ADD_ROW && state?.ctasks) {
