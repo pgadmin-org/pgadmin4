@@ -294,6 +294,7 @@ export class ColumnSchema extends BaseUISchema {
       inheritedid: undefined,
       coloptions: [],
       colconstype: 'n',
+      attgenerated: undefined,
     });
 
     this.getPrivilegeRoleSchema = getPrivilegeRoleSchema;
@@ -577,6 +578,32 @@ export class ColumnSchema extends BaseUISchema {
         visible: this.isTypeGenerated,
         readonly: function(state) {
           return !this.isNew(state);
+        },
+      },
+      {
+        // PostgreSQL 18 added virtual generated columns and made VIRTUAL the
+        // default. Follow that for a new generated column, but use STORED,
+        // the only kind older versions support, below 18.
+        id: 'attgenerated',
+        label: gettext('Kind'),
+        type: 'select',
+        mode: ['properties', 'create', 'edit'],
+        group: gettext('Constraints'),
+        controlProps: {allowClear: false},
+        options: [
+          {label: gettext('STORED'), value: 's'},
+          {label: gettext('VIRTUAL'), value: 'v'},
+        ],
+        min_version: 180000,
+        deps: ['colconstype'],
+        visible: this.isTypeGenerated,
+        readonly: function(state) {
+          return !this.isNew(state);
+        },
+        depChange: (state)=>{
+          if (obj.isNew(state) && state.colconstype == 'g' && !state.attgenerated) {
+            return {attgenerated: obj.getServerVersion() >= 180000 ? 'v' : 's'};
+          }
         },
       },
       {

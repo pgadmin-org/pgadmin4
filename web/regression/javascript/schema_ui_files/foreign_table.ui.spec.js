@@ -208,6 +208,31 @@ describe('ForeignTableColumnSchema', ()=>{
     await getEditView(schemaObj, getInitData);
   });
 
+  it('attgenerated', ()=>{
+    let field = _.find(schemaObj.fields, (f)=>f.id=='attgenerated');
+    expect(field.min_version).toBe(180000);
+    expect(field.options.map((o)=>o.value)).toEqual(['s', 'v']);
+    // The schema's server is 9.4, so a new generated column is STORED.
+    expect(field.depChange({colconstype: 'g'})).toEqual({attgenerated: 's'});
+    expect(field.depChange({attnum: 2, colconstype: 'g'})).toBeUndefined();
+    expect(field.visible.call(schemaObj, {colconstype: 'g'})).toBe(true);
+    expect(field.visible.call(schemaObj, {colconstype: 'n'})).toBe(false);
+    expect(field.readonly.call(schemaObj, {attnum: undefined, colconstype: 'g'})).toBe(false);
+    expect(field.readonly.call(schemaObj, {attnum: 2, colconstype: 'g', attgenerated: 'v'})).toBe(true);
+  });
+
+  it('attgenerated defaults to VIRTUAL on PostgreSQL 18', ()=>{
+    let pg18Obj = new ColumnSchema(
+      {},
+      ()=>new MockSchema(),
+      {schema: {}, server: {user: {name:'postgres', id:0}, server_type: 'pg', version: 180000}, table: {}},
+      [],
+      ()=>[],
+    );
+    let field = _.find(pg18Obj.fields, (f)=>f.id=='attgenerated');
+    expect(field.depChange({colconstype: 'g'})).toEqual({attgenerated: 'v'});
+  });
+
   it('column editable', ()=>{
     let state = {};
     let editable = _.find(schemaObj.fields, (f)=>f.id=='name').editable;
