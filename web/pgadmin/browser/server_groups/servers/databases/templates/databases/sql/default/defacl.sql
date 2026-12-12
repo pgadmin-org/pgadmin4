@@ -5,6 +5,7 @@
     WHEN 'S' THEN 'defseqacl'
     WHEN 'f' THEN 'deffuncacl'
     WHEN 'T' THEN 'deftypeacl'
+    WHEN 'L' THEN 'deflargeobjectacl'
     END AS deftype,
 	'defaultacls' as acltype,
     COALESCE(gt.rolname, 'PUBLIC') AS grantee, g.rolname AS grantor, pg_catalog.array_agg(a.privilege_type) as privileges, pg_catalog.array_agg(a.is_grantable) as grantable
@@ -44,6 +45,7 @@ SELECT * from (
     WHEN 'S' THEN 'defseqacl'
     WHEN 'f' THEN 'deffuncacl'
     WHEN 'T' THEN 'deftypeacl'
+    WHEN 'L' THEN 'deflargeobjectacl'
     END AS deftype,
    'revoke' as acltype,
     COALESCE(gt.rolname, 'PUBLIC') AS grantee, g.rolname AS grantor, pg_catalog.array_agg(e.privilege_type) as privileges, pg_catalog.array_agg(e.is_grantable) as grantable
@@ -107,6 +109,7 @@ SELECT
     WHEN 'S' THEN 'defseqacl'
     WHEN 'f' THEN 'deffuncacl'
     WHEN 'T' THEN 'deftypeacl'
+    WHEN 'L' THEN 'deflargeobjectacl'
     END AS deftype,
    'grant' as acltype,
     COALESCE(gt.rolname, 'PUBLIC') AS grantee, g.rolname AS grantor, pg_catalog.array_agg(e.privilege_type) as privileges, pg_catalog.array_agg(e.is_grantable) as grantable

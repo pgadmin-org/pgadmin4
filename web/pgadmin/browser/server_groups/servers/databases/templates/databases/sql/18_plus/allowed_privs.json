@@ -1,0 +1,34 @@
+{# List down allowed privileges for PostgreSQL/EPAS 18 and later #}
+{#
+    Format for allowed privileges are:
+    "acl_col": {
+        "type": "name",
+        "acl": [...]
+    }
+#}
+{
+    "datacl": {
+        "type": "DATABASE",
+        "acl": ["c", "C", "T"]
+    },
+    "deftblacl": {
+        "type": "TABLE",
+        "acl": ["a", "r", "w", "d", "D", "x", "t", "m"]
+    },
+    "defseqacl": {
+        "type": "SEQUENCE",
+        "acl": ["U", "r", "w"]
+    },
+    "deffuncacl": {
+        "type": "FUNCTION",
+        "acl": ["X"]
+    },
+    "deftypeacl": {
+        "type": "TYPE",
+        "acl": ["U"]
+    },
+    "deflargeobjectacl": {
+        "type": "LARGE OBJECT",
+        "acl": ["r", "w"]
+    }
+}
