@@ -20,6 +20,7 @@ export default class ForeignDataWrapperSchema extends BaseUISchema {
       comment: undefined,
       fdwvalue: undefined,
       fdwhan: undefined,
+      fdwconn: undefined,
       fdwoption: undefined,
       fdwacl: [],
       ...initValues,
@@ -29,6 +30,7 @@ export default class ForeignDataWrapperSchema extends BaseUISchema {
       role: [],
       fdwhan: [],
       fdwvalue: [],
+      fdwconn: [],
       ...fieldOptions,
     };
   }
@@ -67,6 +69,14 @@ export default class ForeignDataWrapperSchema extends BaseUISchema {
         editable: false, type: 'select', group: gettext('Definition'),
         options: this.fieldOptions.fdwvalue,
         mode: ['edit', 'create', 'properties'],
+      }, {
+        id: 'fdwconn', label: gettext('Connection function'),
+        editable: false, type: 'select', group: gettext('Definition'),
+        options: this.fieldOptions.fdwconn,
+        mode: ['edit', 'create', 'properties'],
+        min_version: 190000,
+        helpMessage: gettext('Function that builds the connection string for a subscription that uses a foreign server of this foreign data wrapper.'),
+        helpMessageMode: ['edit', 'create'],
       }, {
         id: 'fdwoptions', label: gettext('Options'), type: 'collection',
         schema: new OptionsSchema('fdwoption', 'fdwvalue'),

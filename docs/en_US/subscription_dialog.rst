@@ -25,6 +25,7 @@ Click the *Connection* tab to continue.
 
 Use the *Connection* tab to define the connection string to the publisher:
 
+* Use the *Foreign server* field to select a foreign server whose foreign data wrapper has a connection function; the subscription owner needs a user mapping for, and USAGE privilege on, the foreign server. The connection fields below and on the *SSL* tab are then disabled, and the publications cannot be fetched with the refresh button, so type the publication names instead. This option is available only on PostgreSQL 19 and above.
 * Use the *Host name/address* field to provide the valid hostname or ip address of the publication.
 * Use the *Port* field to provide port number to connect at Postgres Server in which publication is residing.
 * Use the *Username* field to provide the name of the user to connect to the publication.
@@ -107,6 +108,10 @@ Use the *With* tab to define some parameters for a subscription:
 * Use the *Password required?* to specify whether connections to the publisher made as a result of this subscription must use password authentication. This setting is ignored when the subscription is owned by a superuser. The default is true. Only superusers can set this value to *false*. This option is available only on PostgreSQL 16 and above.
 * Use the *Origin* to specify whether the subscription will request the publisher to only send changes that don't have an origin or send changes regardless of origin. The default is *any*. This option is available only on PostgreSQL 16 and above.
 * Use the *Failover* to specify whether the replication slots associated with the subscription are enabled to be synced to the standbys so that logical replication can be resumed from the new primary after failover. The default is false. This option is available only on PostgreSQL 17 and above.
+* Use the *Retain dead tuples?* switch to specify whether the information (for example, dead tuples and commit timestamps) needed to detect *update_deleted* conflicts on the subscriber is retained, using a physical replication slot named *pg_conflict_detection* on the subscriber. The default is *false*. This option is available only on PostgreSQL 19 and above.
+* Use the *Max retention duration (ms)* field to specify the maximum time, in milliseconds, for which the information retained by *Retain dead tuples?* is kept. Zero, the default, means the information is kept for as long as it is needed. This option is available only on PostgreSQL 19 and above.
+* The *Retention active?* field shows whether the information is currently being retained; it is shown in the properties only, and is available only on PostgreSQL 19 and above.
+* Use the *WAL receiver timeout* field to override the *wal_receiver_timeout* setting for the apply worker of this subscription, for example *30s*. The default, *-1*, uses the global setting. This option is available only on PostgreSQL 19 and above.
 
 Click the *SQL* tab to continue.
 

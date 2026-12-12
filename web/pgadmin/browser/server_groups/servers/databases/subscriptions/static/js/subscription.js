@@ -6,7 +6,7 @@
 // This software is released under the PostgreSQL Licence
 //
 //////////////////////////////////////////////////////////////
-import { getNodeListByName } from '../../../../../../static/js/node_ajax';
+import { getNodeListByName, getNodeAjaxOptions } from '../../../../../../static/js/node_ajax';
 import SubscriptionSchema from './subscription.ui';
 import getApiInstance from '../../../../../../../static/js/api_instance';
 import _ from 'lodash';
@@ -80,6 +80,7 @@ define('pgadmin.node.subscription', [
         return new SubscriptionSchema(
           {
             role:()=>getNodeListByName('role', treeNodeInfo, itemNodeData),
+            foreignServers:()=>getNodeAjaxOptions('get_foreign_servers', this, treeNodeInfo, itemNodeData, {useCache: false}),
             getPublication: (host, password, port, username, db,
               connectTimeout, passfile, sslmode,
               sslcompression, sslcert, sslkey,

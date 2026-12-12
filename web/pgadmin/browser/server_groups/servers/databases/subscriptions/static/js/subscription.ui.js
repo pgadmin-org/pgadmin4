@@ -8,7 +8,7 @@
 //////////////////////////////////////////////////////////////
 import gettext from 'sources/gettext';
 import BaseUISchema from 'sources/SchemaView/base_schema.ui';
-import { isEmptyString } from 'sources/validators';
+import { emptyValidator, isEmptyString } from 'sources/validators';
 import _ from 'lodash';
 
 function getDefaultStreaming(version) {
@@ -37,6 +37,10 @@ export default class SubscriptionSchema extends BaseUISchema{
       run_as_owner:false,
       origin:'any',
       failover:false,
+      retain_dead_tuples:false,
+      max_retention_duration:0,
+      wal_receiver_timeout:'-1',
+      server: undefined,
       copy_data_after_refresh:false,
       sync:'off',
       refresh_pub: false,
@@ -56,6 +60,7 @@ export default class SubscriptionSchema extends BaseUISchema{
     this.fieldOptions = {
       role: [],
       publicationTable: [],
+      foreignServers: [],
       ...fieldOptions,
     };
     this.node_info = node_info;
@@ -72,6 +77,10 @@ export default class SubscriptionSchema extends BaseUISchema{
     return !this.isNew();
   }
   isSameDB(state){
+    // The host and port fields are not used with a foreign server.
+    if(this.isServer(state)) {
+      return false;
+    }
     let host = state.host,
       port = state.port;
 
@@ -81,7 +90,15 @@ export default class SubscriptionSchema extends BaseUISchema{
     }
     return (host == this.node_info['node_info'].host && port == this.node_info['node_info'].port);
   }
+  isServer(state){
+    return !isEmptyString(state.server);
+  }
   isAllConnectionDataEnter(state){
+    // With a foreign server there are no connection details to enter, and
+    // the publication names have to be typed in.
+    if(this.isServer(state)) {
+      return false;
+    }
     let host = state.host,
       db   = state.db,
       port = state.port,
@@ -103,6 +120,9 @@ export default class SubscriptionSchema extends BaseUISchema{
   isSSL(state) {
     return this.SSL_MODES.indexOf(state.sslmode) == -1;
   }
+  isServerOrSSL(state) {
+    return this.isServer(state) || this.isSSL(state);
+  }
 
   get baseFields() {
     let obj = this;
@@ -123,12 +143,23 @@ export default class SubscriptionSchema extends BaseUISchema{
         return obj.isNew();
       },
     },{
+      id: 'server', label: gettext('Foreign server'), type: 'select',
+      group: gettext('Connection'),
+      options: this.fieldOptions.foreignServers,
+      mode: ['properties', 'edit', 'create'],
+      controlProps: { allowClear: true },
+      min_version: 190000,
+      helpMessage: gettext('Use the connection details of this foreign server, and the user mapping for the subscription owner, instead of the connection settings below. Only foreign servers whose foreign data wrapper has a connection function are listed.'),
+      helpMessageMode: ['edit', 'create'],
+    },{
       id: 'host', label: gettext('Host name/address'), type: 'text', group: gettext('Connection'),
       mode: ['properties', 'edit', 'create'],
+      deps: ['server'], disabled: obj.isServer,
     },
     {
       id: 'port', label: gettext('Port'), type: 'int', group: gettext('Connection'),
       mode: ['properties', 'edit', 'create'], min: 1, max: 65535,
+      deps: ['server'], disabled: obj.isServer,
       depChange: (state)=>{
         if(
           obj.origData.port != state.port && !obj.isNew(state) &&
@@ -143,11 +174,12 @@ export default class SubscriptionSchema extends BaseUISchema{
       }
     },{
       id: 'db', label: gettext('Database'), type: 'text', group: gettext('Connection'),
-      mode: ['properties', 'edit', 'create'], readonly: obj.isConnected, disabled: obj.isShared,
-      noEmpty: true,
+      mode: ['properties', 'edit', 'create'], readonly: obj.isConnected,
+      deps: ['server'], disabled: obj.isServer,
     },{
       id: 'username', label: gettext('Username'), type: 'text', group: gettext('Connection'),
       mode: ['properties', 'edit', 'create'],
+      deps: ['server'], disabled: obj.isServer,
       depChange: (state)=>{
         if(
           obj.origData.username != state.username && !obj.isNew(state) &&
@@ -166,16 +198,18 @@ export default class SubscriptionSchema extends BaseUISchema{
       controlProps: { maxLength: null, autoComplete: 'new-password' },
       group: gettext('Connection'),
       mode: ['create', 'edit'], skipChange: true,
-      deps: ['connect_now'],
+      deps: ['connect_now', 'server'], disabled: obj.isServer,
     },
     {
       id: 'connect_timeout', label: gettext('Connection timeout'), type: 'text',
       mode: ['properties', 'edit', 'create'],
+      deps: ['server'], disabled: obj.isServer,
       group: gettext('Connection'),
     },
     {
       id: 'passfile', label: gettext('Passfile'), type: 'text', group: gettext('Connection'),
       mode: ['properties', 'edit', 'create'],
+      deps: ['server'], disabled: obj.isServer,
     },
     {
       id: 'proppub', label: gettext('Publication'), type: 'text', group: gettext('Connection'),
@@ -184,13 +218,16 @@ export default class SubscriptionSchema extends BaseUISchema{
     {
       id: 'pub', label: gettext('Publication'),
       group: gettext('Connection'), mode: ['create', 'edit'],
-      deps: ['all_table', 'host', 'port', 'username', 'db', 'password'], disabled: obj.isAllConnectionDataEnter,
+      deps: ['all_table', 'host', 'port', 'username', 'db', 'password', 'server'], disabled: obj.isAllConnectionDataEnter,
       helpMessage: gettext('Click the refresh button to get the publications.'),
       helpMessageMode: ['edit', 'create'],
       type: (state)=>{
         return {
           type: 'select-refresh',
           controlProps: { allowClear: true, multiple: true, creatable: true, getOptionsOnRefresh: ()=>{
+            if(obj.isServer(state)) {
+              return Promise.reject(new Error(gettext('Publications cannot be fetched for a subscription that uses a foreign server. Enter the publication names instead.')));
+            }
             return obj.fieldOptions.getPublication(state.host, state.password, state.port, state.username, state.db,
               state.connect_timeout, state.passfile, state.sslmode,
               state.sslcompression, state.sslcert, state.sslkey,
@@ -206,6 +243,7 @@ export default class SubscriptionSchema extends BaseUISchema{
         allowClear: false,
       },
       mode: ['properties', 'edit', 'create'],
+      deps: ['server'], disabled: obj.isServer,
       options: [
         {label: gettext('Allow'), value: 'allow'},
         {label: gettext('Prefer'), value: 'prefer'},
@@ -217,42 +255,42 @@ export default class SubscriptionSchema extends BaseUISchema{
     },{
       id: 'sslcert', label: gettext('Client certificate'), type: 'file',
       group: gettext('SSL'), mode: ['edit', 'create'],
-      disabled: obj.isSSL,
+      disabled: obj.isServerOrSSL,
       controlProps: {
         dialogType: 'select_file', dialogPurpose: 'certificates', supportedTypes: ['*'],
       },
-      deps: ['sslmode'],
+      deps: ['sslmode', 'server'],
     },
     {
       id: 'sslkey', label: gettext('Client certificate key'), type: 'file',
       group: gettext('SSL'), mode: ['edit', 'create'],
-      disabled: obj.isSSL,
+      disabled: obj.isServerOrSSL,
       controlProps: {
         dialogType: 'select_file', dialogPurpose: 'certificates', supportedTypes: ['*'],
       },
-      deps: ['sslmode'],
+      deps: ['sslmode', 'server'],
     },{
       id: 'sslrootcert', label: gettext('Root certificate'), type: 'file',
       group: gettext('SSL'), mode: ['edit', 'create'],
-      disabled: obj.isSSL,
+      disabled: obj.isServerOrSSL,
       controlProps: {
         dialogType: 'select_file', dialogPurpose: 'certificates', supportedTypes: ['*'],
       },
-      deps: ['sslmode'],
+      deps: ['sslmode', 'server'],
     },{
       id: 'sslcrl', label: gettext('Certificate revocation list'), type: 'file',
       group: gettext('SSL'), mode: ['edit', 'create'],
-      disabled: obj.isSSL,
+      disabled: obj.isServerOrSSL,
       controlProps: {
         dialogType: 'select_file', dialogPurpose: 'certificates', supportedTypes: ['*'],
       },
-      deps: ['sslmode'],
+      deps: ['sslmode', 'server'],
     },
     {
       id: 'sslcompression', label: gettext('SSL compression?'), type: 'switch',
       mode: ['edit', 'create'], group: gettext('SSL'),
-      disabled: obj.isSSL,
-      deps: ['sslmode'],
+      disabled: obj.isServerOrSSL,
+      deps: ['sslmode', 'server'],
     },
     {
       id: 'sslcert', label: gettext('Client certificate'), type: 'text',
@@ -315,10 +353,15 @@ export default class SubscriptionSchema extends BaseUISchema{
       type: 'switch', mode: ['create'],
       group: gettext('With'),
       disabled: obj.isSameDB,
-      readonly: obj.isConnect, deps :['connect', 'host', 'port'],
+      readonly: obj.isConnect, deps :['connect', 'host', 'port', 'server'],
       helpMessage: gettext('Specifies whether the command should create the replication slot on the publisher. This field will be disabled and set to false if the subscription connects to the same database. Otherwise, the CREATE SUBSCRIPTION call will hang.'),
       helpMessageMode: ['edit', 'create'],
-      depChange: (state) => {
+      depChange: (state, source) => {
+        // The listener also fires on the field's own change; keep the
+        // user's choice then, so an existing slot can be used.
+        if(_.last(source) === 'create_slot') {
+          return;
+        }
         // Set create_slot to false if same DB, else true
         if(obj.isSameDB(state)) {
           state.create_slot = false;
@@ -486,12 +529,64 @@ export default class SubscriptionSchema extends BaseUISchema{
       helpMessage: gettext('Specifies whether the replication slots associated with the subscription are enabled to be synced to the standbys so that logical replication can be resumed from the new primary after failover.'),
       helpMessageMode: ['edit', 'create'],
     },
+    {
+      id: 'retain_dead_tuples', label: gettext('Retain dead tuples?'),
+      type: 'switch', mode: ['create', 'edit', 'properties'],
+      group: gettext('With'),
+      min_version: 190000,
+      helpMessage: gettext('Specifies whether the information needed to detect update_deleted conflicts, such as dead tuples and commit timestamps, is retained on the subscriber. This can only be changed whilst the subscription is disabled.'),
+      helpMessageMode: ['edit', 'create'],
+    },
+    {
+      id: 'max_retention_duration', label: gettext('Max retention duration (ms)'),
+      type: 'int', mode: ['create', 'edit', 'properties'],
+      group: gettext('With'), min: 0,
+      min_version: 190000,
+      helpMessage: gettext('Maximum time, in milliseconds, for which the information needed to detect update_deleted conflicts is retained, when Retain dead tuples is enabled. 0 means it is retained until it is no longer needed.'),
+      helpMessageMode: ['edit', 'create'],
+    },
+    {
+      id: 'retention_active', label: gettext('Retention active?'),
+      type: 'switch', mode: ['properties'],
+      group: gettext('With'),
+      min_version: 190000,
+    },
+    {
+      id: 'wal_receiver_timeout', label: gettext('WAL receiver timeout'),
+      type: 'text', mode: ['create', 'edit', 'properties'],
+      group: gettext('With'),
+      min_version: 190000,
+      helpMessage: gettext('The wal_receiver_timeout setting for the subscription workers to use, for example 30s. The default of -1 uses the server setting.'),
+      helpMessageMode: ['edit', 'create'],
+    },
     ];
   }
 
   validate(state, setError) {
     let errmsg = null;
-    errmsg = gettext('Either Host name or Address must be specified.');
+    if(this.isServer(state)) {
+      // The foreign server and its user mapping supply the connection.
+      setError('host', null);
+      setError('username', null);
+      setError('port', null);
+      setError('db', null);
+    } else if(this.validateConnection(state, setError)) {
+      return true;
+    }
+
+    if(isEmptyString(state.pub)) {
+      errmsg = gettext('Publication must be specified.');
+      setError('pub', errmsg);
+      return true;
+    } else {
+      setError('pub', null);
+    }
+
+    return false;
+  }
+
+  validateConnection(state, setError) {
+    let errmsg = gettext('Either Host name or Address must be specified.');
     if(isEmptyString(state.host)) {
       setError('host', errmsg);
       return true;
@@ -514,15 +609,9 @@ export default class SubscriptionSchema extends BaseUISchema{
       setError('port', null);
     }
 
-    if(isEmptyString(state.pub)) {
-      errmsg = gettext('Publication must be specified.');
-      setError('pub', errmsg);
-      return true;
-    } else {
-      setError('pub', null);
-    }
-
-    return false;
+    errmsg = emptyValidator(gettext('Database'), state.db);
+    setError('db', errmsg);
+    return Boolean(errmsg);
   }
 
 }
