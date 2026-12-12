@@ -2077,21 +2077,37 @@ class MViewNode(ViewNode, VacuumSettings):
         if 'changed' not in data[vacuum_key]:
             return
 
+        # Previous values, as parsed from the reloptions
+        old_values = {
+            row['name']: row['value']
+            for row in old_data.get(vacuum_key, [])
+            if row.get('value') is not None
+        }
+
         for item in data[vacuum_key]['changed']:
-            old_data_item_key = item['name']
+            old_value = old_values.get(item['name'])
             if vacuum_key == 'vacuum_toast':
-                old_data_item_key = 'toast_' + item['name']
                 item['name'] = 'toast.' + item['name']
 
             if 'value' not in item.keys():
                 continue
             if item['value'] is None:
-                if old_data[old_data_item_key] != item['value']:
+                if old_value is not None:
                     data['vacuum_data']['reset'].append(item)
-            elif old_data[old_data_item_key] is None or \
-                float(old_data[old_data_item_key]) != \
-                    float(item['value']):
+            elif old_value is None or \
+                    MViewNode._vacuum_value_changed(old_value, item['value']):
                 data['vacuum_data']['changed'].append(item)
+
+    @staticmethod
+    def _vacuum_value_changed(old_value, new_value):
+        """
+        Return True if a vacuum setting value differs from the previous one,
+        comparing numerically where both are numbers.
+        """
+        try:
+            return float(old_value) != float(new_value)
+        except (TypeError, ValueError):
+            return str(old_value) != str(new_value)
 
     def _getSQL_existing(self, did, data, vid):
         """
