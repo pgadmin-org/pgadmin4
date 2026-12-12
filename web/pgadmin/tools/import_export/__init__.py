@@ -727,9 +727,11 @@ def create_import_export_job(sid):
         return bad_request(errormsg=_('Invalid format specified.'))
     data['format'] = fmt.lower()
 
-    # ON_ERROR and LOG_VERBOSITY are only used by a COPY FROM in text or
-    # csv format, and LOG_VERBOSITY only with ON_ERROR ignore or set_null.
-    uses_on_error = bool(data.get('is_import')) and \
+    # ON_ERROR and LOG_VERBOSITY are only used on PostgreSQL 17 and above,
+    # by a COPY FROM in text or csv format, and LOG_VERBOSITY only with
+    # ON_ERROR ignore or set_null.
+    uses_on_error = manager.version >= 170000 and \
+        bool(data.get('is_import')) and \
         data.get('is_query_export') is not True and \
         data['format'] in ('csv', 'text')
 

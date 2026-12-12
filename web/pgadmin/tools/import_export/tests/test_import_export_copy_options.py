@@ -149,6 +149,15 @@ class IECopyOptionsUnitTest(BaseTestGenerator):
              expected_cmd_opts=['FROM STDIN'],
              not_expected_cmd_opts=['ON_ERROR', 'LOG_VERBOSITY'],
          )),
+        ('PG 16 ignores saved On Error and Log Verbosity values',
+         dict(
+             version=160000,
+             params=_import_params(on_error='set_null',
+                                   log_verbosity='silent'),
+             expected_status=200,
+             expected_cmd_opts=['FROM STDIN'],
+             not_expected_cmd_opts=['ON_ERROR', 'LOG_VERBOSITY'],
+         )),
         ('PG 17 rejects silent',
          dict(
              version=170000,
