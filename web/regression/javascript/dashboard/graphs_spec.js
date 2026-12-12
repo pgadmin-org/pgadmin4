@@ -14,8 +14,9 @@ import MockAdapter from 'axios-mock-adapter';
  */
 jest.mock('../../../pgadmin/dashboard/static/js/components/ChartContainer', ()=>{
   const React = require('react');
-  const MockChartContainer = ({id, datasets})=>React.createElement(
-    'div', {'data-testid': id}, JSON.stringify(datasets.map((d)=>d.data))
+  const MockChartContainer = ({id, datasets, errorMsg})=>React.createElement(
+    'div', {'data-testid': id},
+    errorMsg ?? JSON.stringify(datasets.map((d)=>d.data))
   );
   return MockChartContainer;
 });
@@ -223,6 +224,53 @@ describe('Graphs.js', ()=>{
         await jest.advanceTimersByTimeAsync(5000);
       });
       expect(graphComp.getByTestId('tps-graph')).toHaveTextContent('[[10,10,0]]');
+    });
+  });
+
+  describe('<Graphs /> polling errors', ()=>{
+    let networkMock;
+    let ThemedGraphs = withTheme(Graphs);
+    let dashboardPref = {
+      session_stats_refresh: 5,
+      tps_stats_refresh: 5,
+      ti_stats_refresh: 5,
+      to_stats_refresh: 5,
+      bio_stats_refresh: 5,
+      show_graphs: true,
+      graph_data_points: true,
+      graph_mouse_track: true,
+      graph_line_border_width: 2
+    };
+
+    beforeEach(()=>{
+      jest.useFakeTimers();
+      networkMock = new MockAdapter(axios);
+    });
+
+    afterEach(()=>{
+      networkMock.restore();
+      jest.useRealTimers();
+    });
+
+    it('replaces an earlier error with the reconnect message on a 428', async ()=>{
+      /* Reconnecting after a socket error failed, then later polls find
+       * the connection closed.
+       */
+      let status = 503;
+      networkMock.onGet(/\/dashboard\/dashboard_stats\//)
+        .reply(()=>[status, {}]);
+
+      let graphComp;
+      await act(async ()=>{
+        graphComp = render(<ThemedGraphs preferences={dashboardPref} sid={1} did={1} enablePoll={true} pageVisible={true} />);
+      });
+      expect(graphComp.getByTestId('tps-graph')).toHaveTextContent('An error occurred whilst rendering the graph.');
+
+      status = 428;
+      await act(async ()=>{
+        await jest.advanceTimersByTimeAsync(5000);
+      });
+      expect(graphComp.getByTestId('tps-graph')).toHaveTextContent('Please connect to the selected server to view the graph.');
     });
   });
 });
