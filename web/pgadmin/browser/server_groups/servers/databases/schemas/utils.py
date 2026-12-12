@@ -674,11 +674,15 @@ class VacuumSettings:
         :param setting_type: Type (table or toast)
         :return:
         """
-        if sid in VacuumSettings.vacuum_settings:
-            if setting_type in VacuumSettings.vacuum_settings[sid]:
-                return VacuumSettings.vacuum_settings[sid][setting_type]
+        # The rows depend on the server version, which can change if the
+        # server is upgraded whilst pgAdmin is running, so cache per version.
+        version = conn.manager.version
+        cached = VacuumSettings.vacuum_settings.get(sid)
+        if cached is not None and cached.get('version') == version:
+            if setting_type in cached:
+                return cached[setting_type]
         else:
-            VacuumSettings.vacuum_settings[sid] = dict()
+            VacuumSettings.vacuum_settings[sid] = {'version': version}
 
         # returns the fields supported by the server, keyed by the name of
         # the configuration parameter holding the default value

@@ -187,3 +187,28 @@ class TestVacuumSettingsParse(BaseTestGenerator):
         values = {row['name']: row['value'] for row in rows if 'value' in row}
         self.assertEqual(values, self.expected)
         self.assertEqual(custom, self.custom)
+
+
+class TestVacuumSettingsCacheVersion(BaseTestGenerator):
+    """Cached rows are rebuilt when the server version changes, such as
+    after the server is upgraded whilst pgAdmin is running."""
+
+    scenarios = [
+        ('Cache rebuilt after a server upgrade', dict()),
+    ]
+
+    def runTest(self):
+        sid = 'vacuum-unit-cache'
+        VacuumSettings.vacuum_settings.pop(sid, None)
+
+        with self.app.app_context():
+            before = VacuumSettings().fetch_default_vacuum_settings(
+                _make_conn(170000), sid, 'table')
+            after = VacuumSettings().fetch_default_vacuum_settings(
+                _make_conn(180000), sid, 'table')
+        VacuumSettings.vacuum_settings.pop(sid, None)
+
+        self.assertNotIn('autovacuum_vacuum_max_threshold',
+                         {row['name'] for row in before})
+        self.assertIn('autovacuum_vacuum_max_threshold',
+                      {row['name'] for row in after})
