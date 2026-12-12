@@ -1,0 +1,121 @@
+{
+  "scenarios": [
+    {
+      "type": "create",
+      "name": "Create FDW for foreign table LIKE",
+      "endpoint": "NODE-foreign_data_wrapper.obj",
+      "sql_endpoint": "NODE-foreign_data_wrapper.sql_id",
+      "data": {
+        "name": "test_fdw_for_ft_like",
+        "fdwacl": [],
+        "fdwoptions": []
+      },
+      "store_object_id": "True"
+    },
+    {
+      "type": "create",
+      "name": "Create foreign server for foreign table LIKE",
+      "endpoint": "NODE-foreign_server.obj",
+      "sql_endpoint": "NODE-foreign_server.sql_id",
+      "data": {
+        "name": "test_fs_for_ft_like"
+      },
+      "store_object_id": "True"
+    },
+    {
+      "type": "create",
+      "name": "Create Foreign Table to copy with LIKE",
+      "endpoint": "NODE-foreign_table.obj",
+      "sql_endpoint": "NODE-foreign_table.sql_id",
+      "data": {
+        "name": "ft_like_src",
+        "owner": "<OWNER>",
+        "schema": "public",
+        "basensp": "public",
+        "ftsrvname": "test_fs_for_ft_like",
+        "columns": [
+          {
+            "name": "col1",
+            "cltype": "bigint",
+            "attnotnull": true,
+            "defval": "42",
+            "coloptions": []
+          },
+          {
+            "name": "col2",
+            "cltype": "text",
+            "coloptions": []
+          }
+        ],
+        "constraints": [
+          {
+            "conname": "ft_like_src_col1_check",
+            "consrc": "col1 > 0",
+            "connoinherit": false,
+            "convalidated": true
+          }
+        ],
+        "ftoptions": [],
+        "inherits": [],
+        "relacl": [],
+        "seclabels": []
+      },
+      "store_object_id": "True",
+      "expected_sql_file": "create_foreign_table_like_source.sql"
+    },
+    {
+      "type": "create",
+      "name": "Create Foreign Table with LIKE",
+      "endpoint": "NODE-foreign_table.obj",
+      "sql_endpoint": "NODE-foreign_table.sql_id",
+      "msql_endpoint": "NODE-foreign_table.msql",
+      "data": {
+        "name": "ft_like",
+        "owner": "<OWNER>",
+        "schema": "public",
+        "basensp": "public",
+        "ftsrvname": "test_fs_for_ft_like",
+        "columns": [
+          {
+            "name": "col3",
+            "cltype": "integer",
+            "coloptions": []
+          }
+        ],
+        "constraints": [],
+        "ftoptions": [],
+        "inherits": [],
+        "relacl": [],
+        "seclabels": [],
+        "like_relation": "<ft_like_src>",
+        "like_default_value": true,
+        "like_constraints": true
+      },
+      "store_object_id": "True",
+      "expected_sql_file": "create_foreign_table_like.sql",
+      "expected_msql_file": "create_foreign_table_like_msql.sql"
+    },
+    {
+      "type": "delete",
+      "name": "Drop foreign table with LIKE",
+      "endpoint": "NODE-foreign_table.delete_id",
+      "post_scenario_sql": "DROP FOREIGN TABLE public.ft_like_src;"
+    },
+    {
+      "type": "delete",
+      "name": "Drop foreign server",
+      "endpoint": "NODE-foreign_server.delete_id",
+      "data": {
+        "name": "test_fs_for_ft_like"
+      }
+    },
+    {
+      "type": "delete",
+      "name": "Drop FDW",
+      "endpoint": "NODE-foreign_data_wrapper.delete_id",
+      "data": {
+        "name": "test_fdw_for_ft_like"
+      }
+    }
+  ]
+}

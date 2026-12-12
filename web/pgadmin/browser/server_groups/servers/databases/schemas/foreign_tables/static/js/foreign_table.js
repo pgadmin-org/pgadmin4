@@ -203,6 +203,7 @@ define('pgadmin.node.foreign_table', ['pgadmin.tables.js/enable_disable_triggers
               });
             }),
             tables: ()=>getNodeAjaxOptions('get_tables', this, treeNodeInfo, itemNodeData, {cacheLevel: 'database'}),
+            likeRelations: ()=>getNodeAjaxOptions('get_like_relations', this, treeNodeInfo, itemNodeData, {cacheLevel: 'database'}),
             nodeInfo: treeNodeInfo,
             nodeData: itemNodeData,
             pgBrowser: pgBrowser

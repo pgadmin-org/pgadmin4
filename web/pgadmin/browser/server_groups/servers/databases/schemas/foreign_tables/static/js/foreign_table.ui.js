@@ -36,6 +36,12 @@ export default class ForeignTableSchema extends BaseUISchema {
       ftoptions: [],
       relacl: [],
       seclabels: [],
+      like_relation: null,
+      like_comments: false,
+      like_constraints: false,
+      like_default_value: false,
+      like_generated: false,
+      like_statistics: false,
       ...initValues
     });
 
@@ -48,12 +54,14 @@ export default class ForeignTableSchema extends BaseUISchema {
       schema: [],
       foreignServers: [],
       tables: [],
+      likeRelations: [],
       nodeInfo: null,
       ...fieldOptions,
     };
     this.nodeInfo = this.fieldOptions.nodeInfo;
 
     this.columnsObj = getNodeColumnSchema(this.fieldOptions.nodeInfo, this.fieldOptions.nodeData, this.fieldOptions.pgBrowser);
+    this.likeObj = new ForeignTableLikeSchema(this.fieldOptions.likeRelations);
   }
 
   get idAttribute() {
@@ -186,6 +194,11 @@ export default class ForeignTableSchema extends BaseUISchema {
         },
       },
       {
+        type: 'nested-fieldset', label: gettext('Like'),
+        group: gettext('Definition'), mode: ['create'],
+        min_version: 180000, schema: this.likeObj,
+      },
+      {
         id: 'columns', label: gettext('Columns'), cell: 'text',
         type: 'collection', group: gettext('Columns'), mode: ['edit', 'create'],
         schema: this.columnsObj,
@@ -262,6 +275,54 @@ export default class ForeignTableSchema extends BaseUISchema {
   }
 }
 
+
+// The LIKE clause of CREATE FOREIGN TABLE, added in PostgreSQL 18, which
+// accepts fewer like_options than CREATE TABLE does.
+export class ForeignTableLikeSchema extends BaseUISchema {
+  constructor(likeRelationOpts) {
+    super();
+    this.likeRelationOpts = likeRelationOpts;
+  }
+
+  isRelationDisable(state) {
+    return isEmptyString(state.like_relation);
+  }
+
+  resetVals(state) {
+    if(this.isRelationDisable(state)) {
+      return {
+        like_comments: false,
+        like_constraints: false,
+        like_default_value: false,
+        like_generated: false,
+        like_statistics: false,
+      };
+    }
+  }
+
+  get baseFields() {
+    let obj = this;
+    const likeOption = (id, label) => ({
+      id: id, label: label, type: 'switch', mode: ['create'],
+      deps: ['like_relation'], min_version: 180000,
+      disabled: obj.isRelationDisable,
+      depChange: (...args)=>obj.resetVals(...args),
+      inlineGroup: 'like_relation',
+    });
+    return [
+      {
+        id: 'like_relation', label: gettext('Relation'),
+        type: 'select', mode: ['create'], min_version: 180000,
+        options: obj.likeRelationOpts,
+      },
+      likeOption('like_comments', gettext('With comments?')),
+      likeOption('like_constraints', gettext('With constraints?')),
+      likeOption('like_default_value', gettext('With default values?')),
+      likeOption('like_generated', gettext('With generated?')),
+      likeOption('like_statistics', gettext('With statistics?')),
+    ];
+  }
+}
 
 export function getNodeColumnSchema(treeNodeInfo, itemNodeData, pgBrowser) {
   return new ColumnSchema(

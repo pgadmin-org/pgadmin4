@@ -147,6 +147,9 @@ class ForeignTableView(BaseTableView, DataTypeReader,
     * get_tables(gid, sid, did, scid, foid=None):
       - Returns the Foreign Tables as well as Plain Tables.
 
+    * get_like_relations(gid, sid, did, scid, foid=None):
+      - Returns the relations a new Foreign Table can copy with LIKE.
+
     * get_columns(gid, sid, did, scid, foid=None):
       - Returns the Table Columns.
 
@@ -232,6 +235,8 @@ class ForeignTableView(BaseTableView, DataTypeReader,
         'get_foreign_servers': [{'get': 'get_foreign_servers'},
                                 {'get': 'get_foreign_servers'}],
         'get_tables': [{'get': 'get_tables'}, {'get': 'get_tables'}],
+        'get_like_relations': [{'get': 'get_like_relations'},
+                               {'get': 'get_like_relations'}],
         'set_trigger': [{'put': 'enable_disable_triggers'}],
         'get_columns': [{'get': 'get_columns'}, {'get': 'get_columns'}],
         'select_sql': [{'get': 'select_sql'}],
@@ -679,6 +684,36 @@ class ForeignTableView(BaseTableView, DataTypeReader,
         except Exception:
             _, exc_value, _ = sys.exc_info()
             return internal_server_error(errormsg=str(exc_value))
+
+    @check_precondition
+    def get_like_relations(self, gid, sid, did, scid, foid=None):
+        """
+        Returns the relations that the LIKE clause of a new Foreign Table
+        can copy from (PostgreSQL 18 and later).
+
+        Args:
+            gid: Server Group Id
+            sid: Server Id
+            did: Database Id
+            scid: Schema Id
+            foid: Foreign Table Id
+        """
+        try:
+            SQL = render_template("/".join(
+                [self.template_path, 'get_like_relations.sql']),
+                server_type=self.manager.server_type,
+                show_sys_objects=self.blueprint.show_system_objects)
+            status, rset = self.conn.execute_dict(SQL)
+            if not status:
+                return internal_server_error(errormsg=rset)
+
+            return make_json_response(
+                data=rset['rows'],
+                status=200
+            )
+
+        except Exception as e:
+            return internal_server_error(errormsg=str(e))
 
     @check_precondition
     def get_columns(self, gid, sid, did, scid, foid=None):
@@ -1222,6 +1257,11 @@ class ForeignTableView(BaseTableView, DataTypeReader,
         else:
             data['columns'] = self._format_columns(data['columns'])
 
+            # Resolve the LIKE source relation from its oid
+            status, errmsg = self._get_like_relation_name(data)
+            if not status:
+                return internal_server_error(errormsg=errmsg), data['name']
+
             # Parse Privileges
             if 'relacl' in data:
                 data['relacl'] = parse_priv_to_db(data['relacl'],
@@ -1231,6 +1271,33 @@ class ForeignTableView(BaseTableView, DataTypeReader,
                                             self._CREATE_SQL]), data=data,
                                   conn=self.conn)
             return sql, data['name']
+
+    def _get_like_relation_name(self, data):
+        """
+        Replace the oid of the relation chosen for the LIKE clause with its
+        schema-qualified, quoted name. CREATE FOREIGN TABLE only accepts LIKE
+        from PostgreSQL 18, so on older servers the LIKE settings are
+        dropped.
+
+        :param data: The create request, modified in place
+        :return: (status, error message)
+        """
+        like_relation = data.pop('like_relation', None)
+        if not like_relation or self.manager.version < 180000:
+            return True, None
+
+        SQL = render_template(
+            "/".join([self.template_path, 'get_like_relations.sql']),
+            relid=int(like_relation))
+        status, res = self.conn.execute_scalar(SQL)
+        if not status:
+            return False, res
+        if res is None:
+            return False, gettext(
+                'Could not find the relation to copy with LIKE.')
+
+        data['like_relation'] = res
+        return True, None
 
     @staticmethod
     def _normalise_column_collation(columns):
