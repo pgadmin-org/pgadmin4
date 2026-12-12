@@ -19,6 +19,7 @@ from pgadmin.browser.utils import PGChildNodeView
 from pgadmin.utils.ajax import make_json_response, internal_server_error, \
     make_response as ajax_response, gone
 from pgadmin.utils.driver import get_driver
+from pgadmin.utils.exception import ExecuteError
 from config import PG_DEFAULT_DRIVER
 from pgadmin.tools.schema_diff.compare import SchemaDiffObjectCompare
 
@@ -170,6 +171,7 @@ class PublicationView(PGChildNodeView, SchemaDiffObjectCompare):
     node_type = blueprint.node_type
     BASE_TEMPLATE_PATH = 'publications/{0}/#{1}#/sql'
     GET_PUB_SCHEMAS_SQL = 'get_pub_schemas.sql'
+    GET_EXCEPT_TABLES_SQL = 'get_except_tables.sql'
 
     parent_ids = [
         {'type': 'int', 'id': 'gid'},
@@ -378,7 +380,11 @@ class PublicationView(PGChildNodeView, SchemaDiffObjectCompare):
         if len(res['rows']) == 0:
             return False, gone(self._NOT_FOUND_PUB_INFORMATION)
 
-        if not res['rows'][0]['all_table']:
+        if res['rows'][0]['all_table']:
+            if self.manager.version >= 190000:
+                res['rows'][0]['except_tables'] = \
+                    self._get_except_tables(pbid)
+        else:
             if self.manager.version >= 150000:
                 schema_name_sql = render_template(
                     "/".join([self.template_path, self.GET_PUB_SCHEMAS_SQL]),
@@ -709,6 +715,23 @@ class PublicationView(PGChildNodeView, SchemaDiffObjectCompare):
 
         return drop_schema, add_schema, drop_schema_data, add_schema_data
 
+    def _is_except_tables_changed(self, old_data, data):
+        """
+        This function checks whether the EXCEPT table list of a FOR ALL
+        TABLES publication has been changed.
+        :param old_data:
+        :param data:
+        :return: True if the list needs to be replaced
+        """
+        if self.manager.version < 190000 or \
+                not old_data.get('all_table') or \
+                'except_tables' not in data:
+            return False
+
+        new_tables = data['except_tables'] or []
+        old_tables = old_data.get('except_tables') or []
+        return sorted(new_tables) != sorted(old_tables)
+
     def get_sql(self, data, pbid=None):
         """
         This function will generate sql from model data.
@@ -765,6 +788,8 @@ class PublicationView(PGChildNodeView, SchemaDiffObjectCompare):
             # Add old event setting for future reference
             data = self._get_option_details(old_data, data)
 
+            except_changed = self._is_except_tables_changed(old_data, data)
+
             sql = render_template(
                 "/".join([self.template_path, self._UPDATE_SQL]),
                 data=data, o_data=old_data, conn=self.conn,
@@ -773,6 +798,7 @@ class PublicationView(PGChildNodeView, SchemaDiffObjectCompare):
                 update_table=update_table, update_table_data=update_table_data,
                 drop_schema=drop_schema, drop_schema_data=drop_schema_data,
                 add_schema=add_schema, add_schema_data=add_schema_data,
+                except_changed=except_changed,
             )
             return sql.strip('\n'), data['name'] if 'name' in data \
                 else old_data['name']
@@ -884,6 +910,23 @@ class PublicationView(PGChildNodeView, SchemaDiffObjectCompare):
             status=200
         )
 
+    def _get_except_tables(self, pbid):
+        """
+        This function returns the tables excluded from a FOR ALL TABLES
+        publication by its EXCEPT clause (PostgreSQL 19 and later).
+        :param pbid: Publication ID
+        :return: list of schema-qualified table names
+        """
+        sql = render_template(
+            "/".join([self.template_path, self.GET_EXCEPT_TABLES_SQL]),
+            pbid=pbid
+        )
+        status, res = self.conn.execute_dict(sql)
+        if not status:
+            raise ExecuteError(res)
+
+        return [row['table_name'] for row in res['rows']]
+
     def _get_old_table_data(self, pname, res, exempt_schema_list=[]):
         """
         This function return table details before update
@@ -917,6 +960,9 @@ class PublicationView(PGChildNodeView, SchemaDiffObjectCompare):
 
         if 'all_table' in old_data and old_data['all_table']:
             old_data['pubtable'] = ''
+            if self.manager.version >= 190000:
+                old_data['except_tables'] = \
+                    self._get_except_tables(old_data['oid'])
 
         return old_data
 

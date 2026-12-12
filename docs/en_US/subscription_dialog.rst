@@ -107,6 +107,7 @@ Use the *With* tab to define some parameters for a subscription:
 * Use the *Password required?* to specify whether connections to the publisher made as a result of this subscription must use password authentication. This setting is ignored when the subscription is owned by a superuser. The default is true. Only superusers can set this value to *false*. This option is available only on PostgreSQL 16 and above.
 * Use the *Origin* to specify whether the subscription will request the publisher to only send changes that don't have an origin or send changes regardless of origin. The default is *any*. This option is available only on PostgreSQL 16 and above.
 * Use the *Failover* to specify whether the replication slots associated with the subscription are enabled to be synced to the standbys so that logical replication can be resumed from the new primary after failover. The default is false. This option is available only on PostgreSQL 17 and above.
+* When editing an enabled subscription, move the *Refresh sequences?* switch to *true* to re-synchronise the data of all subscribed sequences with the publisher. It cannot be combined with *Refresh publication?*, which must be run in a separate save first if the set of published sequences has changed. This option is available only on PostgreSQL 19 and above.
 
 Click the *SQL* tab to continue.
 

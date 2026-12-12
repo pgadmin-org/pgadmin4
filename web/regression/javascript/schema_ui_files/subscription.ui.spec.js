@@ -64,6 +64,20 @@ describe('SubscriptionSchema', () => {
     expect(status).toBe(false);
   });
 
+  it('refresh_seq disabled unless enabled and not refreshing publication', () => {
+    let disabled = _.find(schemaObj.fields, (f) => f.id == 'refresh_seq').disabled;
+    expect(disabled({enabled: false})).toBe(true);
+    expect(disabled({enabled: true, refresh_pub: true})).toBe(true);
+    expect(disabled({enabled: true, refresh_pub: false})).toBe(false);
+  });
+
+  it('refresh_seq cleared when disabled', () => {
+    let depChange = _.find(schemaObj.fields, (f) => f.id == 'refresh_seq').depChange;
+    expect(depChange({enabled: false, refresh_seq: true})).toEqual({refresh_seq: false});
+    expect(depChange({enabled: true, refresh_pub: true, refresh_seq: true})).toEqual({refresh_seq: false});
+    expect(depChange({enabled: true, refresh_pub: false, refresh_seq: true})).toBeUndefined();
+  });
+
   it('validate', () => {
     let state = {};
     let setError = jest.fn();

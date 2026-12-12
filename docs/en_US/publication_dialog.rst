@@ -36,6 +36,8 @@ Tables tab for PostgreSQL version >= 15
 Use the *Tables* tab to set table properties for the publication:
 
 * Move the switch next to *All tables?* to *Yes* to replicate all the tables of the database, including tables created in the future.
+* With PostgreSQL 19 forward, use the *Except tables* field to list tables to leave out of an *All tables?* publication. Only the listed tables themselves are excluded, not their inheritance children; listing a partitioned table excludes all of its partitions. The list can be changed after the publication has been created.
+* With PostgreSQL 19 forward, move the switch next to *All sequences?* to *Yes* to replicate the data of all the sequences in the database, including sequences created in the future. It can be combined with *All tables?*, but not with *Tables* or *Tables In Schema*, and cannot be changed after the publication has been created.
 * Move the switch next to *Only table?* to *Yes* to replicate only the listed tables excluding all its descendant tables.
 * Specify a table or list of tables separated by a comma in *Tables* field to replicate all the listed table. With PostgreSQL 15 forward, specify a table or list of tables to replicate all the listed tables along with specific columns and/or WHERE clause to filter rows.
 * With PostgreSQL 15 forward, specify a schema or list of schemas separated by a comma in *Tables In Schema* field to replicate all the listed schemas. This field will be disabled if any columns are selected for tables.
