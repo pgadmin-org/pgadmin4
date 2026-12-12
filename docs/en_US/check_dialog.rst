@@ -42,9 +42,13 @@ Use the fields in the *Definition* tab to define the check constraint:
 * Move the *Enforced?* switch to the *No* position to create the check
   constraint as *NOT ENFORCED*; PostgreSQL records the constraint but does not
   check it against new or existing rows, and it is never validated. The
-  default is *Yes*. PostgreSQL cannot change whether an existing check
-  constraint is enforced, so the switch can only be set when the constraint
-  is created. This option is available on PostgreSQL 18 and later.
+  default is *Yes*. On PostgreSQL 19 and later the switch can also be changed
+  on an existing check constraint, and moving it back to *Yes* enforces the
+  constraint and validates the existing rows, which fails if any of them
+  violate it;
+  PostgreSQL 18 cannot change whether an existing check constraint is
+  enforced, so there the switch can only be set when the constraint is
+  created. This option is available on PostgreSQL 18 and later.
 
 Click the *SQL* tab to continue.
 
