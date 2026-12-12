@@ -133,7 +133,7 @@ maintenance:
 
    * Move the *CONCURRENTLY* switch to the *Yes* position to repack the table
      while allowing reads and writes on it; these are blocked only briefly,
-     while the old and new files are swapped at the end.
+     when the old and new files are swapped at the end.
 
    * Move the *USING INDEX* switch to the *Yes* position to reorder the rows by
      the index each table has been marked to cluster on. When an index is
