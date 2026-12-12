@@ -276,10 +276,15 @@ export default function Query({onTextSelect, setQtStatePartial}) {
             'file_content': fileContent,
           });
           currentFile.current = fileName;
-          if (isSaveToolDataEnabled('sqleditor')) {
+          const saveState = isSaveToolDataEnabled('sqleditor');
+          if (saveState) {
             await saveEditorState.current(fileName, false, fileContent);
           }
           view.markClean(savedDoc, lineSeparator);
+          // Changing the clean baseline does not emit an editor change.
+          if (saveState && view.isDirty()) {
+            eventBus.fireEvent(QUERY_TOOL_EVENTS.TRIGGER_SAVE_QUERY_TOOL_DATA);
+          }
         });
         eventBus.fireEvent(QUERY_TOOL_EVENTS.SAVE_FILE_DONE, fileName, true, view.isDirty());
         pgAdmin.Browser.notifier.success(gettext('File saved successfully.'));
