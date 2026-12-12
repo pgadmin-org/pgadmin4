@@ -336,6 +336,7 @@ REM Main build sequence Ends
 
     COPY "%WD%\runtime\package.json" "%BUILDROOT%\runtime\resources\app\" > nul || EXIT /B 1
     COPY "%WD%\runtime\.yarnrc.yml" "%BUILDROOT%\runtime\resources\app\" > nul || EXIT /B 1
+    COPY "%WD%\runtime\yarn.lock" "%BUILDROOT%\runtime\resources\app\" > nul || EXIT /B 1
 
     CD "%BUILDROOT%\runtime\resources\app\"
 
@@ -346,10 +347,18 @@ REM Main build sequence Ends
         EXIT /B 1
     )
     CALL yarn set version %YARN_VERSION% || EXIT /B 1
+    REM Install from the committed lockfile, failing if it does not match
+    REM package.json. 'yarn workspaces focus' has no --immutable option and
+    REM silently re-resolves anything the lockfile does not cover, so a full
+    REM immutable install (without running build scripts, such as the
+    REM electron download) checks the lockfile first, and the focused
+    REM install then drops the dev dependencies.
+    CALL yarn install --immutable --mode=skip-build || EXIT /B 1
     CALL yarn workspaces focus --production || EXIT /B 1
 
-    ECHO Removing yarn cache...
+    ECHO Removing yarn cache and lockfile...
     RD /Q /S "%BUILDROOT%\runtime\resources\app\.yarn" 1> nul 2>&1
+    DEL /q "%BUILDROOT%\runtime\resources\app\yarn.lock" 1> nul 2>&1
 
     ECHO Downloading Electron to %TMPDIR%...
     REM Get a fresh copy of electron.
