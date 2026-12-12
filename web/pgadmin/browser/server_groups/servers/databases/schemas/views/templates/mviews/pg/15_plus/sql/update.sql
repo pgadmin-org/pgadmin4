@@ -117,32 +117,18 @@ REFRESH MATERIALIZED VIEW {{ conn|qtIdent(view_schema, view_name) }} WITH{{ ' NO
 {# ===== Check for Autovacuum options ===== #}
 {% if data.autovacuum_custom is defined and data.autovacuum_custom == False %}
 ALTER MATERIALIZED VIEW IF EXISTS {{ conn|qtIdent(view_schema, view_name) }} RESET(
-  autovacuum_enabled,
-  autovacuum_vacuum_threshold,
-  autovacuum_analyze_threshold,
-  autovacuum_vacuum_scale_factor,
-  autovacuum_analyze_scale_factor,
-  autovacuum_vacuum_cost_delay,
-  autovacuum_vacuum_cost_limit,
-  autovacuum_freeze_min_age,
-  autovacuum_freeze_max_age,
-  autovacuum_freeze_table_age
+  autovacuum_enabled{% for opt in o_data.vacuum_table %},
+  {{ opt.name }}{% endfor %}
+
 );
 
 {% endif %}
 
 {% if data.toast_autovacuum is defined and data.toast_autovacuum == False %}
 ALTER MATERIALIZED VIEW IF EXISTS {{ conn|qtIdent(view_schema, view_name) }} RESET(
-  toast.autovacuum_enabled,
-  toast.autovacuum_vacuum_threshold,
-  toast.autovacuum_analyze_threshold,
-  toast.autovacuum_vacuum_scale_factor,
-  toast.autovacuum_analyze_scale_factor,
-  toast.autovacuum_vacuum_cost_delay,
-  toast.autovacuum_vacuum_cost_limit,
-  toast.autovacuum_freeze_min_age,
-  toast.autovacuum_freeze_max_age,
-  toast.autovacuum_freeze_table_age
+  toast.autovacuum_enabled{% for opt in o_data.vacuum_toast %},
+  toast.{{ opt.name }}{% endfor %}
+
 );
 
 {% endif %}{#-- toast_endif ends --#}

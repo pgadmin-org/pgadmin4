@@ -612,6 +612,59 @@ class VacuumSettings:
     """
     vacuum_settings = dict()
 
+    @staticmethod
+    def _get_vacuum_fields(conn, setting_type):
+        """
+        Return the vacuum fields of the given type (table or toast) that are
+        supported by the server the connection belongs to, keyed by the name
+        of the configuration parameter that provides the default value.
+        :param conn: Connection Object
+        :param setting_type: Type (table or toast)
+        :return: dict
+        """
+        vacuum_fields = json.loads(
+            render_template("vacuum_settings/vacuum_fields.json"))
+        version = conn.manager.version
+
+        return {
+            key: field
+            for key, field in vacuum_fields[setting_type].items()
+            if version >= field.get('min_version', 0)
+        }
+
+    @staticmethod
+    def _to_number(value):
+        """
+        Convert a numeric string to an int, or to a float if it has a
+        fractional part.
+        """
+        value = float(value)
+        return int(value) if value % 1 == 0 else value
+
+    @staticmethod
+    def _to_bool_string(value):
+        """
+        Normalise a boolean value as accepted by PostgreSQL (true, on, yes,
+        1 or any unique prefix of them) to 'true' or 'false'.
+        """
+        value = str(value).strip().lower()
+        is_false = value == '0' or (len(value) > 0 and (
+            'false'.startswith(value) or 'no'.startswith(value) or
+            (len(value) > 1 and 'off'.startswith(value))))
+        return 'false' if is_false else 'true'
+
+    @staticmethod
+    def _reloptions_to_dict(reloptions):
+        """
+        Convert a reloptions array ('name=value' strings) into a dict.
+        """
+        options = dict()
+        for option in reloptions or []:
+            name, sep, value = option.partition('=')
+            if sep:
+                options[name] = value
+        return options
+
     def fetch_default_vacuum_settings(self, conn, sid, setting_type):
         """
         This function is used to fetch and cached the default vacuum settings
@@ -627,13 +680,12 @@ class VacuumSettings:
         else:
             VacuumSettings.vacuum_settings[sid] = dict()
 
-        # returns an array of name & label values
-        vacuum_fields = render_template("vacuum_settings/vacuum_fields.json")
-        vacuum_fields = json.loads(vacuum_fields)
+        # returns the fields supported by the server, keyed by the name of
+        # the configuration parameter holding the default value
+        vacuum_fields = self._get_vacuum_fields(conn, setting_type)
 
         # returns an array of setting & name values
-        vacuum_fields_keys = "'" + "','".join(
-            vacuum_fields[setting_type].keys()) + "'"
+        vacuum_fields_keys = "'" + "','".join(vacuum_fields.keys()) + "'"
         SQL = render_template('vacuum_settings/sql/vacuum_defaults.sql',
                               columns=vacuum_fields_keys)
 
@@ -641,13 +693,29 @@ class VacuumSettings:
         if not status:
             return internal_server_error(errormsg=res)
 
+        defaults = dict()
         for row in res['rows']:
-            row_name = row['name']
-            row['name'] = vacuum_fields[setting_type][row_name][0]
-            row['label'] = vacuum_fields[setting_type][row_name][1]
-            row['column_type'] = vacuum_fields[setting_type][row_name][2]
+            if row['setting'] is None:
+                continue
+            if row['vartype'] == 'bool':
+                defaults[row['name']] = self._to_bool_string(row['setting'])
+            else:
+                defaults[row['name']] = self._to_number(row['setting'])
 
-        VacuumSettings.vacuum_settings[sid][setting_type] = res['rows']
+        # Some storage parameters have no matching configuration parameter
+        # on older servers (for example vacuum_truncate before PostgreSQL
+        # 18), in which case no default is shown.
+        rows = []
+        for key in sorted(vacuum_fields.keys()):
+            field = vacuum_fields[key]
+            rows.append({
+                'name': field['name'],
+                'label': field['label'],
+                'column_type': field['type'],
+                'setting': defaults.get(key),
+            })
+
+        VacuumSettings.vacuum_settings[sid][setting_type] = rows
         return VacuumSettings.vacuum_settings[sid][setting_type]
 
     def get_vacuum_table_settings(self, conn, sid):
@@ -687,17 +755,37 @@ class VacuumSettings:
         vacuum_settings_tmp = copy.deepcopy(self.fetch_default_vacuum_settings(
             conn, self.manager.sid, type))
 
+        reloptions = self._reloptions_to_dict(
+            result.get('toast_reloptions' if type == 'toast' else
+                       'reloptions'))
+
         for row in vacuum_settings_tmp:
-            row_name = row['name']
-            if type == 'toast':
-                row_name = 'toast_{0}'.format(row['name'])
-            if result.get(row_name, None) is not None:
-                value = float(result[row_name])
-                row['value'] = int(value) if value % 1 == 0 else value
-            else:
+            value = reloptions.get(row['name'], None)
+            if value is None:
                 row.pop('value', None)
+            elif row['column_type'] == 'boolean':
+                row['value'] = self._to_bool_string(value)
+            else:
+                row['value'] = self._to_number(value)
 
         return vacuum_settings_tmp
+
+    def has_custom_vacuum_settings(self, result, type):
+        """
+        Return True if any of the table/toast vacuum settings shown in the
+        grid is set in the reloptions of the given resultset.
+        args:
+        * result - Resultset including reloptions and toast_reloptions
+        * type - table/toast vacuum type
+        """
+        reloptions = self._reloptions_to_dict(
+            result.get('toast_reloptions' if type == 'toast' else
+                       'reloptions'))
+
+        return any(
+            row['name'] in reloptions
+            for row in self.fetch_default_vacuum_settings(
+                self.conn, self.manager.sid, type))
 
 
 def get_schema(sid, did, scid):
