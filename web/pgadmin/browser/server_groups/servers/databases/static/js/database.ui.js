@@ -17,7 +17,9 @@ import { getPrivilegesForTableAndLikeObjects } from '../../schemas/tables/static
 export class DefaultPrivSchema extends BaseUISchema {
   // Large objects can only have default privileges set for the whole
   // database (PostgreSQL rejects IN SCHEMA for them), so only the database
-  // dialog asks for that section.
+  // dialog asks for that section. It is left out entirely before
+  // PostgreSQL 18, as min_version alone would hide the grid but still
+  // leave an empty Large Objects tab.
   constructor(getPrivilegeRoleSchema, nodeInfo, includeLargeObjects=false) {
     super();
     this.getPrivilegeRoleSchema = getPrivilegeRoleSchema;
@@ -51,7 +53,7 @@ export class DefaultPrivSchema extends BaseUISchema {
         canAdd: true, canDelete: true, uniqueCol : ['grantee', 'grantor'],
       },
     ];
-    if (this.includeLargeObjects) {
+    if (this.includeLargeObjects && this.getServerVersion() >= 180000) {
       fields.push({
         id: 'deflargeobjectacl', type: 'collection', group: gettext('Large Objects'),
         schema: this.getPrivilegeRoleSchema(['r', 'w']), min_version: 180000,

@@ -56,14 +56,15 @@ describe('PrivilegeSchema', ()=>{
     await addNewDatagridRow(user, ctrl);
   });
 
-  it('DefaultPrivSchema offers large objects only when asked', ()=>{
+  it('DefaultPrivSchema offers large objects only when asked, on PostgreSQL 18+', ()=>{
     let getRoleSchema = (privileges)=>getNodePrivilegeRoleSchema({}, {server: {user: {name: 'postgres'}}}, {}, privileges);
     let ids = (obj)=>obj.baseFields.map((f)=>f.id);
 
-    expect(ids(new DefaultPrivSchema(getRoleSchema))).not.toContain('deflargeobjectacl');
+    let pg17 = {server: {version: 170000}};
+    let pg18 = {server: {version: 180000}};
 
-    let lobField = new DefaultPrivSchema(getRoleSchema, {}, true).baseFields
-      .find((f)=>f.id == 'deflargeobjectacl');
-    expect(lobField.min_version).toBe(180000);
+    expect(ids(new DefaultPrivSchema(getRoleSchema, pg18))).not.toContain('deflargeobjectacl');
+    expect(ids(new DefaultPrivSchema(getRoleSchema, pg17, true))).not.toContain('deflargeobjectacl');
+    expect(ids(new DefaultPrivSchema(getRoleSchema, pg18, true))).toContain('deflargeobjectacl');
   });
 });
