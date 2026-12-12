@@ -37,12 +37,16 @@ Use the fields in the *General* tab to specify import and export preferences:
   when encountering an error converting a columns input value into its data type.
   An error_action value of stop means fail the command, while ignore means discard
   the input row and continue with the next one. The default is stop. This option is
-  available from PG/EPAS version 17 and above.
+  available from PG/EPAS version 17 and above. From PG/EPAS version 19, the
+  set_null value replaces the field containing the invalid value with NULL and
+  continues with the next field.
 
 * use the drop-down listbox in the *Log Verbosity* field to specify the amount
-  of messages emitted by a COPY command: default or verbose. This is currently
-  used in Import only when ON_ERROR option is set to ignore. This option is
-  available from PG/EPAS version 17 and above.
+  of messages emitted by a COPY command: default or verbose, or silent from
+  PG/EPAS version 18, which suppresses both the verbose and the default
+  messages. This is currently used in Import only when ON_ERROR option is set
+  to ignore or set_null. This option is available from PG/EPAS version 17 and
+  above.
 
 * Use the *Reject Limit* field to specify the maximum number of errors
   tolerated whilst converting a column's input value into its data type. If
@@ -61,6 +65,10 @@ Use the fields in the *General* tab to specify import and export preferences:
    * Move the *Header* switch to the *Yes* position to include the table header
      with the data rows. If you include the table header, the first row of the
      file will contain the column names.
+   * When importing a CSV file with *Header* on, use the *Header Lines* field
+     to specify how many lines to skip at the start of the file. Leave it
+     empty to skip only the first line. This option is available from PG/EPAS
+     version 19 and above.
    * Move the *Freeze* switch to the *Yes* position to requests copying the
      data with rows already frozen, just as they would be after running the
      VACUUM FREEZE command.
