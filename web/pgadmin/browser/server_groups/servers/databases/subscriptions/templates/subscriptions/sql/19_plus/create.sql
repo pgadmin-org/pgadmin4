@@ -16,6 +16,8 @@
 {% if data.retain_dead_tuples %}{% set _ = options.append('retain_dead_tuples = ' ~ data.retain_dead_tuples|lower) %}{% endif %}
 {% if data.max_retention_duration is defined and data.max_retention_duration is not none and data.max_retention_duration|string not in ('', '0') %}{% set _ = options.append('max_retention_duration = ' ~ data.max_retention_duration|int) %}{% endif %}
 {% if data.wal_receiver_timeout and data.wal_receiver_timeout|string != '-1' %}{% set _ = options.append('wal_receiver_timeout = ' ~ data.wal_receiver_timeout|string|qtLiteral(conn)) %}{% endif %}
+{# The blank line below separates the statement from the header of the SQL tab. #}
+
 CREATE SUBSCRIPTION {{ conn|qtIdent(data.name) }}
 {% if data.server %}
     SERVER {{ conn|qtIdent(data.server) }}
