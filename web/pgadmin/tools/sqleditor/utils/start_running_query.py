@@ -10,7 +10,6 @@
 """Start executing the query in async mode."""
 
 import pickle
-import secrets
 from threading import Thread
 from flask import Response, current_app, copy_current_request_context
 from flask_babel import gettext
@@ -26,7 +25,7 @@ from pgadmin.tools.sqleditor.utils.query_tool_preferences import \
 from pgadmin.tools.sqleditor.utils.update_session_grid_transaction import \
     update_session_grid_transaction
 from pgadmin.utils.ajax import make_json_response, internal_server_error
-from pgadmin.utils.driver import get_driver
+from pgadmin.utils.driver import get_driver, new_conn_id
 from pgadmin.utils.exception import ConnectionLost, SSHTunnelConnectionLost,\
     CryptKeyMissing
 from pgadmin.utils.constants import ERROR_MSG_TRANS_ID_NOT_FOUND
@@ -37,7 +36,7 @@ class StartRunningQuery:
     def __init__(self, blueprint_object, logger):
         self.http_session = None
         self.blueprint_object = blueprint_object
-        self.connection_id = str(secrets.choice(range(1, 9999999)))
+        self.connection_id = None
         self.logger = logger
 
     def execute(self, sql, trans_id, http_session, connect=False):
@@ -135,9 +134,14 @@ class StartRunningQuery:
 
     def __retrieve_connection_id(self, trans_obj):
         conn_id = trans_obj.conn_id
-        # if conn_id is None then we will have to create a new connection
-        if conn_id is not None:
-            self.connection_id = conn_id
+        # The Query Tool and View/Edit Data both set conn_id when they
+        # create the command. Should one arrive without it, open a new
+        # connection under an id that cannot match a live entry.
+        if conn_id is None:
+            # Imported here, as the package imports this module.
+            from pgadmin.tools.sqleditor import _CONN_ID_PREFIX
+            conn_id = new_conn_id(_CONN_ID_PREFIX)
+        self.connection_id = conn_id
 
     def __execute_query(self, conn, session_obj, sql, trans_id, trans_obj):
         # on successful connection set the connection id to the

@@ -79,6 +79,12 @@ class ServerManager(object):
         # Held by create_ssh_tunnel(), so that two connections opened at
         # once neither stop each other's tunnel nor both create one.
         manager.tunnel_lock = threading.Lock()
+        # Held by the driver while it checks this manager against its
+        # server and reconnects its connections (see
+        # Driver.connection_manager), which may wait for a connection
+        # timeout when the server cannot be reached. It is per manager,
+        # so requests for other servers are not held up meanwhile.
+        manager.restore_lock = threading.Lock()
         # Counts the update() calls, each of which releases every
         # connection it finds published and marks every connection of its
         # map superseded, so a connection opened while one ran is not
@@ -490,8 +496,10 @@ WHERE db.oid = {0}""".format(did))
             self._check_and_reconnect_server(conn, conn_info, data)
 
     def _restore_connections(self):
-        for conn_id in self.connections:
-            conn = self.connections[conn_id]
+        # Iterate over a copy: a request on another thread may add or
+        # release a connection whilst connect() below waits on the
+        # network.
+        for conn_id, conn in list(self.connections.items()):
             # only try to reconnect if connection was connected previously
             # and auto_reconnect is true.
             was_connected = conn.wasConnected
@@ -515,7 +523,7 @@ WHERE db.oid = {0}""".format(did))
                     conn.wasConnected = was_connected
                     conn.auto_reconnect = auto_reconnect
                 except Exception as e:
-                    self.connections.pop(conn_id)
+                    self.connections.pop(conn_id, None)
                     current_app.logger.exception(e)
                     raise
 

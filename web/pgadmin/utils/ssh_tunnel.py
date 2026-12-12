@@ -28,7 +28,10 @@ import selectors
 import socket
 import threading
 
-import paramiko
+# paramiko is not imported here. It costs about 50ms at application start,
+# and most starts never open an SSH tunnel, so each function that needs
+# it imports it itself; only the first of those imports pays the cost.
+# This also keeps SSHTunnelError importable without paramiko.
 
 #: Path of the OpenSSH client configuration read by default (desktop mode).
 SSH_CONFIG_FILE = os.path.join('~', '.ssh', 'config')
@@ -56,13 +59,22 @@ _BUFFER_SIZE = 16384
 
 _LOCAL_BIND_HOST = '127.0.0.1'
 
-#: Key types searched for as ``id_<name>`` in the key directories, and tried
-#: in turn when reading an identity file, in sshtunnel's order. DSA keys are
-#: only possible with a paramiko that still has DSSKey (removed in 4.0).
-_KEY_TYPES = [('rsa', paramiko.RSAKey), ('ecdsa', paramiko.ECDSAKey)]
-if hasattr(paramiko, 'DSSKey'):
-    _KEY_TYPES.append(('dsa', paramiko.DSSKey))
-_KEY_TYPES.append(('ed25519', paramiko.Ed25519Key))
+
+def _key_types():
+    """Return the (name, key class) pairs pgAdmin tries, in sshtunnel's order.
+
+    Each is searched for as ``id_<name>`` in the key directories, and tried
+    in turn when reading an identity file. DSA keys are only possible with a
+    paramiko that still has DSSKey (removed in 4.0).
+    """
+    import paramiko  # Deferred: see the note at the top of the module.
+
+    key_types = [('rsa', paramiko.RSAKey), ('ecdsa', paramiko.ECDSAKey)]
+    if hasattr(paramiko, 'DSSKey'):
+        key_types.append(('dsa', paramiko.DSSKey))
+    key_types.append(('ed25519', paramiko.Ed25519Key))
+    return key_types
+
 
 _module_logger = logging.getLogger(__name__)
 
@@ -73,6 +85,8 @@ class SSHTunnelError(Exception):
 
 def _close_channel(channel):
     """Close a channel, ignoring a transport that is already gone."""
+    import paramiko  # Deferred: see the note at the top of the module.
+
     try:
         channel.close()
     except (EOFError, OSError, paramiko.SSHException):
@@ -87,7 +101,9 @@ def _read_private_key_file(pkey_file, password, logger, key_classes=None):
     parse as one type is retried as the next, and None means it could not
     be loaded.
     """
-    for key_class in key_classes or [k for _, k in _KEY_TYPES]:
+    import paramiko  # Deferred: see the note at the top of the module.
+
+    for key_class in key_classes or [k for _, k in _key_types()]:
         try:
             key = key_class.from_private_key_file(pkey_file,
                                                   password=password)
@@ -241,6 +257,11 @@ class SSHTunnel:
         logged and leaves the values applied before it, as sshtunnel's
         ``return`` inside ``finally`` did.
         """
+        # Deferred (see the note at the top of the module), and outside the
+        # try below so that a missing paramiko is not mistaken for a bad
+        # configuration file.
+        import paramiko
+
         host = self.ssh_host
         port = self.ssh_port
         username = self.username
@@ -291,7 +312,7 @@ class SSHTunnel:
         if directories is None:
             directories = [DEFAULT_SSH_DIRECTORY]
         for directory in directories:
-            for name, key_class in _KEY_TYPES:
+            for name, key_class in _key_types():
                 path = os.path.expanduser(
                     os.path.join(directory, 'id_{0}'.format(name)))
                 try:
@@ -325,6 +346,8 @@ class SSHTunnel:
     # ------------------------------------------------------------------
 
     def _new_transport(self, host, port, proxy_command, compression):
+        import paramiko  # Deferred: see the note at the top of the module.
+
         if proxy_command:
             # sshtunnel built one ProxyCommand and reused it for every
             # attempt, so after a failed key the next attempt had a dead
@@ -356,6 +379,8 @@ class SSHTunnel:
         verified (``hostkey=None``), which is what sshtunnel did when no
         ``ssh_host_key`` was given, and pgAdmin never gave one.
         """
+        import paramiko  # Deferred: see the note at the top of the module.
+
         host, port, username, pkey_file, proxy_command, compression = \
             self._read_ssh_config()
         self.logger.info("Connecting to gateway: %s:%s as user '%s'",

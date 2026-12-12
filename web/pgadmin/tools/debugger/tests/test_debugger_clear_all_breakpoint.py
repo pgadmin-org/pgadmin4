@@ -18,8 +18,6 @@ from pgadmin.browser.server_groups.servers.databases.schemas.functions \
     .tests import utils as funcs_utils
 from pgadmin.browser.server_groups.servers.databases.tests import \
     utils as db_utils
-from config import PG_DEFAULT_DRIVER
-from pgadmin.utils.constants import PSYCOPG3
 
 
 class DebuggerClearAllBreakpoint(BaseTestGenerator):
@@ -30,11 +28,6 @@ class DebuggerClearAllBreakpoint(BaseTestGenerator):
 
     def setUp(self):
         super().setUp()
-        # This is added because debugger_utils.start_listener() does not return
-        # any response, hence thread hangs.
-        # Ref - https://github.com/pgadmin-org/pgadmin4/issues/7136
-        if PG_DEFAULT_DRIVER == PSYCOPG3:
-            self.skipTest('Skip for psycopg3.')
         if sys.platform == 'win32':
             self.skipTest('PSQL disabled for windows')
 

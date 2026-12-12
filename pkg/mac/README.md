@@ -90,6 +90,73 @@ directory with:
     cp /tmp/pgadmin-icon/Assets.car .
 
 
+## Disk image layout
+
+*dmg.DS_Store* is the Finder metadata that gives the disk image its
+appearance, and is copied into the root of the volume as *.DS_Store* when the
+image is built. It holds:
+
+- the window settings: an 800 by 400 window at 200, 280, with the toolbar,
+  sidebar, path bar and status bar hidden;
+- the icon view settings: 128 pixel icons with 16 point labels underneath,
+  no automatic arrangement, and a picture background given as an alias to
+  */.background/dmg-background.png* on the volume;
+- the icon positions: *pgAdmin 4.app* at 200, 220 and *Applications* at 600,
+  220.
+
+It is a binary file, made by hand in Finder in late 2020 against a pgAdmin
+4.29 disk image from the NW.js runtime work, committed in January 2021 and
+carried unchanged since. Nothing generates it during the build. The build
+creates the image with *hdiutil create -srcfolder*, which never mounts a
+volume, and so cannot have Finder write the layout itself.
+
+What ties it to the rest of the build is the volume name, which is
+*APP_NAME* from *web/branding.py*. The background alias records the volume
+as */Volumes/pgAdmin 4*, and the icon positions are keyed by the file names
+*pgAdmin 4.app* and *Applications*. Under any other name Finder silently
+ignores the background and the positions, so *_create_dmg* in
+*build-functions.sh* reads the volume name out of the file with *strings* and
+fails the build if it differs from *APP_NAME*. The background must likewise
+stay at *.background/dmg-background.png*. To see the name the file expects:
+
+    strings -a pkg/mac/dmg.DS_Store | grep /Volumes/
+
+If *APP_NAME* changes, regenerate the file on a Mac, in a logged-in session
+since Finder does the work:
+
+1. Create and attach a writable image with the new volume name. Keep it under
+   */tmp* or similar, because the file records the path of the image it was
+   made on, and anything personal in that path would be committed with it:
+
+       hdiutil create -size 1g -fs HFS+ -volname "<APP_NAME>" /tmp/layout.dmg
+       hdiutil attach /tmp/layout.dmg
+
+2. Populate it as the build does: a built *<APP_NAME>.app*, a symlink to
+   */Applications*, and *dmg-background.png* in a *.background* directory:
+
+       cp -R "<path to the built bundle>/<APP_NAME>.app" "/Volumes/<APP_NAME>/"
+       ln -s /Applications "/Volumes/<APP_NAME>/Applications"
+       mkdir "/Volumes/<APP_NAME>/.background"
+       cp pkg/mac/dmg-background.png "/Volumes/<APP_NAME>/.background/"
+
+3. Open the volume in Finder and recreate the settings listed above: hide the
+   toolbar, sidebar, path bar and status bar from the *View* menu; size and
+   place the window; in *View > Show View Options* choose the icon size, text
+   size, label position and *Picture* background, selecting
+   *.background/dmg-background.png* (press *Cmd-Shift-.* in the file chooser
+   to show hidden files); and drag the two icons into place.
+
+4. Close the window, give Finder a few seconds to write *.DS_Store*, then copy
+   it back and detach the image:
+
+       cp "/Volumes/<APP_NAME>/.DS_Store" pkg/mac/dmg.DS_Store
+       hdiutil detach "/Volumes/<APP_NAME>"
+
+5. Check that *strings -a pkg/mac/dmg.DS_Store* shows */Volumes/<APP_NAME>*
+   and nothing personal, then build the DMG and open it to confirm the
+   background and icon positions.
+
+
 ## Building
 
 1. The version of Python that gets bundled is read from

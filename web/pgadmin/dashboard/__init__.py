@@ -413,7 +413,10 @@ def dashboard_stats(sid=None, did=None):
             "/".join([g.template_path, 'dashboard_stats.sql']), did=did,
             chart_names=chart_names,
         )
-        _, res = g.conn.execute_dict(sql)
+        status, res = g.conn.execute_dict(sql)
+
+        if not status:
+            return internal_server_error(errormsg=str(res))
 
         for chart_row in res['rows']:
             resp_data[chart_row['chart_name']] = json.loads(

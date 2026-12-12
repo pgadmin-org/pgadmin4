@@ -9,6 +9,7 @@
 
 """Verify that external authentication providers are only loaded in server
 mode, and that desktop mode is left with internal authentication alone.
+LDAP is further only loaded when it is in AUTHENTICATION_SOURCES.
 """
 
 import sys
@@ -31,13 +32,20 @@ EXTERNAL_MODULES = [
 
 
 class AuthSourceGatingTestCase(BaseTestGenerator):
-    """Checks AuthSourceRegistry.load_modules() honours config.SERVER_MODE."""
+    """Checks AuthSourceRegistry.load_modules() honours config.SERVER_MODE,
+    and config.AUTHENTICATION_SOURCES for LDAP."""
 
     scenarios = [
         ('desktop mode registers internal authentication only',
-         dict(server_mode=False)),
-        ('server mode registers every external provider',
-         dict(server_mode=True)),
+         dict(server_mode=False, auth_sources=['internal', 'ldap'],
+              expected=[])),
+        ('server mode registers every external provider when LDAP is '
+         'configured',
+         dict(server_mode=True, auth_sources=['internal', 'ldap'],
+              expected=EXTERNAL_SOURCES)),
+        ('server mode does not load LDAP when it is not configured',
+         dict(server_mode=True, auth_sources=['internal'],
+              expected=[s for s in EXTERNAL_SOURCES if s != 'ldap'])),
     ]
 
     # Pure registry-contract test - no Postgres server interaction needed, so
@@ -46,6 +54,7 @@ class AuthSourceGatingTestCase(BaseTestGenerator):
         import pgadmin.authenticate as auth_package
 
         self._orig_server_mode = config.SERVER_MODE
+        self._orig_auth_sources = config.AUTHENTICATION_SOURCES
         self._orig_registry = dict(AuthSourceRegistry._registry or {})
         self._orig_objects = dict(AuthSourceRegistry._objects or {})
         self._orig_modules = {
@@ -58,6 +67,7 @@ class AuthSourceGatingTestCase(BaseTestGenerator):
         import pgadmin.authenticate as auth_package
 
         config.SERVER_MODE = self._orig_server_mode
+        config.AUTHENTICATION_SOURCES = self._orig_auth_sources
         AuthSourceRegistry._registry = self._orig_registry
         AuthSourceRegistry._objects = self._orig_objects
         # Put the original provider modules back too. The restored registry
@@ -105,6 +115,7 @@ class AuthSourceGatingTestCase(BaseTestGenerator):
 
     def runTest(self):
         config.SERVER_MODE = self.server_mode
+        config.AUTHENTICATION_SOURCES = self.auth_sources
         self._reset_registry()
 
         AuthSourceRegistry.load_modules(_MockApp() if self.server_mode
@@ -116,21 +127,20 @@ class AuthSourceGatingTestCase(BaseTestGenerator):
             "Internal authentication must be registered in both modes")
 
         for source, module in zip(EXTERNAL_SOURCES, EXTERNAL_MODULES):
-            if self.server_mode:
+            if source in self.expected:
                 self.assertIn(
                     source, registered,
-                    "{0} must be registered in server mode".format(source))
+                    "{0} must be registered".format(source))
                 self.assertIn(
                     module, sys.modules,
-                    "{0} must be imported in server mode".format(module))
+                    "{0} must be imported".format(module))
             else:
                 self.assertNotIn(
                     source, registered,
-                    "{0} must not be registered in desktop mode".format(
-                        source))
+                    "{0} must not be registered".format(source))
                 self.assertNotIn(
                     module, sys.modules,
-                    "{0} must not be imported in desktop mode".format(module))
+                    "{0} must not be imported".format(module))
 
 
 class _MockApp:

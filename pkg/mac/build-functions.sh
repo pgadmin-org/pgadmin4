@@ -81,6 +81,7 @@ _build_runtime() {
     cp -R "${SOURCE_DIR}/runtime/src" "${BUNDLE_DIR}/Contents/Resources/app/"
     cp "${SOURCE_DIR}/runtime/package.json" "${BUNDLE_DIR}/Contents/Resources/app/"
     cp "${SOURCE_DIR}/runtime/.yarnrc.yml" "${BUNDLE_DIR}/Contents/Resources/app/"
+    cp "${SOURCE_DIR}/runtime/yarn.lock" "${BUNDLE_DIR}/Contents/Resources/app/"
 
     # Install the runtime node_modules, then replace the package.json
     pushd "${BUNDLE_DIR}/Contents/Resources/app/" > /dev/null || exit
@@ -90,10 +91,17 @@ _build_runtime() {
             exit 1
         fi
         yarn set version "${YARN_VERSION}"
+        # Install from the committed lockfile, failing if it does not match
+        # package.json. 'yarn workspaces focus' has no --immutable option and
+        # silently re-resolves anything the lockfile does not cover, so a full
+        # immutable install (without running build scripts, such as the
+        # electron download) checks the lockfile first, and the focused
+        # install then drops the dev dependencies.
+        yarn install --immutable --mode=skip-build
         yarn workspaces focus --production
 
-        # remove the yarn cache
-        rm -rf .yarn .yarn*
+        # remove the yarn cache and lockfile
+        rm -rf .yarn .yarn* yarn.lock
     popd > /dev/null || exit
 }
 
@@ -710,7 +718,37 @@ open(sys.argv[2], "w").write(tpl)' "${template}" "${plist}"
     }
 }
 
+_check_dmg_ds_store() {
+    # dmg.DS_Store holds the disk image's window and icon layout, and its
+    # background image alias records the path of the volume it was made on,
+    # /Volumes/<name>. On a volume with any other name Finder ignores the
+    # background and the icon positions without complaint, so the image would
+    # ship unstyled whilst the build succeeded. The name is read from the file
+    # itself, so this cannot drift from what the file actually contains.
+    local ds_store="${SCRIPT_DIR}/dmg.DS_Store"
+    local expected
+
+    expected=$(strings -a "${ds_store}" | sed -n 's|^.\{0,1\}/Volumes/||p' | sort -u)
+
+    if [ -z "${expected}" ] || [ "$(echo "${expected}" | wc -l)" -ne 1 ]; then
+        echo "ERROR: Could not find a single volume name in ${ds_store}."
+        echo "       See 'Disk image layout' in pkg/mac/README.md."
+        exit 1
+    fi
+
+    if [ "${expected}" != "${APP_NAME}" ]; then
+        echo "ERROR: ${ds_store} was made for a volume named '${expected}', but"
+        echo "       APP_NAME is '${APP_NAME}', so the disk image would have no"
+        echo "       background or icon layout. Regenerate the file for the new"
+        echo "       name as described under 'Disk image layout' in"
+        echo "       pkg/mac/README.md."
+        exit 1
+    fi
+}
+
 _create_dmg() {
+    _check_dmg_ds_store
+
     # Build the image straight from a staged directory, rather than mounting a
     # read/write volume, populating it and unmounting again.
     #
@@ -754,10 +792,21 @@ _create_dmg() {
     ln -s /Applications "${stage}/Applications"
 
     # C marks the volume root as having a custom icon, so .VolumeIcon.icns is
-    # used; E hides the bundle's extension in Finder. These are what create-dmg
-    # set via --volicon and --hide-extension.
+    # used. This is what create-dmg set via --volicon.
+    #
+    # Nothing may set attributes on the bundle itself: it is already signed,
+    # and a com.apple.FinderInfo attribute on it (which is what SetFile -a E,
+    # create-dmg's --hide-extension, wrote to hide the .app extension) makes
+    # `codesign --verify --strict` reject the app on the volume and wherever
+    # it is copied to. Finder hides the extension of an application anyway.
+    # See issue #11002.
     SetFile -a C "${stage}" || echo "WARNING: could not set the custom icon attribute"
-    SetFile -a E "${stage}/${APP_NAME}.app" || echo "WARNING: could not hide the bundle extension"
+
+    echo "Verifying the staged bundle's signature strictly..."
+    codesign --verify --deep --strict --verbose=2 "${stage}/${APP_NAME}.app" || {
+        echo 'ERROR: The staged bundle failed strict signature verification.'
+        exit 1
+    }
 
     echo "Creating the disk image..."
     rm -f "${DMG_NAME}"
