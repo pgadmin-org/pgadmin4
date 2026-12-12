@@ -9,6 +9,7 @@
 
 from flask import Response
 import json
+import uuid
 
 from pgadmin.tools.sqleditor.utils.start_running_query import StartRunningQuery
 from pgadmin.utils.exception import ConnectionLost, SSHTunnelConnectionLost
@@ -400,3 +401,31 @@ class StartRunningQueryTest(BaseTestGenerator):
             staticmethod(self.is_begin_required_for_sql_query)
         StartRunningQuery.is_rollback_statement_required = \
             staticmethod(self.is_rollback_statement_required)
+
+
+class StartRunningQueryConnectionIdTest(BaseTestGenerator):
+    """
+    A command keeps its own connection id, and one without an id gets a new
+    Query Tool id rather than a random number another tool may hold
+    (issue #11048).
+    """
+
+    scenarios = [
+        ('A command with a connection id keeps it',
+         dict(conn_id='qt_existing')),
+        ('A command without a connection id gets a new one',
+         dict(conn_id=None)),
+    ]
+
+    def runTest(self):
+        from pgadmin.tools.sqleditor import _CONN_ID_PREFIX
+        query = StartRunningQuery(MagicMock(), MagicMock())
+        query._StartRunningQuery__retrieve_connection_id(
+            MagicMock(conn_id=self.conn_id))
+        if self.conn_id is not None:
+            self.assertEqual(query.connection_id, self.conn_id)
+        else:
+            conn_id = query.connection_id
+            self.assertTrue(conn_id.startswith(_CONN_ID_PREFIX), conn_id)
+            self.assertEqual(
+                uuid.UUID(hex=conn_id[len(_CONN_ID_PREFIX):]).version, 4)
