@@ -76,10 +76,11 @@ jobs:
     strategy:
       fail-fast: false
       # Bugs that depend on the server version are in catalog queries, and
-      # show up on any platform, so Linux runs every version whilst Windows
-      # and macOS run only the newest. One more Linux job runs on the oldest
-      # Python we support, and one on the oldest PostgreSQL with pg_timetable
-      # 6.3.0 to cover the schema without timetable.task.live.
+      # show up on any platform, so Linux runs every version with the current
+      # pg_timetable whilst Windows and macOS run only the newest. One more
+      # Linux job runs on the oldest PostgreSQL with pg_timetable 6.3.0 to
+      # cover the schema without timetable.task.live, and one on the oldest
+      # Python we support.
       #
       # Pull requests run only the Linux jobs, keeping every server version;
       # the platform and Python jobs wait for the push to master after
@@ -452,14 +453,14 @@ jobs:
         if: success() || failure()
         uses: actions/upload-artifact@v7
         with:
-          name: server-log-${{ matrix.os }}-pg${{ matrix.pgver }}-py${{ matrix.python }}
+          name: server-log-${{ matrix.os }}-pg${{ matrix.pgver }}-py${{ matrix.python }}-pgt${{ matrix.pgtver }}
           path: var/pgadmin4.log
 
       - name: Archive regression log
         if: success() || failure()
         uses: actions/upload-artifact@v7
         with:
-          name: regression-log-${{ matrix.os }}-pg${{ matrix.pgver }}-py${{ matrix.python }}
+          name: regression-log-${{ matrix.os }}-pg${{ matrix.pgver }}-py${{ matrix.python }}-pgt${{ matrix.pgtver }}
           path: web/regression/regression.log
 
 
