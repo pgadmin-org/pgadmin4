@@ -122,24 +122,27 @@ maintenance:
 
 * Click *CLUSTER* to instruct PostgreSQL to cluster the selected table.
 
-* Click *REPACK* to rewrite the selected table, or every table in the
-  database, into a new file without dead space, optionally reordering the rows
-  by an index. REPACK replaces *VACUUM FULL* and *CLUSTER*, and is available
-  from v19 onwards.
+* Click *REPACK* to rewrite the selected table into a new file without dead
+  space, optionally reordering the rows by an index. When a database is
+  selected, every table and materialized view in it on which you have the
+  MAINTAIN privilege is repacked. REPACK replaces *VACUUM FULL* and *CLUSTER*,
+  and is available from v19 onwards.
 
    * Move the *ANALYZE* switch to the *Yes* position to analyze the table once
      it has been repacked.
 
    * Move the *CONCURRENTLY* switch to the *Yes* position to repack the table
-     without blocking reads and writes on it.
+     while allowing reads and writes on it; these are blocked only briefly,
+     while the old and new files are swapped at the end.
 
    * Move the *USING INDEX* switch to the *Yes* position to reorder the rows by
      the index each table has been marked to cluster on. When an index is
      selected in the object explorer, the rows are always reordered by that
      index.
 
-   *ANALYZE* and *CONCURRENTLY* are enabled only when a single, non-partitioned
-   table is selected in the object explorer.
+   *ANALYZE* and *CONCURRENTLY* are enabled only when the target is a single,
+   non-partitioned table: a table, a partition, or an index or constraint on
+   one, selected in the object explorer.
 
 To exclude status messages from the process output, move the *Verbose Messages*
 switch to the *No* position; by default, status messages are included.

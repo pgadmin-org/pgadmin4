@@ -382,7 +382,7 @@ export class VacuumSchema extends BaseUISchema {
         }
         return false;
       },
-      helpMessage: gettext('This option is enabled only when a single, non-partitioned table is selected in the object explorer.'),
+      helpMessage: gettext('This option is enabled only when the selected object is, or belongs to, a single, non-partitioned table or partition.'),
       min_version: 190000,
     }, {
       id: 'repack_concurrently',
@@ -400,7 +400,7 @@ export class VacuumSchema extends BaseUISchema {
         }
         return false;
       },
-      helpMessage: gettext('This option is enabled only when a single, non-partitioned table is selected in the object explorer.'),
+      helpMessage: gettext('This option is enabled only when the selected object is, or belongs to, a single, non-partitioned table or partition.'),
       min_version: 190000,
     }, {
       id: 'repack_using_index',
