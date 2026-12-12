@@ -72,27 +72,30 @@ permissions:
 jobs:
   run-python-tests-pg:
     env:
-      PG_TIMETABLE_VERSION: ${{ inputs.pg_timetable_version || '6.3.0' }}
+      PG_TIMETABLE_VERSION: ${{ inputs.pg_timetable_version || matrix.pgtver || '7.1.0' }}
     strategy:
       fail-fast: false
       # Bugs that depend on the server version are in catalog queries, and
-      # show up on any platform, so Linux runs every version whilst Windows
-      # and macOS run only the newest. One more Linux job runs on the oldest
+      # show up on any platform, so Linux runs every version with the current
+      # pg_timetable whilst Windows and macOS run only the newest. One more
+      # Linux job runs on the oldest PostgreSQL with pg_timetable 6.3.0 to
+      # cover the schema without timetable.task.live, and one on the oldest
       # Python we support.
       #
       # Pull requests run only the Linux jobs, keeping every server version;
       # the platform and Python jobs wait for the push to master after
       # merging, to keep pull requests out of the queue for runners. The
-      # pull request list repeats an existing Linux job, which adds nothing,
-      # so that include is never empty.
+      # pull request include list pins the pg_timetable 6.3.0 job, so that
+      # include is never empty.
       matrix:
         os: [ubuntu-22.04]
         pgver: [15, 16, 17, 18, 19]
         python: [packaged]
+        pgtver: ['7.1.0']
         include: >-
           ${{ fromJSON(github.event_name == 'pull_request'
-          && '[{"os": "ubuntu-22.04", "pgver": 19, "python": "packaged"}]'
-          || '[{"os": "macos-latest", "pgver": 19, "python": "packaged"}, {"os": "windows-latest", "pgver": 19, "python": "packaged"}, {"os": "ubuntu-22.04", "pgver": 19, "python": "3.9"}]') }}
+          && '[{"os": "ubuntu-22.04", "pgver": 15, "python": "packaged", "pgtver": "6.3.0"}]'
+          || '[{"os": "macos-latest", "pgver": 19, "python": "packaged", "pgtver": "7.1.0"}, {"os": "windows-latest", "pgver": 19, "python": "packaged", "pgtver": "7.1.0"}, {"os": "ubuntu-22.04", "pgver": 19, "python": "3.9", "pgtver": "7.1.0"}, {"os": "ubuntu-22.04", "pgver": 15, "python": "packaged", "pgtver": "6.3.0"}]') }}
 
     runs-on: ${{ matrix.os }}
 
@@ -450,14 +453,14 @@ jobs:
         if: success() || failure()
         uses: actions/upload-artifact@v7
         with:
-          name: server-log-${{ matrix.os }}-pg${{ matrix.pgver }}-py${{ matrix.python }}
+          name: server-log-${{ matrix.os }}-pg${{ matrix.pgver }}-py${{ matrix.python }}-pgt${{ matrix.pgtver }}
           path: var/pgadmin4.log
 
       - name: Archive regression log
         if: success() || failure()
         uses: actions/upload-artifact@v7
         with:
-          name: regression-log-${{ matrix.os }}-pg${{ matrix.pgver }}-py${{ matrix.python }}
+          name: regression-log-${{ matrix.os }}-pg${{ matrix.pgver }}-py${{ matrix.python }}-pgt${{ matrix.pgtver }}
           path: web/regression/regression.log
 
 

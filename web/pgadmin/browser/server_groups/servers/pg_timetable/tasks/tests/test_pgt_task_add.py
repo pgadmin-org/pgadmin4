@@ -52,6 +52,13 @@ class PgtTaskAddTestCase(BaseTestGenerator):
             is_present = pgt_utils.verify_pgtimetable_task(self)
             self.assertTrue(is_present,
                             "pgTimetable task was not created successfully.")
+
+            if ('live' in self.data and
+                    pgt_utils.pgtimetable_task_live_column_exists(self)):
+                self.assertEqual(
+                    pgt_utils.get_pgtimetable_task_live(self, self.task_id),
+                    self.data['live']
+                )
         else:
             if self.mocking_required:
                 with patch(self.mock_data["function_name"],
