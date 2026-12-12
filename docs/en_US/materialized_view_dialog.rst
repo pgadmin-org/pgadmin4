@@ -78,6 +78,9 @@ for the table and the associated toast table. To change the default values:
   operations.
 * Changing *Autovacuum enabled?* to *Not set* will reset autovacuum_enabled.
 
+The parameters listed in the *Vacuum table* depend on the version of the
+server.
+
 Click the *Security* tab to continue.
 
 .. image:: images/materialized_view_security.png

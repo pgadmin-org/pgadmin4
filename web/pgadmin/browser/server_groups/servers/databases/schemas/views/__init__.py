@@ -2077,21 +2077,37 @@ class MViewNode(ViewNode, VacuumSettings):
         if 'changed' not in data[vacuum_key]:
             return
 
+        # Previous values, as parsed from the reloptions
+        old_values = {
+            row['name']: row['value']
+            for row in old_data.get(vacuum_key, [])
+            if row.get('value') is not None
+        }
+
         for item in data[vacuum_key]['changed']:
-            old_data_item_key = item['name']
+            old_value = old_values.get(item['name'])
             if vacuum_key == 'vacuum_toast':
-                old_data_item_key = 'toast_' + item['name']
                 item['name'] = 'toast.' + item['name']
 
             if 'value' not in item.keys():
                 continue
             if item['value'] is None:
-                if old_data[old_data_item_key] != item['value']:
+                if old_value is not None:
                     data['vacuum_data']['reset'].append(item)
-            elif old_data[old_data_item_key] is None or \
-                float(old_data[old_data_item_key]) != \
-                    float(item['value']):
+            elif old_value is None or \
+                    MViewNode._vacuum_value_changed(old_value, item['value']):
                 data['vacuum_data']['changed'].append(item)
+
+    @staticmethod
+    def _vacuum_value_changed(old_value, new_value):
+        """
+        Return True if a vacuum setting value differs from the previous one,
+        comparing numerically where both are numbers.
+        """
+        try:
+            return float(old_value) != float(new_value)
+        except (TypeError, ValueError):
+            return str(old_value) != str(new_value)
 
     def _getSQL_existing(self, did, data, vid):
         """
@@ -2363,28 +2379,12 @@ class MViewNode(ViewNode, VacuumSettings):
 
         # Enable custom autovaccum only if one of the options is set
         # or autovacuum is set
-        res['rows'][0]['autovacuum_custom'] = any([
-            res['rows'][0]['autovacuum_vacuum_threshold'],
-            res['rows'][0]['autovacuum_vacuum_scale_factor'],
-            res['rows'][0]['autovacuum_analyze_threshold'],
-            res['rows'][0]['autovacuum_analyze_scale_factor'],
-            res['rows'][0]['autovacuum_vacuum_cost_delay'],
-            res['rows'][0]['autovacuum_vacuum_cost_limit'],
-            res['rows'][0]['autovacuum_freeze_min_age'],
-            res['rows'][0]['autovacuum_freeze_max_age'],
-            res['rows'][0]['autovacuum_freeze_table_age']]) \
+        res['rows'][0]['autovacuum_custom'] = \
+            self.has_custom_vacuum_settings(res['rows'][0], 'table') \
             or res['rows'][0]['autovacuum_enabled'] in ('t', 'f')
 
-        res['rows'][0]['toast_autovacuum'] = any([
-            res['rows'][0]['toast_autovacuum_vacuum_threshold'],
-            res['rows'][0]['toast_autovacuum_vacuum_scale_factor'],
-            res['rows'][0]['toast_autovacuum_analyze_threshold'],
-            res['rows'][0]['toast_autovacuum_analyze_scale_factor'],
-            res['rows'][0]['toast_autovacuum_vacuum_cost_delay'],
-            res['rows'][0]['toast_autovacuum_vacuum_cost_limit'],
-            res['rows'][0]['toast_autovacuum_freeze_min_age'],
-            res['rows'][0]['toast_autovacuum_freeze_max_age'],
-            res['rows'][0]['toast_autovacuum_freeze_table_age']]) \
+        res['rows'][0]['toast_autovacuum'] = \
+            self.has_custom_vacuum_settings(res['rows'][0], 'toast') \
             or res['rows'][0]['toast_autovacuum_enabled'] in ('t', 'f')
 
         res['rows'][0]['vacuum_settings_str'] = ''
