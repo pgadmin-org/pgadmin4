@@ -356,7 +356,12 @@ export default class SubscriptionSchema extends BaseUISchema{
       readonly: obj.isConnect, deps :['connect', 'host', 'port', 'server'],
       helpMessage: gettext('Specifies whether the command should create the replication slot on the publisher. This field will be disabled and set to false if the subscription connects to the same database. Otherwise, the CREATE SUBSCRIPTION call will hang.'),
       helpMessageMode: ['edit', 'create'],
-      depChange: (state) => {
+      depChange: (state, source) => {
+        // The listener also fires on the field's own change; keep the
+        // user's choice then, so an existing slot can be used.
+        if(_.last(source) === 'create_slot') {
+          return;
+        }
         // Set create_slot to false if same DB, else true
         if(obj.isSameDB(state)) {
           state.create_slot = false;

@@ -131,6 +131,15 @@ describe('SubscriptionSchema', () => {
     expect(schemaObj.isSameDB(state)).toBe(false);
   });
 
+  it('create slot keeps the user choice on its own change', () => {
+    let createSlot = _.find(schemaObj.fields, (f)=>f.id=='create_slot');
+    let state = {server: 'fs1', create_slot: false};
+    createSlot.depChange(state, ['create_slot']);
+    expect(state.create_slot).toBe(false);
+    createSlot.depChange(state, ['server']);
+    expect(state.create_slot).toBe(true);
+  });
+
   it('PostgreSQL 19 options', () => {
     for(const id of ['server', 'retain_dead_tuples', 'max_retention_duration', 'retention_active', 'wal_receiver_timeout']) {
       expect(_.find(schemaObj.fields, (f)=>f.id==id).min_version).toBe(190000);
