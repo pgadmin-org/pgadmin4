@@ -886,6 +886,124 @@ class MaintenanceCreateJobTest(BaseTestGenerator):
              expected_cmd_opts=['CLUSTER VERBOSE my_schema.my_table '
                                 'USING my_index;\n'],
          )),
+        ('When maintaining the database with REPACK',
+         dict(
+             class_params=dict(
+                 sid=1,
+                 name='test_maintenance_server',
+                 port=5444,
+                 host='localhost',
+                 username='postgres'
+             ),
+             params=dict(
+                 database='postgres',
+                 op='REPACK',
+                 verbose=True
+             ),
+             url=MAINTENANCE_URL,
+             expected_cmd_opts=['REPACK (VERBOSE);\n'],
+         )),
+        ('When maintaining the database with REPACK USING INDEX',
+         dict(
+             class_params=dict(
+                 sid=1,
+                 name='test_maintenance_server',
+                 port=5444,
+                 host='localhost',
+                 username='postgres'
+             ),
+             params=dict(
+                 database='postgres',
+                 op='REPACK',
+                 repack_using_index=True,
+                 verbose=False
+             ),
+             url=MAINTENANCE_URL,
+             expected_cmd_opts=['REPACK USING INDEX;\n'],
+         )),
+        ('When maintaining a table with REPACK ANALYZE, CONCURRENTLY',
+         dict(
+             class_params=dict(
+                 sid=1,
+                 name='test_maintenance_server',
+                 port=5444,
+                 host='localhost',
+                 username='postgres'
+             ),
+             params=dict(
+                 database='postgres',
+                 schema='my_schema',
+                 table='my_table',
+                 op='REPACK',
+                 repack_analyze=True,
+                 repack_concurrently=True,
+                 verbose=True
+             ),
+             url=MAINTENANCE_URL,
+             expected_cmd_opts=['REPACK (VERBOSE, ANALYZE, CONCURRENTLY) '
+                                'my_schema.my_table;\n'],
+         )),
+        ('When maintaining a table with REPACK using its clustering index',
+         dict(
+             class_params=dict(
+                 sid=1,
+                 name='test_maintenance_server',
+                 port=5444,
+                 host='localhost',
+                 username='postgres'
+             ),
+             params=dict(
+                 database='postgres',
+                 schema='my_schema',
+                 table='my_table',
+                 op='REPACK',
+                 repack_using_index=True,
+                 verbose=False
+             ),
+             url=MAINTENANCE_URL,
+             expected_cmd_opts=['REPACK my_schema.my_table USING INDEX;\n'],
+         )),
+        ('When maintaining an index with REPACK',
+         dict(
+             class_params=dict(
+                 sid=1,
+                 name='test_maintenance_server',
+                 port=5444,
+                 host='localhost',
+                 username='postgres'
+             ),
+             params=dict(
+                 database='postgres',
+                 schema='my_schema',
+                 table='my_table',
+                 index='my_index',
+                 op='REPACK',
+                 repack_using_index=True,
+                 verbose=True
+             ),
+             url=MAINTENANCE_URL,
+             expected_cmd_opts=['REPACK (VERBOSE) my_schema.my_table '
+                                'USING INDEX my_index;\n'],
+         )),
+        ('When maintaining with VACUUM the REPACK options are ignored',
+         dict(
+             class_params=dict(
+                 sid=1,
+                 name='test_maintenance_server',
+                 port=5444,
+                 host='localhost',
+                 username='postgres'
+             ),
+             params=dict(
+                 database='postgres',
+                 op='VACUUM',
+                 repack_analyze=True,
+                 repack_concurrently=True,
+                 verbose=False
+             ),
+             url=MAINTENANCE_URL,
+             expected_cmd_opts=['VACUUM;\n'],
+         )),
         ('When maintaining an object the database is passed as a quoted '
          'connection string via --dbname (injection guard)',
          dict(

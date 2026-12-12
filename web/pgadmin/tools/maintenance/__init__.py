@@ -108,6 +108,8 @@ class Message(IProcessDesc):
                 op = _('REINDEX SCHEMA')
         elif self.data['op'] == "CLUSTER":
             op = _('CLUSTER')
+        elif self.data['op'] == "REPACK":
+            op = _('REPACK')
 
         res = _("{0} {1} of server {2}")
         return res.format(op, self.get_object_msg(), self.get_server_name())
