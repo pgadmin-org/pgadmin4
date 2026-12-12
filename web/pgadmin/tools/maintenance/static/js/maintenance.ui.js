@@ -29,6 +29,30 @@ export class VacuumSchema extends BaseUISchema {
   isApplicableForReindex(state) {
     return state?.op ? state.op == 'REINDEX' : false;
   }
+  isApplicableForRepack(state) {
+    return state?.op ? state.op == 'REPACK' : false;
+  }
+  // The table REPACK would rebuild: a selected partition, or the table the
+  // selected node belongs to. A materialized view is never the target, as
+  // REPACK is not offered for one.
+  getRepackTarget() {
+    let nodeInfo = this.top?.nodeInfo;
+    return nodeInfo?.partition ?? nodeInfo?.table;
+  }
+  // REPACK's ANALYZE and CONCURRENTLY options both need a single,
+  // non-partitioned table.
+  isApplicableForRepackTable(state) {
+    let target = this.getRepackTarget();
+    return this.isApplicableForRepack(state) && Boolean(target) &&
+      !target.is_partitioned;
+  }
+  // An index, primary key or unique constraint is itself the index to
+  // repack by.
+  isIndexNode() {
+    let nodeInfo = this.top?.nodeInfo;
+    return Boolean(nodeInfo?.index || nodeInfo?.primary_key ||
+      nodeInfo?.unique_constraint);
+  }
   isApplicableForOnly(state) {
     return (state?.op == 'VACUUM' || state?.op == 'ANALYZE') &&
       Boolean(this.top?.nodeInfo?.table);
@@ -342,6 +366,64 @@ export class VacuumSchema extends BaseUISchema {
         return false;
       },
       min_version: 140000,
+    }, {
+      id: 'repack_analyze',
+      deps: ['op'],
+      type: 'switch',
+      label: gettext('ANALYZE'),
+      inlineGroup: 'operations',
+      visible: function(state) {
+        return obj.isApplicableForRepack(state);
+      },
+      disabled: function(state) {
+        if (!obj.isApplicableForRepackTable(state)) {
+          state.repack_analyze = false;
+          return true;
+        }
+        return false;
+      },
+      helpMessage: gettext('This option is enabled only when a single, non-partitioned table is selected in the object explorer.'),
+      min_version: 190000,
+    }, {
+      id: 'repack_concurrently',
+      deps: ['op'],
+      type: 'switch',
+      label: gettext('CONCURRENTLY'),
+      inlineGroup: 'operations',
+      visible: function(state) {
+        return obj.isApplicableForRepack(state);
+      },
+      disabled: function(state) {
+        if (!obj.isApplicableForRepackTable(state)) {
+          state.repack_concurrently = false;
+          return true;
+        }
+        return false;
+      },
+      helpMessage: gettext('This option is enabled only when a single, non-partitioned table is selected in the object explorer.'),
+      min_version: 190000,
+    }, {
+      id: 'repack_using_index',
+      deps: ['op'],
+      type: 'switch',
+      label: gettext('USING INDEX'),
+      inlineGroup: 'operations',
+      visible: function(state) {
+        return obj.isApplicableForRepack(state);
+      },
+      disabled: function(state) {
+        if (!obj.isApplicableForRepack(state)) {
+          state.repack_using_index = false;
+          return true;
+        }
+        if (obj.isIndexNode()) {
+          state.repack_using_index = true;
+          return true;
+        }
+        return false;
+      },
+      helpMessage: gettext('Reorder the rows by the selected index or, if none is selected, by the index each table has been marked to cluster on.'),
+      min_version: 190000,
     }];
   }
 }
@@ -411,6 +493,12 @@ export default class MaintenanceSchema extends BaseUISchema {
             value: 'CLUSTER',
             disabled: obj.nodeInfo?.mview || obj.isSchemaNode()
           },
+          // REPACK replaces VACUUM FULL and CLUSTER from PostgreSQL 19.
+          ...(obj.nodeInfo?.server?.version >= 190000 ? [{
+            'label': gettext('REPACK'),
+            value: 'REPACK',
+            disabled: obj.nodeInfo?.mview || obj.isSchemaNode()
+          }] : []),
         ],
       },
       {

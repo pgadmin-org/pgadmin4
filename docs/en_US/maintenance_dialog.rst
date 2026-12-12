@@ -4,8 +4,8 @@
 `Maintenance Dialog`:index:
 ***************************
 
-Use the *Maintenance* dialog to VACUUM, ANALYZE, REINDEX or CLUSTER a database
-or selected database objects.
+Use the *Maintenance* dialog to VACUUM, ANALYZE, REINDEX, CLUSTER or REPACK a
+database or selected database objects.
 
 While this utility is useful for ad-hoc maintenance purposes, you are encouraged
 to perform automatic VACUUM jobs on a regular schedule.
@@ -121,6 +121,25 @@ maintenance:
     :align: center
 
 * Click *CLUSTER* to instruct PostgreSQL to cluster the selected table.
+
+* Click *REPACK* to rewrite the selected table, or every table in the
+  database, into a new file without dead space, optionally reordering the rows
+  by an index. REPACK replaces *VACUUM FULL* and *CLUSTER*, and is available
+  from v19 onwards.
+
+   * Move the *ANALYZE* switch to the *Yes* position to analyze the table once
+     it has been repacked.
+
+   * Move the *CONCURRENTLY* switch to the *Yes* position to repack the table
+     without blocking reads and writes on it.
+
+   * Move the *USING INDEX* switch to the *Yes* position to reorder the rows by
+     the index each table has been marked to cluster on. When an index is
+     selected in the object explorer, the rows are always reordered by that
+     index.
+
+   *ANALYZE* and *CONCURRENTLY* are enabled only when a single, non-partitioned
+   table is selected in the object explorer.
 
 To exclude status messages from the process output, move the *Verbose Messages*
 switch to the *No* position; by default, status messages are included.
