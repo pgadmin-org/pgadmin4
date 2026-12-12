@@ -90,6 +90,7 @@ define([
             return columnsList;
           }),
           isQueryExport: isQueryExport,
+          serverVersion: treeNodeInfo?.server?.version,
         }
       );
     },
