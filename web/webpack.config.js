@@ -40,6 +40,7 @@ const devToolVal = PRODUCTION ? false : 'eval';
 const analyzerMode = process.env.ANALYZE=='true' ? 'static' : 'disabled';
 
 const outputPath = __dirname + '/pgadmin/static/js/generated';
+const publicPath = sourceDir + '/js/public_path.js';
 
 // Expose libraries in app context so they need not to
 // require('libname') when used in a module
@@ -84,14 +85,16 @@ module.exports = [{
   // from configuration.
   context: __dirname,
   // Specify entry points of application
+  // Each script entry runs public_path.js first, so that asset URLs resolve
+  // against the generated directory rather than the page.
   entry: {
-    'app.bundle': sourceDir + '/bundle/app.js',
-    'security.pages': 'security.pages',
-    sqleditor: './pgadmin/tools/sqleditor/static/js/index.js',
-    schema_diff: './pgadmin/tools/schema_diff/static/js/index.js',
-    erd_tool: './pgadmin/tools/erd/static/js/index.js',
-    psql_tool: './pgadmin/tools/psql/static/js/index.js',
-    debugger: './pgadmin/tools/debugger/static/js/index.js',
+    'app.bundle': [publicPath, sourceDir + '/bundle/app.js'],
+    'security.pages': [publicPath, 'security.pages'],
+    sqleditor: [publicPath, './pgadmin/tools/sqleditor/static/js/index.js'],
+    schema_diff: [publicPath, './pgadmin/tools/schema_diff/static/js/index.js'],
+    erd_tool: [publicPath, './pgadmin/tools/erd/static/js/index.js'],
+    psql_tool: [publicPath, './pgadmin/tools/psql/static/js/index.js'],
+    debugger: [publicPath, './pgadmin/tools/debugger/static/js/index.js'],
     style: ['./pgadmin/static/css/style.css', './pgadmin/static/js/pgadmin.fonticon.js']
   },
   // path: The output directory for generated bundles(defined in entry)

@@ -3,6 +3,7 @@ const webpackShimAlias = require('./webpack.shim').resolveAlias;
 const webpackAliasToJestModules = ()=>{
   const ret = {
     '\\.svg\\?svgr$': '<rootDir>/regression/javascript/__mocks__/svg.js',
+    '\\.svg$': '<rootDir>/regression/javascript/__mocks__/file.js',
     'react-dom/server': 'react-dom/server.edge',
   };
   Object.keys(webpackShimAlias).forEach((an)=>{

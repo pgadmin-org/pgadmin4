@@ -1,6 +1,5 @@
 import { Box, Icon } from '@mui/material';
 import { useState } from 'react';
-import LoginImage from '../../img/login.svg?svgr';
 import { InputSelectNonSearch, InputText, MESSAGE_TYPE, NotifierMessage } from '../components/FormComponents';
 import BasePage, { SecurityButton } from './BasePage';
 import gettext from 'sources/gettext';
@@ -26,9 +25,11 @@ export default function LoginPage({userLanguage, langOptions, forgotPassUrl, csr
         left: 0,
         right: 0,
         marginRight: 'auto',
-        marginLeft: 'auto'
+        marginLeft: 'auto',
+        // Above the artwork panel, which is positioned and painted later.
+        zIndex: 2
       }} textCenter />}
-      <BasePage title={gettext('Login')} pageImage={<LoginImage style={{height: '100%', width: '100%'}} />} {...props}>
+      <BasePage title={gettext('Login')} {...props}>
         <form style={{display:'flex', gap:'15px', flexDirection:'column'}} action={loginUrl} method="POST">
           {showLoginForm &&
           <>
