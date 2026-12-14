@@ -92,11 +92,6 @@ COMMENT ON COLUMN {{conn|qtIdent(data.basensp, data.name, c.name)}}
 {#===========================================#}
 {% if data.columns and data.columns|length > 0 %}
 {% for c in data.columns %}
-{% if c.description %}
-
-COMMENT ON COLUMN {{conn|qtIdent(data.basensp, data.name, c.name)}}
-    IS {{c.description|qtLiteral(conn)}};
-{% endif %}
 {###  Add variables to column ###}
 {% if c.attoptions and c.attoptions|length > 0 %}
 

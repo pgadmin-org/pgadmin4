@@ -39,6 +39,7 @@
           {
             "name": "col1",
             "cltype": "bigint",
+            "description": "col1 comment",
             "coloptions": []
           },
           {
