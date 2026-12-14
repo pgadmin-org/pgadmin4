@@ -111,7 +111,8 @@ class TestPartitionedForeignKeyConstraints(BaseTestGenerator):
                 os.path.dirname(__file__), "..", "12_plus", "nodes.sql"
             ))
             props_tpl = file_as_template(os.path.join(
-                os.path.dirname(__file__), "..", props_version, "properties.sql"
+                os.path.dirname(__file__), "..", props_version,
+                "properties.sql"
             ))
 
             # Referencing a partitioned table should return only 1 FK
