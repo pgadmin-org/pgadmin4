@@ -2109,6 +2109,62 @@ class MViewNode(ViewNode, VacuumSettings):
         except (TypeError, ValueError):
             return str(old_value) != str(new_value)
 
+    @staticmethod
+    def _get_recreate_options(old_data, data):
+        """
+        Return the storage parameters for the WITH clause used when the
+        materialised view is dropped and recreated to change its definition:
+        the old reloptions merged with the changes in this save. Must be
+        called after the vacuum changes have been merged into
+        data['vacuum_data'].
+        """
+        options = []
+
+        for key, name in (('fillfactor', 'FILLFACTOR'),
+                          ('toast_tuple_target', 'TOAST_TUPLE_TARGET')):
+            value = data[key] if key in data else old_data.get(key)
+            if value not in (None, ''):
+                options.append({'name': name, 'value': value})
+
+        def is_toast(name):
+            return name.startswith(MViewNode.TOAST_STR)
+
+        # Turning the custom table or TOAST settings off resets all of them
+        skip_table = data.get('autovacuum_custom') is False
+        skip_toast = data.get('toast_autovacuum') is False
+
+        vacuum = {}
+        for vacuum_key, enabled_key, prefix, skip in (
+            ('vacuum_table', 'autovacuum_enabled', '', skip_table),
+            ('vacuum_toast', 'toast_autovacuum_enabled',
+             MViewNode.TOAST_STR, skip_toast)
+        ):
+            if skip:
+                continue
+
+            enabled = data.get(enabled_key, old_data.get(enabled_key))
+            if enabled in ('t', 'f'):
+                options.append({
+                    'name': prefix + 'autovacuum_enabled',
+                    'value': 'TRUE' if enabled == 't' else 'FALSE'
+                })
+
+            for row in old_data.get(vacuum_key, []):
+                if row.get('value') is not None:
+                    vacuum[prefix + row['name']] = row['value']
+
+        for item in data['vacuum_data']['reset']:
+            vacuum.pop(item['name'], None)
+        for item in data['vacuum_data']['changed']:
+            if not (skip_toast if is_toast(item['name']) else skip_table):
+                vacuum[item['name']] = item['value']
+
+        options.extend(
+            {'name': name, 'value': str(value).lower()}
+            for name, value in vacuum.items())
+
+        return options
+
     def _getSQL_existing(self, did, data, vid):
         """
         Used by getSQL to get SQL for existing mview.
@@ -2143,6 +2199,9 @@ class MViewNode(ViewNode, VacuumSettings):
         self.merge_to_vacuum_data(old_data, data, 'vacuum_table')
         # table vacuum toast: separate list of changed and reset data for
         self.merge_to_vacuum_data(old_data, data, 'vacuum_toast')
+
+        # Storage parameters to keep if the view has to be recreated
+        data['recreate_options'] = self._get_recreate_options(old_data, data)
 
         # Privileges
         for aclcol in self.allowed_acls:
