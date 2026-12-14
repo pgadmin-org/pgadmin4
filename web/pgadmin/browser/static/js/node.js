@@ -15,6 +15,7 @@ import ErrorBoundary from '../../../static/js/helpers/ErrorBoundary';
 import toPx from '../../../static/js/to_px';
 import usePreferences from '../../../preferences/static/js/store';
 import { evalFunc } from '../../../static/js/utils';
+import { recordRecentServer } from '../../../dashboard/static/js/recent_servers';
 
 define('pgadmin.browser.node', [
   'sources/gettext', 'sources/pgadmin',
@@ -422,6 +423,12 @@ define('pgadmin.browser.node', [
               );
             } catch (e) {
               console.warn(e.stack || e);
+            }
+            // A server registered with "Connect now" is connected as it is
+            // saved, without the pgadmin:server:connected event.
+            if (newNodeData.node?._type === 'server' &&
+                newNodeData.node.connected) {
+              recordRecentServer(newNodeData.node._id);
             }
             onClose();
           };

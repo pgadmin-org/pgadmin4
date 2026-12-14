@@ -11,6 +11,7 @@ import MainMenuFactory from './MainMenuFactory';
 import _ from 'lodash';
 import { checkMasterPassword, showQuickSearch } from '../../../static/js/Dialogs/index';
 import { send_heartbeat, stop_heartbeat } from './heartbeat';
+import { recordRecentServer } from '../../../dashboard/static/js/recent_servers';
 import getApiInstance from '../../../static/js/api_instance';
 import usePreferences, { setupPreferenceBroadcast } from '../../../preferences/static/js/store';
 import checkNodeVisibility from '../../../static/js/check_node_visibility';
@@ -190,6 +191,8 @@ define('pgadmin.browser', [
       obj.Events.on(
         'pgadmin:server:disconnect', stop_heartbeat.bind(obj)
       );
+
+      obj.Events.on('pgadmin:server:connected', recordRecentServer);
 
       obj.check_corrupted_db_file();
       obj.Events.on('pgadmin:browser:tree:add', obj.onAddTreeNode.bind(obj));

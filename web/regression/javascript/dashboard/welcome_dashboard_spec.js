@@ -11,6 +11,7 @@ import { render, screen, act } from '@testing-library/react';
 import getApiInstance from '../../../pgadmin/static/js/api_instance';
 import current_user from 'pgadmin.user_management.current_user';
 import WelcomeDashboard from '../../../pgadmin/dashboard/static/js/WelcomeDashboard';
+import { recordRecentServer } from '../../../pgadmin/dashboard/static/js/recent_servers';
 import { withTheme } from '../fake_theme';
 
 jest.mock('../../../pgadmin/static/js/api_instance', () => ({
@@ -26,7 +27,11 @@ describe('WelcomeDashboard', () => {
   const ThemedDashboard = withTheme(WelcomeDashboard);
   const listeners = {};
   const pgBrowser = {
-    utils: {app_version_int: '92000'},
+    utils: {app_version_int: '92000', help_available: true},
+    tree: {
+      findNodeWithToggle: jest.fn(() => Promise.resolve('server-item')),
+      select: jest.fn(),
+    },
     Events: {
       on: jest.fn((name, fn) => { listeners[name] = fn; }),
       off: jest.fn((name) => { delete listeners[name]; }),
@@ -54,6 +59,8 @@ describe('WelcomeDashboard', () => {
 
   afterEach(() => {
     delete current_user.permissions;
+    localStorage.clear();
+    pgBrowser.utils.help_available = true;
   });
 
   it('suggests adding or importing a server when none are registered', async () => {
@@ -97,7 +104,7 @@ describe('WelcomeDashboard', () => {
 
     expect(screen.queryByRole('button', {name: 'Add New Server'})).toBeNull();
     expect(screen.queryByRole('button', {name: 'Import Servers...'})).toBeNull();
-    expect(screen.getByRole('button', {name: 'Configure pgAdmin'})).toBeInTheDocument();
+    expect(screen.getByRole('button', {name: 'Preferences'})).toBeInTheDocument();
   });
 
   it('shows the version with a link to its release notes', async () => {
@@ -107,5 +114,44 @@ describe('WelcomeDashboard', () => {
     expect(screen.getByText(/Version 9\.20/)).toBeInTheDocument();
     expect(screen.getByRole('link', {name: 'What\'s new'}).getAttribute('href'))
       .toBe('/help.static/release_notes_9_20.html');
+  });
+
+  it('links to the online documentation when the local copy is not built', async () => {
+    pgBrowser.utils.help_available = false;
+    mockServers({});
+    await renderDashboard();
+
+    expect(screen.getByRole('link', {name: 'What\'s new'}).getAttribute('href'))
+      .toBe('https://www.pgadmin.org/docs/pgadmin4/latest/release_notes_9_20.html');
+  });
+
+  it('lists recently used servers that still exist and selects one on click', async () => {
+    recordRecentServer(7);
+    recordRecentServer(99);
+    recordRecentServer(3);
+    mockServers({
+      'Servers': [{label: 'Test server', value: 3, sgid: 1}],
+      'Other': [{label: 'Second test server', value: 7, sgid: 2}],
+    });
+    await renderDashboard();
+
+    const recent = screen.getAllByRole('button')
+      .filter((b) => b.className.includes('WelcomeDashboard-recentServer'))
+      .map((b) => b.textContent);
+    expect(recent).toEqual(['Test server', 'Second test server']);
+
+    await act(async () => {
+      screen.getByRole('button', {name: 'Second test server'}).click();
+    });
+    expect(pgBrowser.tree.findNodeWithToggle)
+      .toHaveBeenCalledWith(['server_group_2', 'server_7']);
+    expect(pgBrowser.tree.select).toHaveBeenCalledWith('server-item', true, 'center');
+  });
+
+  it('shows no recent servers when none have been used', async () => {
+    mockServers({'Servers': [{label: 'Test server', value: 3, sgid: 1}]});
+    await renderDashboard();
+
+    expect(screen.queryByText('Recent')).toBeNull();
   });
 });

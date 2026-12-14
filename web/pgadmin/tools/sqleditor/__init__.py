@@ -2704,6 +2704,9 @@ def get_new_connection_data(sgid=None, sid=None):
             server_group_data[group_name].append({
                 'label': server.name,
                 "value": server.id,
+                # The group the Object Explorer shows this user the
+                # server in, which for a shared server is their own.
+                'sgid': server.servergroup_id,
                 'image': server_icon_and_background(connected, manager,
                                                     server),
                 'fgcolor': server.fgcolor,
