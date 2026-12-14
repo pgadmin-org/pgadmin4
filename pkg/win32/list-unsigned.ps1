@@ -28,6 +28,9 @@
     the files themselves, and once to the digest files sign-files.bat names
     after them under %TEMP%, which can be the longer of the two lists.
 #>
+# Without this, PowerShell gives every parameter a position, and the first
+# directory would be taken as -MaxChars rather than as one of -Root.
+[CmdletBinding(PositionalBinding = $false)]
 param(
     [Parameter(Mandatory = $true)][string]$OutDir,
     [switch]$FailIfAny,
