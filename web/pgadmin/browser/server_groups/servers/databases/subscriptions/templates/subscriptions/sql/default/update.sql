@@ -35,21 +35,12 @@ ALTER SUBSCRIPTION {{ conn|qtIdent(o_data.name) }} ENABLE;
 {% endif %}
 
 {% endif %}
-{###  Refresh publication ###}
-{% if data.refresh_pub %}
-ALTER SUBSCRIPTION {{ conn|qtIdent(o_data.name) }}
-    REFRESH PUBLICATION{% if not data.copy_data_after_refresh %} WITH (copy_data = false){% else %} WITH (copy_data = true){% endif %};
-
-{% endif %}
 {###  Alter publication of subscription ###}
-{% if data.pub%}
-{% if data.pub and not data.refresh_pub and not data.enabled %}
+{###  The refresh, if asked for, is run on its own afterwards from ###}
+{###  refresh_publication.sql, as it cannot run in a transaction block ###}
+{% if data.pub %}
 ALTER SUBSCRIPTION {{ conn|qtIdent(o_data.name) }}
     SET PUBLICATION {% for pub in data.pub %}{% if loop.index != 1 %},{% endif %}{{ conn|qtIdent(pub) }}{% endfor %} WITH (refresh = false);
-{% else %}
-ALTER SUBSCRIPTION {{ conn|qtIdent(o_data.name) }}
-    SET PUBLICATION {% for pub in data.pub %}{% if loop.index != 1 %},{% endif %}{{ conn|qtIdent(pub) }}{% endfor %};
-{% endif %}
 
 {% endif %}
 {###  Alter subscription connection info ###}
