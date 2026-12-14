@@ -29,15 +29,18 @@ jest.mock('../../../pgadmin/preferences/static/js/store', () => ({
   })),
 }));
 
+const mockSaveToolData = jest.fn();
+const mockSaveToolDataEnabled = jest.fn();
 jest.mock('../../../pgadmin/settings/static/ApplicationStateProvider', () => ({
   useApplicationState: () => ({
-    saveToolData: jest.fn(),
-    isSaveToolDataEnabled: jest.fn(() => false),
+    saveToolData: mockSaveToolData,
+    isSaveToolDataEnabled: mockSaveToolDataEnabled,
   }),
 }));
 
 import { render, act, fireEvent as fireDomEvent } from '@testing-library/react';
 import '@testing-library/jest-dom';
+import { isolateHistory } from '@codemirror/commands';
 import { EditorView } from '@codemirror/view';
 import { withTheme } from '../fake_theme';
 import EventBus from '../../../pgadmin/static/js/helpers/EventBus';
@@ -61,8 +64,11 @@ describe('Query save during close', () => {
   let eventBus;
   let queryToolCtx;
   let showModal;
+  let editorView;
 
   beforeEach(async () => {
+    mockSaveToolData.mockReset();
+    mockSaveToolDataEnabled.mockReset().mockReturnValue(false);
     showModal = jest.fn();
     queryToolCtx = {
       params: {trans_id: 1, is_query_tool: true},
@@ -85,7 +91,7 @@ describe('Query save during close', () => {
         </QueryToolEventsContext.Provider>
       </QueryToolContext.Provider>
     );
-    const editorView = EditorView.findFromDOM(result.container.querySelector('.cm-editor'));
+    editorView = EditorView.findFromDOM(result.container.querySelector('.cm-editor'));
     if (!editorView) {
       throw new Error('Query editor did not mount');
     }
@@ -156,5 +162,108 @@ describe('Query save during close', () => {
     await flush();
 
     expect(queryToolCtx.keepTabInCloseBatch).toHaveBeenCalledTimes(1);
+  });
+
+  it('waits for an older autosave and persists the saved file before signaling completion', async () => {
+    jest.useFakeTimers();
+    try {
+      mockSaveToolDataEnabled.mockReturnValue(true);
+      let finishAutosave;
+      let finishSavedState;
+      mockSaveToolData
+        .mockReturnValueOnce(new Promise((resolve) => { finishAutosave = resolve; }))
+        .mockReturnValueOnce(new Promise((resolve) => { finishSavedState = resolve; }));
+      const fileName = '/tmp/query.sql';
+      const completed = jest.fn();
+      eventBus.on(QUERY_TOOL_EVENTS.SAVE_FILE_DONE, completed);
+
+      eventBus.fireEvent(QUERY_TOOL_EVENTS.LOAD_FILE_DONE, fileName, true);
+      eventBus.fireEvent(QUERY_TOOL_EVENTS.TRIGGER_SAVE_QUERY_TOOL_DATA);
+      await flush();
+      await act(async () => { jest.advanceTimersByTime(500); });
+      expect(mockSaveToolData).toHaveBeenNthCalledWith(
+        1, 'sqleditor', expect.objectContaining({open_file_name: fileName, is_editor_dirty: true}),
+        1, 'SELECT 1;',
+      );
+
+      eventBus.fireEvent(QUERY_TOOL_EVENTS.EDITOR_SET_SQL, 'SELECT 2;');
+      await flush();
+      eventBus.fireEvent(QUERY_TOOL_EVENTS.SAVE_FILE, fileName);
+      await flush();
+      expect(queryToolCtx.api.post).not.toHaveBeenCalled();
+      expect(completed).not.toHaveBeenCalled();
+
+      finishAutosave();
+      await flush();
+      expect(queryToolCtx.api.post).toHaveBeenCalledWith('/mock/url', {
+        file_name: fileName,
+        file_content: 'SELECT 2;',
+      });
+      expect(mockSaveToolData).toHaveBeenNthCalledWith(
+        2, 'sqleditor', expect.objectContaining({open_file_name: fileName, is_editor_dirty: false}),
+        1, 'SELECT 2;',
+      );
+      expect(completed).not.toHaveBeenCalled();
+
+      eventBus.fireEvent(QUERY_TOOL_EVENTS.EDITOR_SET_SQL, 'SELECT 3;');
+      await flush();
+      finishSavedState();
+      await flush();
+      expect(editorView.isDirty()).toBe(true);
+      expect(completed).toHaveBeenCalledWith(fileName, true, true);
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
+  it('persists the previous clean text when an undo during a save makes it dirty', async () => {
+    jest.useFakeTimers();
+    try {
+      const fileName = '/tmp/query.sql';
+      const previousQuery = 'SELECT 1;';
+      const savedQuery = 'SELECT 2;';
+      let finishFileWrite;
+      queryToolCtx.api.post.mockReturnValueOnce(new Promise((resolve) => { finishFileWrite = resolve; }));
+      mockSaveToolDataEnabled.mockReturnValue(true);
+
+      eventBus.fireEvent(QUERY_TOOL_EVENTS.LOAD_FILE_DONE, fileName, true);
+      await flush();
+      editorView.markClean();
+      act(() => {
+        editorView.dispatch({
+          changes: {from: 0, to: editorView.state.doc.length, insert: savedQuery},
+          annotations: isolateHistory.of('full'),
+        });
+      });
+      await flush();
+      await act(async () => { jest.advanceTimersByTime(500); });
+      expect(mockSaveToolData).toHaveBeenCalledTimes(1);
+
+      eventBus.fireEvent(QUERY_TOOL_EVENTS.SAVE_FILE, fileName);
+      await flush();
+      expect(queryToolCtx.api.post).toHaveBeenCalledWith('/mock/url', {
+        file_name: fileName,
+        file_content: savedQuery,
+      });
+      act(() => { editorView.execCommand('undo'); });
+      await flush();
+      expect(editorView.getValue()).toBe(previousQuery);
+      expect(editorView.isDirty()).toBe(false);
+
+      finishFileWrite();
+      await flush();
+      expect(editorView.isDirty()).toBe(true);
+      expect(mockSaveToolData).toHaveBeenLastCalledWith(
+        'sqleditor', expect.objectContaining({open_file_name: fileName, is_editor_dirty: false}),
+        1, savedQuery,
+      );
+      await act(async () => { jest.advanceTimersByTime(500); });
+      expect(mockSaveToolData).toHaveBeenLastCalledWith(
+        'sqleditor', expect.objectContaining({open_file_name: fileName, is_editor_dirty: true}),
+        1, previousQuery,
+      );
+    } finally {
+      jest.useRealTimers();
+    }
   });
 });
