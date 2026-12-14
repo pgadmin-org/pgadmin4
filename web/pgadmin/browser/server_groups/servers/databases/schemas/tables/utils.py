@@ -698,6 +698,11 @@ class BaseTableView(PGChildNodeView, BasePartitionTable, VacuumSettings):
         # Format column list
         self._format_column_list(data)
 
+        # The create template emits the custom vacuum settings only when
+        # this flags that at least one of them has a value.
+        self.update_vacuum_settings('vacuum_table', data)
+        self.update_vacuum_settings('vacuum_toast', data)
+
         if json_resp:
             sql_header = "-- Table: {0}.{1}\n\n-- ".format(
                 data['schema'], data['name'])
