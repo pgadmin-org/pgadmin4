@@ -49,7 +49,7 @@ foreach ($dir in $Root) {
     if (-not (Test-Path -LiteralPath $dir -PathType Container)) {
         throw "list-unsigned: directory not found: $dir"
     }
-    Get-ChildItem -LiteralPath $dir -Recurse -File |
+    Get-ChildItem -LiteralPath $dir -Recurse -File -Force |
         Where-Object { $extensions -contains $_.Extension.ToLowerInvariant() } |
         Sort-Object FullName |
         ForEach-Object {
@@ -91,10 +91,11 @@ $digestDirLength = ($env:TEMP + '\sign-files-').Length + 10
 $batches = New-Object System.Collections.ArrayList
 foreach ($f in $unsigned) {
     $path = $f.FullName
-    # sign-files.bat runs with delayed expansion, which would eat a !, and
-    # Make.bat reads the batch back through cmd.exe, which reads it in the
+    # Make.bat and sign-files.bat build the argument lists with delayed
+    # expansion, which would eat a ! and, on a line holding one, a ^ even
+    # inside quotes; CALL would expand a %; and cmd.exe reads the batch in the
     # console code page rather than as UTF-8.
-    if ($path -match '[!%]' -or $path -match '[^\x20-\x7E]') {
+    if ($path -match '[!%^]' -or $path -match '[^\x20-\x7E]') {
         throw "list-unsigned: cannot pass this path through cmd.exe: $path"
     }
     $name = $f.Name.ToLowerInvariant()
