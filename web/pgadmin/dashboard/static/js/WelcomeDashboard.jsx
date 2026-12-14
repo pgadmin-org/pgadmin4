@@ -7,18 +7,25 @@
 //
 //////////////////////////////////////////////////////////////
 
+import { useEffect, useState } from 'react';
 import { styled } from '@mui/material/styles';
 import gettext from 'sources/gettext';
+import url_for from 'sources/url_for';
 import _ from 'lodash';
 import PropTypes from 'prop-types';
 import pgAdmin from 'sources/pgadmin';
+import current_user from 'pgadmin.user_management.current_user';
+import getApiInstance from '../../../static/js/api_instance';
+import { AllPermissionTypes } from '../../../browser/static/js/constants';
 import { Button } from '@mui/material';
 import AddRoundedIcon from '@mui/icons-material/AddRounded';
+import FileUploadOutlinedIcon from '@mui/icons-material/FileUploadOutlined';
 import SettingsOutlinedIcon from '@mui/icons-material/SettingsOutlined';
 import MenuBookOutlinedIcon from '@mui/icons-material/MenuBookOutlined';
+import HelpOutlineOutlinedIcon from '@mui/icons-material/HelpOutlineOutlined';
 import PublicOutlinedIcon from '@mui/icons-material/PublicOutlined';
-import RssFeedOutlinedIcon from '@mui/icons-material/RssFeedOutlined';
 import ForumOutlinedIcon from '@mui/icons-material/ForumOutlined';
+import OpenInNewRoundedIcon from '@mui/icons-material/OpenInNewRounded';
 import contoursDark from '../../../static/img/contours/wide-dark.svg';
 import contoursLight from '../../../static/img/contours/wide-light.svg';
 import slonik from '../../../static/img/contours/slonik.svg';
@@ -62,10 +69,10 @@ const Root = styled('div')(({theme}) => {
       background: hero.background,
       border: `1px solid ${hero.border}`,
       borderRadius: '14px',
-      padding: '48px',
+      padding: '32px 40px',
       display: 'flex',
       flexDirection: 'column',
-      gap: '18px',
+      gap: '12px',
     },
     '& .WelcomeDashboard-heading': {
       display: 'flex',
@@ -74,18 +81,24 @@ const Root = styled('div')(({theme}) => {
       flexWrap: 'wrap',
     },
     '& .WelcomeDashboard-mark': {
-      width: '56px',
-      height: '60px',
+      width: '46px',
+      height: '50px',
       background: `url(${slonik}) center / contain no-repeat`,
     },
     '& .WelcomeDashboard-title': {
       margin: 0,
-      fontSize: '40px',
+      fontSize: '34px',
       lineHeight: 1.1,
       fontWeight: 300,
       letterSpacing: '-0.5px',
       color: hero.heading,
       '& b': {fontWeight: 700},
+    },
+    '& .WelcomeDashboard-version': {
+      marginLeft: 'auto',
+      fontSize: '13px',
+      color: hero.body,
+      '& a': {color: hero.tagline, fontWeight: 600},
     },
     '& .WelcomeDashboard-tagline': {
       margin: 0,
@@ -99,17 +112,18 @@ const Root = styled('div')(({theme}) => {
       margin: 0,
       fontSize: '15px',
       lineHeight: 1.6,
-      maxWidth: '560px',
+      maxWidth: '620px',
       color: hero.body,
+      '& + .WelcomeDashboard-intro': {marginTop: '-6px'},
     },
     '& .WelcomeDashboard-actions': {
       display: 'flex',
       gap: '12px',
       flexWrap: 'wrap',
-      paddingTop: '6px',
+      paddingTop: '4px',
     },
     '& .WelcomeDashboard-action': {
-      height: '44px',
+      height: '40px',
       padding: '0 20px',
       borderRadius: '8px',
       fontSize: '14px',
@@ -137,6 +151,7 @@ const Root = styled('div')(({theme}) => {
       gap: '16px',
     },
     '& .WelcomeDashboard-card': {
+      position: 'relative',
       display: 'flex',
       flexDirection: 'column',
       gap: '10px',
@@ -148,6 +163,13 @@ const Root = styled('div')(({theme}) => {
       color: theme.palette.text.primary,
       '&:hover, &:focus-visible': {borderColor: theme.otherVars.colorBrand},
       '& .WelcomeDashboard-cardIcon': {color: theme.otherVars.colorBrand, fontSize: '28px'},
+      '& .WelcomeDashboard-cardExternal': {
+        position: 'absolute', top: '16px', right: '16px', fontSize: '16px',
+        color: theme.palette.text.muted,
+      },
+      '&:hover .WelcomeDashboard-cardExternal, &:focus-visible .WelcomeDashboard-cardExternal': {
+        color: theme.otherVars.colorBrand,
+      },
       '& .WelcomeDashboard-cardTitle': {fontSize: '15px', fontWeight: 600},
       '& .WelcomeDashboard-cardText': {fontSize: '13px', lineHeight: 1.5, color: theme.palette.text.muted},
     },
@@ -183,6 +205,11 @@ function AddNewServer(pgBrowser) {
 
 const getGettingStartedLinks = () => [
   {
+    href: url_for('help.static', {'filename': 'index.html'}), target: 'pgadmin_help',
+    Icon: HelpOutlineOutlinedIcon, title: gettext('pgAdmin Documentation'),
+    text: gettext('How to use every part of pgAdmin, from this version.'),
+  },
+  {
     href: 'https://www.postgresql.org/docs', target: 'postgres_help',
     Icon: MenuBookOutlinedIcon, title: gettext('PostgreSQL Documentation'),
     text: gettext('The manuals for every supported PostgreSQL release.'),
@@ -190,21 +217,83 @@ const getGettingStartedLinks = () => [
   {
     href: 'https://www.pgadmin.org', target: 'pgadmin_website',
     Icon: PublicOutlinedIcon, title: gettext('pgAdmin Website'),
-    text: gettext('Downloads, documentation and news about pgAdmin.'),
+    text: gettext('Downloads, news and the latest release information.'),
   },
   {
-    href: 'https://planet.postgresql.org', target: 'planet_website',
-    Icon: RssFeedOutlinedIcon, title: gettext('Planet PostgreSQL'),
-    text: gettext('Blog posts from across the PostgreSQL community.'),
-  },
-  {
-    href: 'https://www.postgresql.org/community', target: 'postgres_website',
+    href: 'https://www.pgadmin.org/community/', target: 'pgadmin_community',
     Icon: ForumOutlinedIcon, title: gettext('Community Support'),
     text: gettext('Mailing lists and other ways to get help.'),
   },
 ];
 
+const hasPermission = (permission) =>
+  Boolean(current_user.permissions?.includes(permission));
+
+// The running version as major.minor, from APP_VERSION_INT (e.g. 92000).
+function getVersion(pgBrowser) {
+  const v = parseInt(pgBrowser?.utils?.app_version_int);
+  if (!v) {
+    return null;
+  }
+  return {major: Math.floor(v / 10000), minor: Math.floor((v % 10000) / 100)};
+}
+
+function countServers(serverList) {
+  return _.sumBy(Object.values(serverList ?? {}), (group) => group.length);
+}
+
+// Whether the user has any servers registered: null until known. Re-checked
+// whenever a server is added to or removed from the Object Explorer.
+function useHasServers(pgBrowser) {
+  const [hasServers, setHasServers] = useState(null);
+
+  useEffect(() => {
+    let active = true;
+    const check = () => {
+      getApiInstance().get(url_for('sqleditor.get_new_connection_servers'))
+        .then(({data}) => {
+          if (active) {
+            setHasServers(countServers(data?.data?.result?.server_list) > 0);
+          }
+        })
+        .catch(() => { /* Leave the page in its neutral state. */ });
+    };
+    // Expanding a server group adds each of its servers in turn.
+    const recheck = _.debounce(check, 300);
+    const onTreeChange = (_item, data) => {
+      if (data?._type == 'server') {
+        recheck();
+      }
+    };
+
+    check();
+    pgBrowser?.Events?.on('pgadmin-browser:tree:added', onTreeChange);
+    pgBrowser?.Events?.on('pgadmin-browser:tree:removed', onTreeChange);
+    return () => {
+      active = false;
+      recheck.cancel();
+      pgBrowser?.Events?.off('pgadmin-browser:tree:added', onTreeChange);
+      pgBrowser?.Events?.off('pgadmin-browser:tree:removed', onTreeChange);
+    };
+  }, [pgBrowser]);
+
+  return hasServers;
+}
+
 export default function WelcomeDashboard({ pgBrowser }) {
+  const hasServers = useHasServers(pgBrowser);
+  const version = getVersion(pgBrowser);
+  const canAddServer = hasPermission(AllPermissionTypes.OBJECT_REGISTER_SERVER);
+  const canImportServers = hasPermission(AllPermissionTypes.TOOLS_IMPORT_EXPORT_SERVERS);
+  const addIsPrimary = canAddServer && hasServers === false;
+
+  let nextStep = null;
+  if (hasServers) {
+    nextStep = gettext('Select a server in the Object Explorer to see its sessions, locks and activity here.');
+  } else if (hasServers === false && (canAddServer || canImportServers)) {
+    nextStep = gettext('Get started by adding a server, or import the servers you exported from another pgAdmin installation.');
+  }
+
   return (
     <Root>
       <div className='WelcomeDashboard-container'>
@@ -212,20 +301,34 @@ export default function WelcomeDashboard({ pgBrowser }) {
           <div className='WelcomeDashboard-heading'>
             <div className='WelcomeDashboard-mark' aria-hidden="true" />
             <h1 className='WelcomeDashboard-title'>{gettext('Welcome to')} pg<b>Admin</b></h1>
+            {version &&
+              <div className='WelcomeDashboard-version'>
+                {gettext('Version %s.%s', version.major, version.minor)}
+                {' · '}
+                <a href={url_for('help.static', {'filename': `release_notes_${version.major}_${version.minor}.html`})}
+                  target='pgadmin_help' rel='noopener'>{gettext('What\'s new')}</a>
+              </div>}
           </div>
           <p className='WelcomeDashboard-tagline'>
-            {gettext('Feature rich')} · {gettext('Maximises PostgreSQL')} · {gettext('Open Source')}
+            {gettext('Feature rich')} · {gettext('Maximises PostgreSQL')} · {gettext('Open source')}
           </p>
           <p className='WelcomeDashboard-intro'>
-            {gettext(
-              'pgAdmin is an Open Source administration and management tool for the PostgreSQL database. It includes a graphical administration interface, an SQL query tool, a procedural code debugger and much more. The tool is designed to answer the needs of developers, DBAs and system administrators alike.'
-            )}
+            {gettext('Manage your PostgreSQL servers, write and tune queries, design schemas and debug functions, all from one place.')}
           </p>
+          {nextStep && <p className='WelcomeDashboard-intro'>{nextStep}</p>}
           <div className='WelcomeDashboard-actions'>
-            <Button className='WelcomeDashboard-action WelcomeDashboard-primary'
+            {canAddServer &&
+              <Button className={'WelcomeDashboard-action ' +
+                (addIsPrimary ? 'WelcomeDashboard-primary' : 'WelcomeDashboard-secondary')}
               startIcon={<AddRoundedIcon />} onClick={() => { AddNewServer(pgBrowser); }}>
-              {gettext('Add New Server')}
-            </Button>
+                {gettext('Add New Server')}
+              </Button>}
+            {canImportServers &&
+              <Button className='WelcomeDashboard-action WelcomeDashboard-secondary'
+                startIcon={<FileUploadOutlinedIcon />}
+                onClick={() => pgAdmin.Tools?.ImportExportServersModule?.showImportExportServers()}>
+                {gettext('Import Servers...')}
+              </Button>}
             <Button className='WelcomeDashboard-action WelcomeDashboard-secondary'
               startIcon={<SettingsOutlinedIcon />} onClick={() => pgAdmin.Preferences.show()}>
               {gettext('Configure pgAdmin')}
@@ -238,6 +341,8 @@ export default function WelcomeDashboard({ pgBrowser }) {
             {getGettingStartedLinks().map(({href, target, Icon, title, text}) => (
               <a key={href} href={href} target={target} rel="noopener" className='WelcomeDashboard-card'>
                 <Icon className='WelcomeDashboard-cardIcon' />
+                <OpenInNewRoundedIcon className='WelcomeDashboard-cardExternal'
+                  titleAccess={gettext('Opens in a new tab')} />
                 <span className='WelcomeDashboard-cardTitle'>{title}</span>
                 <span className='WelcomeDashboard-cardText'>{text}</span>
               </a>
