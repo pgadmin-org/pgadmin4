@@ -35,6 +35,7 @@ from pgadmin.model import Server
 from pgadmin.utils.server_access import get_server
 from pgadmin.misc.bgprocess.processes import BatchProcess, IProcessDesc
 from pgadmin.utils.constants import SERVER_NOT_FOUND
+from pgadmin.utils.exception import ExecuteError
 
 
 """
@@ -2164,6 +2165,81 @@ class MViewNode(ViewNode, VacuumSettings):
         return [{'name': name, 'value': value}
                 for name, value in options.items()]
 
+    def _get_recreate_data(self, did, vid, old_data, data):
+        """
+        Dropping the materialised view to change its definition also drops
+        its privileges, security labels, extension dependencies and indexes,
+        so work out the full set of each that the recreated view should have
+        (the existing ones with this save's changes applied), and the SQL to
+        recreate its indexes. Must be called after the privilege changes in
+        data have been converted with parse_priv_to_db.
+        """
+        # Privileges
+        allowed_acl = self.allowed_acls.get('datacl', {}).get('acl', []) \
+            if self.allowed_acls else []
+        acls = {priv['grantee']: priv for priv in parse_priv_to_db(
+            old_data.get('datacl', []), allowed_acl)}
+        changes = data.get('datacl') or {}
+        for priv in changes.get('deleted', []):
+            acls.pop(priv['grantee'], None)
+        for priv in changes.get('changed', []):
+            acls.pop(priv['old_grantee'], None)
+            acls[priv['grantee']] = priv
+        for priv in changes.get('added', []):
+            acls[priv['grantee']] = priv
+
+        # Changing the owner hands the old owner's privileges to the new
+        # one, as ALTER ... OWNER TO would have done.
+        owner = data.get('owner') or old_data.get('owner')
+        old_owner = self.qtIdent(None, old_data.get('owner')) \
+            if old_data.get('owner') else None
+        new_owner = self.qtIdent(None, owner) if owner else None
+        if old_owner != new_owner and old_owner in acls and \
+                new_owner not in acls:
+            acls[new_owner] = dict(acls.pop(old_owner), grantee=new_owner)
+        data['recreate_acl'] = list(acls.values())
+
+        # A new materialised view gives its owner all privileges, so if the
+        # owner's privileges had been revoked they must be revoked again.
+        data['recreate_revoke_owner'] = \
+            old_data.get('relacl') is not None and owner is not None and \
+            new_owner not in acls
+
+        # Security labels
+        labels = {label['provider']: label['label']
+                  for label in old_data.get('seclabels') or []}
+        changes = data.get('seclabels') or {}
+        for label in changes.get('deleted', []):
+            labels.pop(label['provider'], None)
+        for key in ('changed', 'added'):
+            for label in changes.get(key, []):
+                labels[label['provider']] = label['label']
+        data['recreate_seclabels'] = [
+            {'provider': provider, 'label': label}
+            for provider, label in labels.items()]
+
+        # Extension dependencies
+        data['recreate_extensions'] = data['dependsonextensions'] \
+            if 'dependsonextensions' in data \
+            else old_data['dependsonextensions']
+
+        # Indexes
+        from pgadmin.browser.server_groups.servers.databases.schemas. \
+            tables.indexes import utils as index_utils
+
+        status, rset = self.conn.execute_dict(render_template(
+            "/".join([self.index_template_path, self._NODES_SQL]), tid=vid))
+        if not status:
+            raise ExecuteError(rset)
+
+        data['recreate_indexes'] = [
+            index_utils.get_reverse_engineered_sql(
+                self.conn, schema=data['schema'], table=data['name'],
+                did=did, tid=vid, idx=row['oid'],
+                datlastsysoid=self._DATABASE_LAST_SYSTEM_OID,
+                template_path=None, with_header=False).strip('\n')
+            for row in rset['rows']]
+
     def _getSQL_existing(self, did, data, vid):
         """
         Used by getSQL to get SQL for existing mview.
@@ -2180,14 +2256,13 @@ class MViewNode(ViewNode, VacuumSettings):
         if 'schema' not in data:
             data['schema'] = res['schema']
 
-        if self.node_type == 'mview' and (
-            old_data.get('dependsonextensions') is None or
-            data.get('dependsonextensions') is None
-        ):
-            old_data['dependsonextensions'] = \
-                old_data.get('dependsonextensions') or []
+        old_data['dependsonextensions'] = \
+            old_data.get('dependsonextensions') or []
+        # Only a list sent by the client changes the extension
+        # dependencies; leaving it out keeps the existing ones.
+        if 'dependsonextensions' in data:
             data['dependsonextensions'] = \
-                data.get('dependsonextensions') or []
+                data['dependsonextensions'] or []
 
         # merge vacuum lists into one
         data['vacuum_data'] = {}
@@ -2213,7 +2288,13 @@ class MViewNode(ViewNode, VacuumSettings):
                             data[aclcol][key], allowedacl['acl']
                         )
 
+        definition = (data.get('definition') or '').rstrip(';')
+        data['recreate'] = bool(definition) and \
+            definition != (old_data.get('definition') or '').rstrip(';')
+
         try:
+            if data['recreate']:
+                self._get_recreate_data(did, vid, old_data, data)
             SQL = render_template("/".join(
                 [self.template_path,
                  self._SQL_PREFIX + self._UPDATE_SQL]), data=data,
