@@ -442,12 +442,19 @@ class SubscriptionView(PGChildNodeView, SchemaDiffObjectCompare):
 
             # REFRESH PUBLICATION cannot run in a transaction block, so it
             # is run on its own once the rest of the update has been done.
-            for stmt in sql:
-                stmt = stmt.strip('\n').strip(' ')
-                if not stmt:
-                    continue
-                status, res = self.conn.execute_dict(stmt)
+            update_sql, refresh_sql = (s.strip('\n').strip(' ') for s in sql)
+            if update_sql:
+                status, res = self.conn.execute_dict(update_sql)
                 if not status:
+                    return internal_server_error(errormsg=res)
+            if refresh_sql:
+                status, res = self.conn.execute_dict(refresh_sql)
+                if not status:
+                    if update_sql:
+                        res = gettext(
+                            "The other changes were saved, but the "
+                            "publication could not be refreshed: {0}"
+                        ).format(res)
                     return internal_server_error(errormsg=res)
 
             return jsonify(

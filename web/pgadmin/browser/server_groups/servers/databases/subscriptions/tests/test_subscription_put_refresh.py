@@ -39,6 +39,12 @@ class SubscriptionUpdateRefreshTestCase(BaseTestGenerator):
             other_sql=['RENAME TO'],
             refresh_sql='REFRESH PUBLICATION WITH (copy_data = false)',
         )),
+        ('Refresh publication fails after the rest is saved', dict(
+            test_data={'port': '5444', 'refresh_pub': True},
+            other_sql=['port=5444'],
+            refresh_sql='REFRESH PUBLICATION WITH (copy_data = false)',
+            refresh_error='could not connect to the publisher',
+        )),
     ]
 
     def setUp(self):
@@ -64,6 +70,7 @@ class SubscriptionUpdateRefreshTestCase(BaseTestGenerator):
         data = dict(self.test_data, id=self.subscription_id)
         data.pop('rename', None)
         if self.test_data.get('rename'):
+            self.original_name = self.subscription_name
             self.subscription_name = "test_subscription_refresh_2_%s" % (
                 str(uuid.uuid4())[1:8])
         data['name'] = self.subscription_name
@@ -76,6 +83,8 @@ class SubscriptionUpdateRefreshTestCase(BaseTestGenerator):
         def execute_dict(conn, query, *args, **kwargs):
             executed.append(query)
             if 'REFRESH PUBLICATION' in query:
+                if hasattr(self, 'refresh_error'):
+                    return False, self.refresh_error
                 return True, {'rows': []}
             return real_execute_dict(conn, query, *args, **kwargs)
 
@@ -87,7 +96,13 @@ class SubscriptionUpdateRefreshTestCase(BaseTestGenerator):
                     self.db_id, self.subscription_id),
                 data=json.dumps(data), follow_redirects=True)
 
-        self.assertEqual(response.status_code, 200)
+        if hasattr(self, 'refresh_error'):
+            self.assertEqual(response.status_code, 500)
+            errormsg = json.loads(response.data.decode())['errormsg']
+            self.assertIn('other changes were saved', errormsg)
+            self.assertIn(self.refresh_error, errormsg)
+        else:
+            self.assertEqual(response.status_code, 200)
 
         refresh = [q for q in executed if 'REFRESH PUBLICATION' in q]
         self.assertEqual(len(refresh), 1)
@@ -103,6 +118,9 @@ class SubscriptionUpdateRefreshTestCase(BaseTestGenerator):
             self.assertIn(sql, ' '.join(update.split()))
 
     def tearDown(self):
-        subscription_utils.delete_subscription(self.server, self.db_name,
-                                               self.subscription_name)
+        # Drop the original name too, in case the rename did not happen.
+        for name in {self.subscription_name,
+                     getattr(self, 'original_name', self.subscription_name)}:
+            subscription_utils.delete_subscription(self.server, self.db_name,
+                                                   name)
         database_utils.disconnect_database(self, self.server_id, self.db_id)
