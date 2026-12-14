@@ -2114,56 +2114,55 @@ class MViewNode(ViewNode, VacuumSettings):
         """
         Return the storage parameters for the WITH clause used when the
         materialised view is dropped and recreated to change its definition:
-        the old reloptions merged with the changes in this save. Must be
-        called after the vacuum changes have been merged into
-        data['vacuum_data'].
+        the old reloptions (including any not shown in the vacuum grids)
+        merged with the changes in this save. Must be called after the
+        vacuum changes have been merged into data['vacuum_data'].
         """
-        options = []
+        prefix = MViewNode.TOAST_STR
+        options = dict(
+            MViewNode._reloptions_to_dict(old_data.get('reloptions')))
+        options.update(
+            (prefix + name, value) for name, value in
+            MViewNode._reloptions_to_dict(
+                old_data.get('toast_reloptions')).items())
 
-        for key, name in (('fillfactor', 'FILLFACTOR'),
-                          ('toast_tuple_target', 'TOAST_TUPLE_TARGET')):
-            value = data[key] if key in data else old_data.get(key)
-            if value not in (None, ''):
-                options.append({'name': name, 'value': value})
+        for key in ('fillfactor', 'toast_tuple_target'):
+            if key in data:
+                if data[key] in (None, ''):
+                    options.pop(key, None)
+                else:
+                    options[key] = data[key]
 
-        def is_toast(name):
-            return name.startswith(MViewNode.TOAST_STR)
-
-        # Turning the custom table or TOAST settings off resets all of them
-        skip_table = data.get('autovacuum_custom') is False
-        skip_toast = data.get('toast_autovacuum') is False
-
-        vacuum = {}
-        for vacuum_key, enabled_key, prefix, skip in (
-            ('vacuum_table', 'autovacuum_enabled', '', skip_table),
-            ('vacuum_toast', 'toast_autovacuum_enabled',
-             MViewNode.TOAST_STR, skip_toast)
+        for vacuum_key, custom_key, enabled_key, name_prefix in (
+            ('vacuum_table', 'autovacuum_custom', 'autovacuum_enabled', ''),
+            ('vacuum_toast', 'toast_autovacuum', 'toast_autovacuum_enabled',
+             prefix)
         ):
-            if skip:
+            enabled_name = name_prefix + 'autovacuum_enabled'
+            # Turning the custom settings off resets the grid settings and
+            # autovacuum_enabled, as the ALTER path does
+            if data.get(custom_key) is False:
+                options.pop(enabled_name, None)
+                for row in old_data.get(vacuum_key, []):
+                    options.pop(name_prefix + row['name'], None)
                 continue
 
-            enabled = data.get(enabled_key, old_data.get(enabled_key))
+            enabled = data.get(enabled_key)
             if enabled in ('t', 'f'):
-                options.append({
-                    'name': prefix + 'autovacuum_enabled',
-                    'value': 'TRUE' if enabled == 't' else 'FALSE'
-                })
-
-            for row in old_data.get(vacuum_key, []):
-                if row.get('value') is not None:
-                    vacuum[prefix + row['name']] = row['value']
+                options[enabled_name] = 'true' if enabled == 't' else 'false'
+            elif enabled == 'x':
+                options.pop(enabled_name, None)
 
         for item in data['vacuum_data']['reset']:
-            vacuum.pop(item['name'], None)
+            options.pop(item['name'], None)
         for item in data['vacuum_data']['changed']:
-            if not (skip_toast if is_toast(item['name']) else skip_table):
-                vacuum[item['name']] = item['value']
+            custom_key = 'toast_autovacuum' \
+                if item['name'].startswith(prefix) else 'autovacuum_custom'
+            if data.get(custom_key) is not False:
+                options[item['name']] = str(item['value']).lower()
 
-        options.extend(
-            {'name': name, 'value': str(value).lower()}
-            for name, value in vacuum.items())
-
-        return options
+        return [{'name': name, 'value': value}
+                for name, value in options.items()]
 
     def _getSQL_existing(self, did, data, vid):
         """
