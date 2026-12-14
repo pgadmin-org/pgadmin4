@@ -402,6 +402,7 @@ class PhaseOneFileAndOptionsTestCase(BaseTestGenerator):
                           return_value=None), \
                     patch(RESTORE + 'inspect_archive',
                           return_value=self.inspect), \
+                    patch(RESTORE + 'config.SERVER_MODE', False), \
                     self.app.test_request_context():
                 error, plan = _validate_new_database_job(
                     data, '/some/file', server, manager, conn, MagicMock())
