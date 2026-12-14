@@ -245,30 +245,6 @@ ALLOWLIST = [
       'templates/subscriptions/sql/17_plus/create.sql',
       "'{{ data.origin}}'"), 1,
      "Bounded enum (any/none); CREATE SUBSCRIPTION needs superuser."),
-    (('pgadmin/browser/server_groups/servers/databases/subscriptions/'
-      'templates/subscriptions/sql/17_plus/update.sql',
-      "'{{ data.sync }}'"), 1,
-     "Bounded enum from form schema; CREATE SUBSCRIPTION needs superuser."),
-    (('pgadmin/browser/server_groups/servers/databases/subscriptions/'
-      'templates/subscriptions/sql/17_plus/update.sql',
-      "'{{ data.streaming }}'"), 1,
-     "Bounded enum from form schema; CREATE SUBSCRIPTION needs superuser."),
-    (('pgadmin/browser/server_groups/servers/databases/subscriptions/'
-      'templates/subscriptions/sql/17_plus/update.sql',
-      "'{{ data.origin }}'"), 1,
-     "Bounded enum (any/none); CREATE SUBSCRIPTION needs superuser."),
-    (('pgadmin/browser/server_groups/servers/databases/subscriptions/'
-      'templates/subscriptions/sql/18_plus/update.sql',
-      "'{{ data.sync }}'"), 1,
-     "Bounded enum from form schema; CREATE SUBSCRIPTION needs superuser."),
-    (('pgadmin/browser/server_groups/servers/databases/subscriptions/'
-      'templates/subscriptions/sql/18_plus/update.sql',
-      "'{{ data.streaming }}'"), 1,
-     "Bounded enum from form schema; CREATE SUBSCRIPTION needs superuser."),
-    (('pgadmin/browser/server_groups/servers/databases/subscriptions/'
-      'templates/subscriptions/sql/18_plus/update.sql',
-      "'{{ data.origin }}'"), 1,
-     "Bounded enum (any/none); CREATE SUBSCRIPTION needs superuser."),
 
     # ------------------------------------------------------------------
     # DBMS job scheduler ``CREATE`` templates emit lines that are entirely
