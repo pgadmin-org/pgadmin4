@@ -2109,6 +2109,61 @@ class MViewNode(ViewNode, VacuumSettings):
         except (TypeError, ValueError):
             return str(old_value) != str(new_value)
 
+    @staticmethod
+    def _get_recreate_options(old_data, data):
+        """
+        Return the storage parameters for the WITH clause used when the
+        materialised view is dropped and recreated to change its definition:
+        the old reloptions (including any not shown in the vacuum grids)
+        merged with the changes in this save. Must be called after the
+        vacuum changes have been merged into data['vacuum_data'].
+        """
+        prefix = MViewNode.TOAST_STR
+        options = dict(
+            MViewNode._reloptions_to_dict(old_data.get('reloptions')))
+        options.update(
+            (prefix + name, value) for name, value in
+            MViewNode._reloptions_to_dict(
+                old_data.get('toast_reloptions')).items())
+
+        for key in ('fillfactor', 'toast_tuple_target'):
+            if key in data:
+                if data[key] in (None, ''):
+                    options.pop(key, None)
+                else:
+                    options[key] = data[key]
+
+        for vacuum_key, custom_key, enabled_key, name_prefix in (
+            ('vacuum_table', 'autovacuum_custom', 'autovacuum_enabled', ''),
+            ('vacuum_toast', 'toast_autovacuum', 'toast_autovacuum_enabled',
+             prefix)
+        ):
+            enabled_name = name_prefix + 'autovacuum_enabled'
+            # Turning the custom settings off resets the grid settings and
+            # autovacuum_enabled, as the ALTER path does
+            if data.get(custom_key) is False:
+                options.pop(enabled_name, None)
+                for row in old_data.get(vacuum_key, []):
+                    options.pop(name_prefix + row['name'], None)
+                continue
+
+            enabled = data.get(enabled_key)
+            if enabled in ('t', 'f'):
+                options[enabled_name] = 'true' if enabled == 't' else 'false'
+            elif enabled == 'x':
+                options.pop(enabled_name, None)
+
+        for item in data['vacuum_data']['reset']:
+            options.pop(item['name'], None)
+        for item in data['vacuum_data']['changed']:
+            custom_key = 'toast_autovacuum' \
+                if item['name'].startswith(prefix) else 'autovacuum_custom'
+            if data.get(custom_key) is not False:
+                options[item['name']] = str(item['value']).lower()
+
+        return [{'name': name, 'value': value}
+                for name, value in options.items()]
+
     def _getSQL_existing(self, did, data, vid):
         """
         Used by getSQL to get SQL for existing mview.
@@ -2143,6 +2198,9 @@ class MViewNode(ViewNode, VacuumSettings):
         self.merge_to_vacuum_data(old_data, data, 'vacuum_table')
         # table vacuum toast: separate list of changed and reset data for
         self.merge_to_vacuum_data(old_data, data, 'vacuum_toast')
+
+        # Storage parameters to keep if the view has to be recreated
+        data['recreate_options'] = self._get_recreate_options(old_data, data)
 
         # Privileges
         for aclcol in self.allowed_acls:

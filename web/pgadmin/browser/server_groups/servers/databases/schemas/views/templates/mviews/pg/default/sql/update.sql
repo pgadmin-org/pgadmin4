@@ -30,24 +30,12 @@ CREATE MATERIALIZED VIEW IF NOT EXISTS {{ conn|qtIdent(view_schema, view_name) }
 {% if data.amname and data.amname != o_data.amname %}
 USING {{ data.amname }}
 {% endif %}
-{% if data.fillfactor or o_data.fillfactor or data.toast_tuple_target or o_data.toast_tuple_target %}
+{% if data.recreate_options %}
 WITH(
-{% if data.fillfactor %}
-    FILLFACTOR = {{ data.fillfactor }}{% if data.toast_tuple_target or o_data.toast_tuple_target or (data['vacuum_data'] is defined and data['vacuum_data']['changed']|length > 0) %},{% endif %}
-{% elif o_data.fillfactor %}
-    FILLFACTOR = {{ o_data.fillfactor }}{% if data.toast_tuple_target or o_data.toast_tuple_target or (data['vacuum_data'] is defined and data['vacuum_data']['changed']|length > 0) %},{% endif %}
-{% endif %}
-{% if data.toast_tuple_target %}
-    TOAST_TUPLE_TARGET = {{ data.toast_tuple_target }}{% if (data['vacuum_data'] is defined and data['vacuum_data']['changed']|length > 0) %},{% endif %}
-{% elif o_data.toast_tuple_target %}
-    TOAST_TUPLE_TARGET = {{ o_data.toast_tuple_target }}{% if (data['vacuum_data'] is defined and data['vacuum_data']['changed']|length > 0) %},{% endif %}
-{% endif %}
+{% for opt in data.recreate_options %}
+    {{ opt.name }} = {{ opt.value }}{% if not loop.last %},{% endif %}
 
-{% if data['vacuum_data']['changed']|length > 0 %}
-{% for field in data['vacuum_data']['changed'] %} {{ field.name }} = {{ field.value|lower }}{% if not loop.last  %},
-{% endif %}
 {% endfor %}
-{% endif %}
 )
 {% endif %}
  AS
