@@ -184,6 +184,7 @@ class SubscriptionView(PGChildNodeView, SchemaDiffObjectCompare):
         gettext("Could not find the subscription information.")
     node_type = blueprint.node_type
     BASE_TEMPLATE_PATH = "subscriptions/sql/#{0}#"
+    _REFRESH_PUBLICATION_SQL = "refresh_publication.sql"
 
     # This mapping will be used PostgresSQL 16 above
     streaming_mapping = {
@@ -434,14 +435,27 @@ class SubscriptionView(PGChildNodeView, SchemaDiffObjectCompare):
         )
 
         try:
-            sql, name = self.get_sql(data, subid)
+            sql, name = self.get_sql(data, subid, split_refresh=True)
             # Most probably this is due to error
-            if not isinstance(sql, str):
+            if not isinstance(sql, tuple):
                 return sql
-            sql = sql.strip('\n').strip(' ')
-            status, res = self.conn.execute_dict(sql)
-            if not status:
-                return internal_server_error(errormsg=res)
+
+            # REFRESH PUBLICATION cannot run in a transaction block, so it
+            # is run on its own once the rest of the update has been done.
+            update_sql, refresh_sql = (s.strip('\n').strip(' ') for s in sql)
+            if update_sql:
+                status, res = self.conn.execute_dict(update_sql)
+                if not status:
+                    return internal_server_error(errormsg=res)
+            if refresh_sql:
+                status, res = self.conn.execute_dict(refresh_sql)
+                if not status:
+                    if update_sql:
+                        res = gettext(
+                            "The other changes were saved, but the "
+                            "publication could not be refreshed: {0}"
+                        ).format(res)
+                    return internal_server_error(errormsg=res)
 
             return jsonify(
                 node=self.blueprint.generate_browser_node(
@@ -631,13 +645,16 @@ class SubscriptionView(PGChildNodeView, SchemaDiffObjectCompare):
 
         return data, old_data
 
-    def get_sql(self, data, subid=None, operation=None):
+    def get_sql(self, data, subid=None, operation=None, split_refresh=False):
         """
         This function will generate sql from model data.
 
         Args:
             data: Contains the data of the selected subscription node.
             subid: Subscription ID
+            split_refresh: When updating, return a tuple of the update SQL
+                and the REFRESH PUBLICATION SQL, which has to be run
+                separately, rather than the two joined together.
         """
 
         if operation == 'msql':
@@ -675,9 +692,16 @@ class SubscriptionView(PGChildNodeView, SchemaDiffObjectCompare):
             sql = render_template(
                 "/".join([self.template_path, self._UPDATE_SQL]),
                 data=data, o_data=old_data, conn=self.conn, dummy=dummy,
-            )
-            return sql.strip('\n'), data['name'] if 'name' in data \
-                else old_data['name']
+            ).strip('\n')
+            refresh_sql = render_template(
+                "/".join([self.template_path, self._REFRESH_PUBLICATION_SQL]),
+                data=data, conn=self.conn,
+            ).strip('\n')
+            name = data['name'] if 'name' in data else old_data['name']
+
+            if split_refresh:
+                return (sql, refresh_sql), name
+            return '\n\n'.join(s for s in (sql, refresh_sql) if s), name
         else:
 
             sql = render_template("/".join([self.template_path,
