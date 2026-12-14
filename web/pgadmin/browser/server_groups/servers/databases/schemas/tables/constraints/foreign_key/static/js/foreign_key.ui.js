@@ -278,11 +278,13 @@ export default class ForeignKeySchema extends BaseUISchema {
         }
         return false;
       },
-      depChange: (state)=>{
+      depChange: (state, source)=>{
         if(state.conenforced === false) {
           return {convalidated: false};
         }
-        if(!obj.isNew(state)) {
+        // SchemaView also calls this when Validated? itself changes, and
+        // that change must not be reset: only react to Enforced?.
+        if(!obj.isNew(state) && _.last(source) === 'conenforced') {
           let origData = obj.getOrigData(state);
           // Switching enforcement back restores the original validation,
           // and enforcing a foreign key that was not enforced validates it.
