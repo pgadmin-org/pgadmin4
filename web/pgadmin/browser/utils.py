@@ -625,9 +625,14 @@ class PGChildNodeView(NodeView):
         else:
             where_clause = where
 
+        # The rewrite-rule branch of the query matches pg_rewrite.ev_class
+        # against object_id, which is only meaningful when object_id is a
+        # relation OID. Callers that pass their own where clause (columns,
+        # types) give some other id, so skip that branch for them.
         query = render_template("/".join([sql_path, 'dependencies.sql']),
                                 where_clause=where_clause,
-                                object_id=object_id)
+                                object_id=object_id,
+                                rule_deps=where is None)
         # fetch the dependency for the selected object
         dependencies = self.__fetch_dependency(
             conn, query, show_system_objects, is_schema_diff)
