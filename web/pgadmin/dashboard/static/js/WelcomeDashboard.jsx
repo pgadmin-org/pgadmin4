@@ -285,19 +285,26 @@ function useServers(pgBrowser) {
 
   useEffect(() => {
     let active = true;
+    // Only the newest request may update the list, so a slow earlier
+    // response cannot overwrite a newer one.
+    let latest = 0;
     const check = () => {
+      const request = ++latest;
       getApiInstance().get(url_for('sqleditor.get_new_connection_servers'))
         .then(({data}) => {
-          if (active) {
-            setServers(Object.values(data?.data?.result?.server_list ?? {}).flat());
+          // A failure inside the endpoint still answers 200, with
+          // status false and an empty list: that is not "no servers".
+          if (active && request === latest && data?.data?.status) {
+            setServers(Object.values(data.data.result?.server_list ?? {}).flat());
           }
         })
         .catch(() => { /* Leave the page in its neutral state. */ });
     };
-    // Expanding a server group adds each of its servers in turn.
+    // Expanding a server group adds each of its servers in turn. Removing a
+    // group removes its servers with a single event for the group.
     const recheck = _.debounce(check, 300);
     const onTreeChange = (_item, data) => {
-      if (data?._type == 'server') {
+      if (data?._type == 'server' || data?._type == 'server_group') {
         recheck();
       }
     };

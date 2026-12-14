@@ -2698,15 +2698,17 @@ def get_new_connection_data(sgid=None, sid=None):
             conn = manager.connection()
             connected = conn.connected()
             group_name = server.servergroup.name
+            # The group the Object Explorer lists the server under, which
+            # for a shared server is the owner's, not the one in this
+            # user's overlay.
+            group_id = server.servergroup_id
             # A user who does not own a shared server is shown their own
             # view of it, never the owner's credentials.
             server = driver._manager_source(server)
             server_group_data[group_name].append({
                 'label': server.name,
                 "value": server.id,
-                # The group the Object Explorer shows this user the
-                # server in, which for a shared server is their own.
-                'sgid': server.servergroup_id,
+                'sgid': group_id,
                 'image': server_icon_and_background(connected, manager,
                                                     server),
                 'fgcolor': server.fgcolor,

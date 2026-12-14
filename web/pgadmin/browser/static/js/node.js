@@ -17,6 +17,14 @@ import usePreferences from '../../../preferences/static/js/store';
 import { evalFunc } from '../../../static/js/utils';
 import { recordRecentServer } from '../../../dashboard/static/js/recent_servers';
 
+// A server registered or copied with "Connect now" is connected as it is
+// saved, without the pgadmin:server:connected event.
+function recordIfConnectedServer(node) {
+  if (node?._type === 'server' && node.connected) {
+    recordRecentServer(node._id);
+  }
+}
+
 define('pgadmin.browser.node', [
   'sources/gettext', 'sources/pgadmin',
   'sources/browser/generate_url', 'sources/utils',
@@ -424,12 +432,7 @@ define('pgadmin.browser.node', [
             } catch (e) {
               console.warn(e.stack || e);
             }
-            // A server registered with "Connect now" is connected as it is
-            // saved, without the pgadmin:server:connected event.
-            if (newNodeData.node?._type === 'server' &&
-                newNodeData.node.connected) {
-              recordRecentServer(newNodeData.node._id);
-            }
+            recordIfConnectedServer(newNodeData.node);
             onClose();
           };
           this.showPropertiesDialog(panelId, panelTitle, {
@@ -460,6 +463,7 @@ define('pgadmin.browser.node', [
             } catch (e) {
               console.warn(e.stack || e);
             }
+            recordIfConnectedServer(newNodeData.node);
             onClose();
           };
           this.showPropertiesDialog(panelId, panelTitle, {

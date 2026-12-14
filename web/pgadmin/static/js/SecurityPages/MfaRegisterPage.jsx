@@ -92,7 +92,7 @@ export default function MfaRegisterPage({actionUrl, mfaList, nextUrl, mfaView, c
                 <div style={{
                   width: '10%', mask: `url(${m.icon})`, maskRepeat: 'no-repeat',
                   WebkitMask: `url(${m.icon})`, WebkitMaskRepeat: 'no-repeat',
-                  backgroundColor: '#fff'
+                  backgroundColor: 'currentColor'
                 }}>
                 </div>
                 <div style={{width: '70%'}}>{m.label}</div>

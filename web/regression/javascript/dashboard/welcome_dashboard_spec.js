@@ -40,7 +40,7 @@ describe('WelcomeDashboard', () => {
 
   const mockServers = (serverList) => {
     const get = jest.fn(() => Promise.resolve(
-      {data: {data: {result: {server_list: serverList}}}}));
+      {data: {data: {status: true, result: {server_list: serverList}}}}));
     getApiInstance.mockReturnValue({get});
     return get;
   };
@@ -95,6 +95,48 @@ describe('WelcomeDashboard', () => {
     });
     expect(await screen.findByText(/Select a server in the Object Explorer/)).toBeInTheDocument();
     expect(recheck).toHaveBeenCalledTimes(1);
+  });
+
+  it('stays neutral when the server list could not be fetched', async () => {
+    const get = jest.fn(() => Promise.resolve(
+      {data: {data: {status: false, result: {server_list: []}}}}));
+    getApiInstance.mockReturnValue({get});
+    await renderDashboard();
+
+    expect(screen.queryByText(/Get started by adding a server/)).toBeNull();
+    expect(screen.queryByText(/Select a server in the Object Explorer/)).toBeNull();
+    expect(screen.getByRole('button', {name: 'Add New Server'}).className)
+      .toContain('WelcomeDashboard-secondary');
+  });
+
+  it('checks again when a server group is removed from the tree', async () => {
+    mockServers({'Servers': [{label: 'Test server', value: 1}]});
+    await renderDashboard();
+
+    const recheck = mockServers({'Servers': []});
+    act(() => {
+      listeners['pgadmin-browser:tree:removed'](null, {_type: 'server_group'});
+    });
+    expect(await screen.findByText(/Get started by adding a server/)).toBeInTheDocument();
+    expect(recheck).toHaveBeenCalledTimes(1);
+  });
+
+  it('ignores a response overtaken by a newer request', async () => {
+    let resolveFirst;
+    const first = jest.fn(() => new Promise((resolve) => { resolveFirst = resolve; }));
+    getApiInstance.mockReturnValue({get: first});
+    await renderDashboard();
+
+    mockServers({'Servers': [{label: 'Test server', value: 1}]});
+    act(() => {
+      listeners['pgadmin-browser:tree:added'](null, {_type: 'server'});
+    });
+    expect(await screen.findByText(/Select a server in the Object Explorer/)).toBeInTheDocument();
+
+    await act(async () => {
+      resolveFirst({data: {data: {status: true, result: {server_list: {'Servers': []}}}}});
+    });
+    expect(screen.getByText(/Select a server in the Object Explorer/)).toBeInTheDocument();
   });
 
   it('hides server buttons the user has no permission for', async () => {
