@@ -94,8 +94,10 @@ foreach ($f in $unsigned) {
     # Make.bat and sign-files.bat build the argument lists with delayed
     # expansion, which would eat a ! and, on a line holding one, a ^ even
     # inside quotes; CALL would expand a %; and cmd.exe reads the batch in the
-    # console code page rather than as UTF-8.
-    if ($path -match '[!%^]' -or $path -match '[^\x20-\x7E]') {
+    # console code page rather than as UTF-8. The paths are parsed several
+    # times on the way to signtool, so cmd.exe's other special characters are
+    # refused too, rather than relying on the quoting at every step.
+    if ($path -match '[!%^&|<>()"]' -or $path -match '[^\x20-\x7E]') {
         throw "list-unsigned: cannot pass this path through cmd.exe: $path"
     }
     $name = $f.Name.ToLowerInvariant()
