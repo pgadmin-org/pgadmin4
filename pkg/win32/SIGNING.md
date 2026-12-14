@@ -381,8 +381,23 @@ certificate renewal is a settings change rather than a commit. The snapshot
 workflow fails immediately if it is unset, rather than quietly producing an
 unsigned installer that looks like a successful build.
 
+`Make.bat` signs two sets of files before building the installer. The first
+is named: the runtime executable, and the PostgreSQL and Kerberos utilities
+and libraries from winpgbuild. The second is found:
+`pkg\win32\list-unsigned.ps1` lists every `.exe`, `.dll`, `.pyd` and `.node`
+file under the staged `python` and `runtime` directories that has no
+signature, which in practice means the extension modules and libraries that
+pip installs from wheels, and anything Electron ships unsigned.
+Smart App Control refuses to load unsigned native code that Microsoft's
+reputation service does not know, so leaving those unsigned stops pgAdmin
+starting on machines that have it turned on
+([#11095](https://github.com/pgadmin-org/pgadmin4/issues/11095)). Files that
+are already signed, such as Python's own from python.org, keep their
+signature, and a file whose signature does not validate is reported and left
+alone. Once they are signed, the script is run again to check none remain.
+
 All signing goes through `pkg\win32\sign-files.bat`, called by `Make.bat` for
-the components it signs, and by Inno Setup (through `cmd /c`) for the
+the files it signs, and by Inno Setup (through `cmd /c`) for the
 installer and its uninstaller. For a set of files, it:
 
 1. exports the certificate's public part from the machine store, requiring
@@ -398,15 +413,20 @@ installer and its uninstaller. For a set of files, it:
 
 `/dg` names each digest after the file's name alone, so two files with the
 same name in one call would overwrite each other's digest; the script refuses
-such a call rather than sign one file with the other's signature. Everything
-`Make.bat` signs in one call comes from the one directory, so this does not
-arise in the build.
+such a call rather than sign one file with the other's signature. The named
+components all come from the one directory, so this does not arise for them,
+but the wheels do repeat names (SQLAlchemy has two `_util_cy` modules, for
+example), so `list-unsigned.ps1` splits the files it finds into batches with
+no repeated name. It also keeps each batch to about 6000 characters of paths,
+since `sign-files.bat` passes a whole batch to signtool on one `cmd.exe`
+command line, which is limited to 8191.
 
 Each `/ds` process asks for the PIN once, however many files it signs, and the
-PIN is not cached between processes, so a build raises three prompts: one for
-the components, and one each for Inno's installer and uninstaller. Each of
-Inno's retries (`SignToolRetryCount`, 2 by default) is another prompt. The
-helper answers them all.
+PIN is not cached between processes, so a build raises one prompt for the
+named components, one per batch of unsigned files, and
+one each for Inno's installer and uninstaller. Each of Inno's retries
+(`SignToolRetryCount`, 2 by default) is another prompt. The helper answers
+them all.
 
 ### Why not a single `signtool sign /fd sha256`
 
@@ -490,8 +510,8 @@ restart the helper, and rerun the job.
 
 **Every signing call prompts for the PIN.** Expected: the PIN is asked for
 once per process that uses the key, and is not cached between processes, so a
-build raises one prompt for the components and one each for the installer and
-the uninstaller. `certutil -store My` raises one too, because it runs a
+build raises one prompt for the named components, one per batch of unsigned
+files, and one each for the installer and the uninstaller. `certutil -store My` raises one too, because it runs a
 signature test.
 
 ## Fully unattended signing
