@@ -6,5 +6,6 @@ FROM pg_catalog.pg_depend dep
     JOIN pg_catalog.pg_namespace nl ON nl.oid=cl.relnamespace
     WHERE dep.refobjid={{oid}}::OID
     AND deptype = 'n'
+    AND NOT cl.relispartition
 
 
