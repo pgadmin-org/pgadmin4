@@ -71,10 +71,10 @@ ALTER MATERIALIZED VIEW {{ conn|qtIdent(view_schema, view_name) }}
 
 {{ SECLABEL.SET(conn, 'MATERIALIZED VIEW', view_name, r.provider, r.label, view_schema) }}
 {% endfor %}
-{% if data.recreate_revoke_owner %}
+{% for grantee in data.recreate_revoke %}
 
-{{ PRIVILEGE.UNSETALL(conn, 'TABLE', conn|qtIdent(owner), view_name, view_schema) }}
-{% endif %}
+{{ PRIVILEGE.UNSETALL(conn, 'TABLE', grantee, view_name, view_schema) }}
+{% endfor %}
 {% for priv in data.recreate_acl %}
 
 {{ PRIVILEGE.SET(conn, 'TABLE', priv.grantee, view_name, priv.without_grant, priv.with_grant, view_schema) }}{% endfor %}

@@ -16,7 +16,7 @@ COMMENT ON MATERIALIZED VIEW public.testmview_recreate
     IS 'comment2';
 
 GRANT INSERT ON TABLE public.testmview_recreate TO PUBLIC;
-GRANT ALL ON TABLE public.testmview_recreate TO <OWNER>;
+GRANT SELECT ON TABLE public.testmview_recreate TO <OWNER>;
 
 CREATE INDEX testmview_recreate_expr_idx
     ON public.testmview_recreate USING btree

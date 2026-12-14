@@ -59,10 +59,11 @@
     },
     {
       "type": "alter",
-      "name": "Alter Materialised View (change definition, privileges and extension dependencies together)",
+      "name": "Alter Materialised View (change definition, privileges and extension dependencies together, with default privileges)",
       "endpoint": "NODE-mview.obj_id",
       "sql_endpoint": "NODE-mview.sql_id",
       "msql_endpoint": "NODE-mview.msql_id",
+      "pre_scenario_sql": "ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT SELECT ON TABLES TO PUBLIC;",
       "data": {
         "definition": "SELECT 5 AS col1, 6 AS col2",
         "dependsonextensions": [],
@@ -92,6 +93,20 @@
                 }
               ]
             }
+          ],
+          "changed": [
+            {
+              "grantee": "<OWNER>",
+              "old_grantee": "<OWNER>",
+              "grantor": "<OWNER>",
+              "privileges": [
+                {
+                  "privilege_type": "r",
+                  "privilege": true,
+                  "with_grant": false
+                }
+              ]
+            }
           ]
         }
       },
@@ -102,6 +117,7 @@
       "type": "delete",
       "name": "Drop Materialised View to recreate",
       "endpoint": "NODE-mview.delete_id",
+      "pre_scenario_sql": "ALTER DEFAULT PRIVILEGES IN SCHEMA public REVOKE SELECT ON TABLES FROM PUBLIC;",
       "data": {}
     }
   ]

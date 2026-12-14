@@ -2165,46 +2165,68 @@ class MViewNode(ViewNode, VacuumSettings):
         return [{'name': name, 'value': value}
                 for name, value in options.items()]
 
-    def _get_recreate_data(self, did, vid, old_data, data):
+    def _get_recreate_acl(self, old_data, data):
         """
-        Dropping the materialised view to change its definition also drops
-        its privileges, security labels, extension dependencies and indexes,
-        so work out the full set of each that the recreated view should have
-        (the existing ones with this save's changes applied), and the SQL to
-        recreate its indexes. Must be called after the privilege changes in
-        data have been converted with parse_priv_to_db.
+        Work out the privileges a recreated materialised view should end up
+        with: the existing ones with this save's changes applied. Must be
+        called before the privilege changes in data are converted with
+        parse_priv_to_db, as that merges roles holding the same privileges
+        into one entry.
         """
-        # Privileges
-        allowed_acl = self.allowed_acls.get('datacl', {}).get('acl', []) \
-            if self.allowed_acls else []
-        acls = {priv['grantee']: priv for priv in parse_priv_to_db(
-            old_data.get('datacl', []), allowed_acl)}
+        def same(priv, grantee, grantor):
+            return priv['grantee'] == grantee and \
+                (grantor is None or priv.get('grantor') == grantor)
+
+        acls = list(old_data.get('datacl') or [])
         changes = data.get('datacl') or {}
-        for priv in changes.get('deleted', []):
-            acls.pop(priv['grantee'], None)
-        for priv in changes.get('changed', []):
-            acls.pop(priv['old_grantee'], None)
-            acls[priv['grantee']] = priv
-        for priv in changes.get('added', []):
-            acls[priv['grantee']] = priv
+        for change in changes.get('deleted', []):
+            acls = [priv for priv in acls if not same(
+                priv, change['grantee'], change.get('grantor'))]
+        for change in changes.get('changed', []):
+            acls = [priv for priv in acls if not same(
+                priv, change.get('old_grantee', change['grantee']),
+                change.get('grantor'))]
+            acls.append(change)
+        acls.extend(changes.get('added', []))
 
         # Changing the owner hands the old owner's privileges to the new
         # one, as ALTER ... OWNER TO would have done.
-        owner = data.get('owner') or old_data.get('owner')
-        old_owner = self.qtIdent(None, old_data.get('owner')) \
-            if old_data.get('owner') else None
-        new_owner = self.qtIdent(None, owner) if owner else None
-        if old_owner != new_owner and old_owner in acls and \
-                new_owner not in acls:
-            acls[new_owner] = dict(acls.pop(old_owner), grantee=new_owner)
-        data['recreate_acl'] = list(acls.values())
+        old_owner = old_data.get('owner')
+        owner = data.get('owner') or old_owner
+        if owner != old_owner:
+            acls = [dict(priv, grantee=owner)
+                    if priv['grantee'] == old_owner else priv
+                    for priv in acls]
 
-        # A new materialised view gives its owner all privileges, so if the
-        # owner's privileges had been revoked they must be revoked again.
-        data['recreate_revoke_owner'] = \
-            old_data.get('relacl') is not None and owner is not None and \
-            new_owner not in acls
+        allowed_acl = self.allowed_acls.get('datacl', {}).get('acl', []) \
+            if self.allowed_acls else []
+        data['recreate_acl'] = parse_priv_to_db(acls, allowed_acl)
 
+        # CREATE gives the owner all privileges, and anyone else the
+        # creating role's default privileges name, so clear those before
+        # restoring the privileges above. The owner's are only cleared if
+        # the view had explicit privileges; otherwise it keeps the default.
+        status, rset = self.conn.execute_dict(render_template(
+            "/".join([self.template_path, 'sql/default_acl_grantees.sql']),
+            schema=data['schema'], owner=owner, conn=self.conn))
+        if not status:
+            raise ExecuteError(rset)
+
+        revoke = [self.qtIdent(self.conn, owner)] \
+            if owner and old_data.get('relacl') is not None else []
+        revoke.extend(row['grantee'] if row['grantee'] == 'PUBLIC'
+                      else self.qtIdent(self.conn, row['grantee'])
+                      for row in rset['rows'])
+        data['recreate_revoke'] = revoke
+
+    def _get_recreate_data(self, did, vid, old_data, data):
+        """
+        Dropping the materialised view to change its definition also drops
+        its security labels, extension dependencies and indexes, so work out
+        the full set of each that the recreated view should have (the
+        existing ones with this save's changes applied), and the SQL to
+        recreate its indexes. Privileges are handled by _get_recreate_acl.
+        """
         # Security labels
         labels = {label['provider']: label['label']
                   for label in old_data.get('seclabels') or []}
@@ -2277,6 +2299,17 @@ class MViewNode(ViewNode, VacuumSettings):
         # Storage parameters to keep if the view has to be recreated
         data['recreate_options'] = self._get_recreate_options(old_data, data)
 
+        definition = (data.get('definition') or '').rstrip(';')
+        data['recreate'] = bool(definition) and \
+            definition != (old_data.get('definition') or '').rstrip(';')
+
+        try:
+            if data['recreate']:
+                self._get_recreate_acl(old_data, data)
+        except Exception as e:
+            current_app.logger.exception(e)
+            return None, internal_server_error(errormsg=str(e))
+
         # Privileges
         for aclcol in self.allowed_acls:
             if aclcol in data:
@@ -2287,10 +2320,6 @@ class MViewNode(ViewNode, VacuumSettings):
                         data[aclcol][key] = parse_priv_to_db(
                             data[aclcol][key], allowedacl['acl']
                         )
-
-        definition = (data.get('definition') or '').rstrip(';')
-        data['recreate'] = bool(definition) and \
-            definition != (old_data.get('definition') or '').rstrip(';')
 
         try:
             if data['recreate']:

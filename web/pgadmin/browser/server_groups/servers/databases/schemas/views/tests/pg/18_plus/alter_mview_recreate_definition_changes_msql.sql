@@ -11,7 +11,11 @@ ALTER TABLE IF EXISTS public.testmview_recreate
 COMMENT ON MATERIALIZED VIEW public.testmview_recreate
     IS 'comment2';
 
-GRANT ALL ON TABLE public.testmview_recreate TO <OWNER>;
+REVOKE ALL ON TABLE public.testmview_recreate FROM <OWNER>;
+
+REVOKE ALL ON TABLE public.testmview_recreate FROM PUBLIC;
+
+GRANT SELECT ON TABLE public.testmview_recreate TO <OWNER>;
 
 GRANT INSERT ON TABLE public.testmview_recreate TO PUBLIC;
 

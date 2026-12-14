@@ -14,6 +14,8 @@ COMMENT ON MATERIALIZED VIEW public.testmview_recreate
 ALTER MATERIALIZED VIEW public.testmview_recreate
     DEPENDS ON EXTENSION plpgsql;
 
+REVOKE ALL ON TABLE public.testmview_recreate FROM <OWNER>;
+
 GRANT SELECT ON TABLE public.testmview_recreate TO PUBLIC;
 
 GRANT ALL ON TABLE public.testmview_recreate TO <OWNER>;
