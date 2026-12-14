@@ -18,17 +18,18 @@ ALTER MATERIALIZED VIEW IF EXISTS {{ conn|qtIdent(o_data.schema, view_name ) }}
 
 {% endif %}
 {# ===== Alter Table owner ===== #}
-{% if data.owner and data.owner != o_data.owner %}
+{% if data.owner and data.owner != o_data.owner and not data.recreate %}
 ALTER TABLE IF EXISTS {{ conn|qtIdent(view_schema, view_name) }}
   OWNER TO {{ conn|qtIdent(data.owner) }};
 
 {% endif %}
 {# ===== First Drop and then create mat view ===== #}
-{% if def and def != o_data.definition.rstrip(';') %}
+{% if data.recreate %}
 DROP MATERIALIZED VIEW IF EXISTS {{ conn|qtIdent(view_schema, view_name) }};
 CREATE MATERIALIZED VIEW IF NOT EXISTS {{ conn|qtIdent(view_schema, view_name) }}
-{% if data.amname and data.amname != o_data.amname %}
-USING {{ data.amname }}
+{% set amname = data.amname or o_data.amname %}
+{% if amname and amname != o_data.default_amname %}
+USING {{ conn|qtIdent(amname) }}
 {% endif %}
 {% if data.recreate_options %}
 WITH(
@@ -38,6 +39,10 @@ WITH(
 {% endfor %}
 )
 {% endif %}
+{% set spcname = data.spcname or o_data.spcname %}
+{% if spcname %}
+TABLESPACE {{ conn|qtIdent(spcname) }}
+{% endif %}
  AS
 {{ def }}
 {% if data.with_data is defined %}
@@ -46,15 +51,37 @@ WITH(
  WITH {{ 'DATA' if o_data.with_data else 'NO DATA' }};
 
 {% endif %}
-{% if o_data.owner and not data.owner %}
+{% set owner = data.owner or o_data.owner %}
+{% if owner %}
 ALTER TABLE IF EXISTS {{ conn|qtIdent(view_schema, view_name) }}
-  OWNER TO {{ conn|qtIdent(o_data.owner) }};
+  OWNER TO {{ conn|qtIdent(owner) }};
 
 {% endif %}
 {% if o_data.comment and not data.comment  %}
 COMMENT ON MATERIALIZED VIEW {{ conn|qtIdent(view_schema, view_name) }}
     IS {{ o_data.comment|qtLiteral(conn) }};
 {% endif %}
+{# ===== Restore what dropping the view removed ===== #}
+{% for ext in data.recreate_extensions %}
+
+ALTER MATERIALIZED VIEW {{ conn|qtIdent(view_schema, view_name) }}
+    DEPENDS ON EXTENSION {{ conn|qtIdent(ext) }};
+{% endfor %}
+{% for r in data.recreate_seclabels %}
+
+{{ SECLABEL.SET(conn, 'MATERIALIZED VIEW', view_name, r.provider, r.label, view_schema) }}
+{% endfor %}
+{% for grantee in data.recreate_revoke %}
+
+{{ PRIVILEGE.UNSETALL(conn, 'TABLE', grantee, view_name, view_schema) }}
+{% endfor %}
+{% for priv in data.recreate_acl %}
+
+{{ PRIVILEGE.SET(conn, 'TABLE', priv.grantee, view_name, priv.without_grant, priv.with_grant, view_schema) }}{% endfor %}
+{% for index_sql in data.recreate_indexes %}
+
+{{ index_sql }}
+{% endfor %}
 {% else %}
 {# ======= Alter Tablespace ========= #}
 {%- if data.spcname and o_data.spcname != data.spcname  -%}
@@ -155,6 +182,7 @@ ALTER MATERIALIZED VIEW IF EXISTS {{ conn|qtIdent(view_schema, view_name) }} RES
 COMMENT ON MATERIALIZED VIEW {{ conn|qtIdent(view_schema, view_name) }}
   IS {{ data.comment|qtLiteral(conn) }};
 {% endif %}
+{% if not data.recreate %}
 {# ============= The SQL generated below will change privileges ============= #}
 {% if data.datacl %}
 {% if 'deleted' in data.datacl %}
@@ -211,4 +239,5 @@ ALTER MATERIALIZED VIEW {{ conn|qtIdent(view_schema, view_name) }}
 {% endif %}
 {% endfor %}
 {% endif %}
+{% endif %}{# ===== End of changes not needed after recreating ===== #}
 {% endif %}
