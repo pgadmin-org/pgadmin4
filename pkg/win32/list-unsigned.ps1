@@ -6,8 +6,11 @@
         powershell -NoProfile -NonInteractive -ExecutionPolicy Bypass -File list-unsigned.ps1 -OutDir <dir> <root> [<root> ...]
 
     Each batch is written to <OutDir>\batch-NNN.txt, one full path per line.
-    With -FailIfAny, nothing is written, and the script fails if any unsigned
-    file is found, which Make.bat uses to check that signing left none behind.
+    With -ListOnly, the files are reported but no batches are written, and the
+    restrictions on the paths that signing imposes do not apply, which is what
+    an unsigned build uses. With -FailIfAny, nothing is written, and the script
+    fails if any unsigned file is found, which Make.bat uses to check that
+    signing left none behind.
 
     Windows' Smart App Control refuses to load native code that is neither
     signed nor known to Microsoft's reputation service, and the extension
@@ -21,11 +24,14 @@
     A batch never holds two files with the same name, because signtool's /dg
     names each digest after the file's name alone, and is kept well under
     cmd.exe's 8191 character command line limit, since sign-files.bat passes
-    the whole batch to signtool on one line.
+    the whole batch to signtool on one line. That applies twice over: once to
+    the files themselves, and once to the digest files sign-files.bat names
+    after them under %TEMP%, which can be the longer of the two lists.
 #>
 param(
     [Parameter(Mandatory = $true)][string]$OutDir,
     [switch]$FailIfAny,
+    [switch]$ListOnly,
     [int]$MaxChars = 6000,
     [Parameter(Mandatory = $true, ValueFromRemainingArguments = $true)][string[]]$Root
 )
@@ -66,6 +72,17 @@ if ($FailIfAny) {
     exit 0
 }
 
+if ($ListOnly) {
+    $unsigned | ForEach-Object { Write-Host "list-unsigned: unsigned: $($_.FullName)" }
+    Write-Host "list-unsigned: $($unsigned.Count) unsigned file(s)"
+    exit 0
+}
+
+# sign-files.bat writes each file's digest to
+# %TEMP%\sign-files-<two %RANDOM% values>\<name>.dig, and passes those to
+# signtool on one line too. %RANDOM% is at most five digits.
+$digestDirLength = ($env:TEMP + '\sign-files-').Length + 10
+
 # Greedily place each file in the first batch that has room for it and holds no
 # file of the same name.
 $batches = New-Object System.Collections.ArrayList
@@ -78,10 +95,14 @@ foreach ($f in $unsigned) {
         throw "list-unsigned: cannot pass this path through cmd.exe: $path"
     }
     $name = $f.Name.ToLowerInvariant()
+    # Each argument is quoted and preceded by a space.
     $cost = $path.Length + 3
+    $digestCost = $digestDirLength + 1 + $f.Name.Length + '.dig'.Length + 3
     $batch = $null
     foreach ($b in $batches) {
-        if (-not $b.Names.Contains($name) -and ($b.Chars + $cost) -le $MaxChars) {
+        if (-not $b.Names.Contains($name) -and
+            ($b.Chars + $cost) -le $MaxChars -and
+            ($b.DigestChars + $digestCost) -le $MaxChars) {
             $batch = $b
             break
         }
@@ -91,12 +112,14 @@ foreach ($f in $unsigned) {
             Names = New-Object 'System.Collections.Generic.HashSet[string]'
             Paths = New-Object System.Collections.ArrayList
             Chars = 0
+            DigestChars = 0
         }
         [void]$batches.Add($batch)
     }
     [void]$batch.Names.Add($name)
     [void]$batch.Paths.Add($path)
     $batch.Chars += $cost
+    $batch.DigestChars += $digestCost
 }
 
 New-Item -ItemType Directory -Force -Path $OutDir | Out-Null

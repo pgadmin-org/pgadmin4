@@ -569,7 +569,8 @@ REM signature of its own: see :SIGN_UNSIGNED.
         ECHO Skipping code signing ^(PGADMIN_WINDOWS_CSC is not set^)...
         REM Still list what would be signed, so that an unsigned build, such
         REM as the one in CI, runs the listing script too.
-        CALL :LIST_UNSIGNED || EXIT /B 1
+        ECHO Finding unsigned files in the Python and runtime directories...
+        powershell -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "%WD%\pkg\win32\list-unsigned.ps1" -OutDir "%TMPDIR%\unsigned" -ListOnly "%BUILDROOT%\python" "%BUILDROOT%\runtime" || EXIT /B 1
         EXIT /B 0
     )
 
