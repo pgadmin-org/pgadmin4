@@ -34,8 +34,8 @@ from pgadmin.tools.restore.new_database import inspect_archive, \
     ArchiveInspectionError, CatalogQueryError, Refusal, PLAIN, \
     PATH_CREATE, PATH_PRECREATE, TARGET_MODE_NEW, adjust_options, \
     check_options, check_create_privilege, check_plain_file, \
-    check_restore_role, choose_path, create_target, drop_target, \
-    validate_target
+    check_login_inherits_owner, check_restore_role, choose_path, \
+    create_target, drop_target, validate_target
 from pgadmin.utils.driver.psycopg3.server_manager import DB_STRING
 from pgadmin.utils.constants import SERVER_NOT_FOUND, RESTRICT_COMMAND
 from pgadmin.tools.user_management.PgAdminPermissions import AllPermissionTypes
@@ -636,6 +636,9 @@ def _validate_new_database_job(data, filepath, server, manager, conn,
         if fmt != PLAIN:
             check_restore_role(conn, target, data.get('role'), path,
                                manager.version)
+        if path == PATH_PRECREATE and (fmt == PLAIN or not data.get('role')):
+            # pgAdmin then creates it owned by current_user.
+            check_login_inherits_owner(conn, target)
         handed_on = True
         return None, dict(
             path=path, data=adjusted, utility=utility, args=args,

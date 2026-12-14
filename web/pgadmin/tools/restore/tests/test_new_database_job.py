@@ -32,12 +32,16 @@ JOB_URL = '/restore/job/{0}'
 RESTORE = 'pgadmin.tools.restore.'
 
 
+INHERIT_SQL = "pg_has_role(session_user, current_user, 'USAGE')"
+
+
 class RecordingConn:
     """A connection that records every statement it is asked to run."""
 
     def __init__(self, row=None, sessions=0, can_create=True,
-                 role_row=None, login_can_create=True):
+                 role_row=None, login_can_create=True, login_inherits=True):
         self.row = row
+        self.login_inherits = login_inherits
         self.sessions = sessions
         self.can_create = can_create
         self.login_can_create = login_can_create
@@ -51,6 +55,8 @@ class RecordingConn:
 
     def execute_scalar(self, sql, params=None, **kwargs):
         self.calls.append((sql, params))
+        if INHERIT_SQL in sql:
+            return True, self.login_inherits
         if 'rolcreatedb' in sql:
             return True, self.login_can_create \
                 if 'session_user' in sql else self.can_create
@@ -421,6 +427,99 @@ class PhaseOneFileAndOptionsTestCase(BaseTestGenerator):
         else:
             self.assertIsNone(error)
             self.assertEqual(plan['data']['format'], 'plain')
+            self.assertEqual(plan['drop_oid'], OID)
+
+
+class LoginInheritsOwnerTestCase(BaseTestGenerator):
+    """A database pgAdmin creates owned by current_user is refused, before
+    any drop, when the utility's login cannot use that role."""
+
+    scenarios = [
+        ('A login that inherits passes', dict(inherits=True)),
+        ('A login that does not inherit is refused', dict(inherits=False)),
+        ('A NULL result is refused', dict(inherits=None)),
+    ]
+
+    def runTest(self):
+        conn = RecordingConn(login_inherits=self.inherits)
+        with self.app.test_request_context():
+            if self.inherits:
+                self.assertIsNone(nd.check_login_inherits_owner(conn, NAME))
+            else:
+                with self.assertRaises(nd.Refusal) as ctx:
+                    nd.check_login_inherits_owner(conn, NAME)
+                self.assertEqual(ctx.exception.reason, 'role')
+                self.assertEqual(ctx.exception.status, 403)
+                self.assertIn(NAME, ctx.exception.message)
+        self.assertIn(INHERIT_SQL, conn.calls[0][0])
+
+
+class PhaseOneLoginInheritsOwnerTestCase(BaseTestGenerator):
+    """Phase 1 checks the login only when pgAdmin creates the database
+    with no restore Role name to own it."""
+
+    scenarios = [
+        ('A replace from a plain file is refused before the drop', dict(
+            inspect=('plain', None, None), fixture='plain.sql',
+            refused=True)),
+        ('A replace from an archive under a new name is refused', dict(
+            inspect=('archive', 'other', 'CUSTOM'), refused=True)),
+        # psql runs without --role, so a Role name does not own the database.
+        ('A plain file with a Role name is still checked', dict(
+            inspect=('plain', None, None), fixture='plain.sql', role='r',
+            refused=True)),
+        ('A plain file is checked and passes when the login inherits',
+         dict(inspect=('plain', None, None), fixture='plain.sql',
+              inherits=True, checked=True)),
+        ('A Role name owns the database, so the login is not checked',
+         dict(inspect=('archive', 'other', 'CUSTOM'), role='r',
+              role_row=dict(member=True, can_create=True, can_own=True))),
+        ('pg_restore creating the database is not checked', dict(
+            inspect=('archive', 'app', 'CUSTOM'))),
+    ]
+
+    inherits = False
+    refused = False
+    checked = False
+
+    def runTest(self):
+        path = os.path.join(FIXTURES, getattr(self, 'fixture', 'plain.sql'))
+        fd = os.open(path, os.O_RDONLY)
+        opened = ('/dev/fd/{0}'.format(fd), fd, None) \
+            if hasattr(os, 'pread') else (path, None, None)
+        conn = RecordingConn(dict(oid=OID, datistemplate=False),
+                             role_row=getattr(self, 'role_row', None),
+                             login_inherits=self.inherits)
+        manager = MagicMock(version=170000, use_ssh_tunnel=0, db='postgres',
+                            connections={})
+        server = MagicMock(host='localhost', port=5432, username='postgres')
+        data = dict(file='rel/x.dump', format='custom', database='app',
+                    replace=True, confirmed_oid=OID,
+                    role=getattr(self, 'role', None))
+        try:
+            with patch(RESTORE + 'os.close'), \
+                    patch(RESTORE + 'open_utility_file_or_error',
+                          return_value=opened), \
+                    patch(RESTORE + 'does_utility_exist',
+                          return_value=None), \
+                    patch(RESTORE + 'inspect_archive',
+                          return_value=self.inspect), \
+                    patch(RESTORE + 'config.SERVER_MODE', False), \
+                    self.app.test_request_context():
+                error, plan = _validate_new_database_job(
+                    data, '/some/file', server, manager, conn, MagicMock())
+        finally:
+            os.close(fd)
+
+        queried = any(INHERIT_SQL in sql for sql, _ in conn.calls)
+        self.assertEqual(queried, self.refused or self.checked)
+        if self.refused:
+            self.assertIsNone(plan)
+            self.assertEqual(error.status_code, 403)
+            self.assertEqual(json.loads(error.data)['data']['reason'],
+                             'role')
+        else:
+            self.assertIsNone(error)
             self.assertEqual(plan['drop_oid'], OID)
 
 

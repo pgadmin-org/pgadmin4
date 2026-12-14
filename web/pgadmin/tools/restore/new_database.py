@@ -321,6 +321,24 @@ def check_create_privilege(conn, target, user='current_user'):
             status=403)
 
 
+def check_login_inherits_owner(conn, target):
+    """Refuse, before any drop, a database owned by current_user that the
+    utility's login cannot use: it could not create schemas, nor, from
+    PostgreSQL 15, anything in public."""
+    status, res = conn.execute_scalar(
+        'SELECT pg_catalog.pg_has_role(session_user, current_user, '
+        '\'USAGE\')')
+    if not status:
+        raise CatalogQueryError(res)
+    if not res:
+        raise Refusal('role', _(
+            'The database "{0}" cannot be restored, because it would be '
+            'owned by the role this server\'s connection runs as, and the '
+            'user the restore logs in as does not inherit that role\'s '
+            'privileges. Let the user inherit that role, or clear the '
+            'server\'s Role setting.').format(target), status=403)
+
+
 def check_restore_role(conn, target, role, path, version):
     """Refuse a pg_restore --role that would fail after the drop: one that
     does not exist, that the login role cannot SET ROLE to, or that cannot

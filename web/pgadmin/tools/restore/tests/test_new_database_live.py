@@ -41,8 +41,9 @@ class PhaseTwoConn:
     failing DROP or CREATE when asked to."""
 
     def __init__(self, events, lookups, drop=(True, None),
-                 create=(True, None), role_row=None):
+                 create=(True, None), role_row=None, login_inherits=True):
         self.events = events
+        self.login_inherits = login_inherits
         self.lookups = list(lookups)
         self.role_row = role_row
         self.drop = drop
@@ -57,6 +58,8 @@ class PhaseTwoConn:
     def execute_scalar(self, query, params=None, **kwargs):
         if 'rolcreatedb' in query:
             return True, True
+        if 'pg_has_role(session_user, current_user' in query:
+            return True, self.login_inherits
         self.events.append(('sql', query))
         if 'DROP DATABASE' in query:
             return self.drop
@@ -93,6 +96,10 @@ class NewDatabasePhaseTwoTestCase(BaseTestGenerator):
             archive=NAME, existing=True, role='r',
             role_row=dict(member=False, can_create=True), status=403,
             reason='role', drops=False, creates=False, launches=False)),
+        ('A login that does not inherit the server Role drops nothing',
+         dict(archive='other', existing=True, login_inherits=False,
+              status=403, reason='role', drops=False, creates=False,
+              launches=False)),
         ('Path B with no existing target only launches', dict(
             archive=NAME, existing=False, status=200, drops=False,
             creates=False, launches=True)),
@@ -121,7 +128,8 @@ class NewDatabasePhaseTwoTestCase(BaseTestGenerator):
             events, [row if self.existing else None, later],
             drop=getattr(self, 'drop', (True, None)),
             create=getattr(self, 'create', (True, None)),
-            role_row=getattr(self, 'role_row', None))
+            role_row=getattr(self, 'role_row', None),
+            login_inherits=getattr(self, 'login_inherits', True))
         manager = MagicMock(version=170000, use_ssh_tunnel=0, db='postgres',
                             connections={}, db_info={OID: {}, 1: {}})
         manager.utility.return_value = '/bin/pg_restore'
