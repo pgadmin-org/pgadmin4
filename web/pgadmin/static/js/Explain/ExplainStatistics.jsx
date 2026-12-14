@@ -38,7 +38,7 @@ export default function ExplainStatistics({explainTable}) {
   // _renderStatisticsTable
 
   return (
-    <StyledBox p={1}>
+    <StyledBox sx={{ p: 1 }}>
       <Grid container spacing={1}>
         <Grid size={{ lg: 6, md: 12 }}>
           <div className='ExplainStatistics-title'>{gettext('Statistics per Node Type')}</div>

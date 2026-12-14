@@ -1078,7 +1078,13 @@ export default class ERDTool extends React.Component {
     this.fmUtilsObj.setModalObj(this.context);
 
     return (
-      <StyledBox ref={this.containerRef} height="100%" display="flex" flexDirection="column">
+      <StyledBox
+        ref={this.containerRef}
+        sx={{
+          height: '100%',
+          display: 'flex',
+          flexDirection: 'column'
+        }}>
         { this.restore && <GetToolContent transId={this.props.params.trans_id} restoreToolContent={this.restoreToolContent} /> }
         <BeforeUnload
           onInit={({forceClose})=>{this.forceClose = forceClose;}}

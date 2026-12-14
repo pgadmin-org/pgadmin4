@@ -350,7 +350,7 @@ export default function PreferencesComponent({panelId}) {
   const filteredItemIds = useMemo(()=>filteredList.map((item) => item.id), [filteredList]);
 
   return (
-    <Root height={'100%'}>
+    <Root>
       <Box className='PreferencesComponent-header'>
         <Box className='PreferencesComponent-actionBtn'>
           <PgButtonGroup>

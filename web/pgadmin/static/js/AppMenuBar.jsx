@@ -40,13 +40,13 @@ const StyledBox = styled('div')(({theme}) => ({
     gap: '2px',
     marginLeft: '16px',
 
-    '& .MuiButton-containedPrimary': {
+    '& .MuiButton-contained.MuiButton-colorPrimary': {
       padding: '1px 8px',
     }
   },
   '& .AppMenuBar-userMenu': {
     marginLeft: 'auto',
-    '& .MuiButton-containedPrimary': {
+    '& .MuiButton-contained.MuiButton-colorPrimary': {
       fontSize: '0.825rem',
     },
     '& .AppMenuBar-gravatar': {

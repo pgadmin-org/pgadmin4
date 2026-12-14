@@ -330,7 +330,7 @@ export function NumberEditor({row, column, onRowChange, onClose}) {
     }
   };
   return (
-    <StyledEditorDiv height={'100%'}>
+    <StyledEditorDiv sx={{ height: '100%' }}>
       <input
         className='Editors-input'
         ref={autoFocusAndSelect}

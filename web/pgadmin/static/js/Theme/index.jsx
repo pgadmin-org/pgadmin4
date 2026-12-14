@@ -196,22 +196,24 @@ basicSettings = createTheme(basicSettings, {
       styleOverrides: {
         multiline: {
           padding: '0px',
+          // MUI v9 removed the inputMultiline slot, style the input from the root.
+          '& .MuiInputBase-input': {
+            padding: basicSettings.spacing(0.75, 1.5),
+            resize: 'vertical',
+            height: '100%',
+            boxSizing: 'border-box',
+          },
         },
         input: {
           padding: basicSettings.spacing(0.75, 1.5),
           borderRadius: 'inherit',
         },
-        inputMultiline: {
-          padding: basicSettings.spacing(0.75, 1.5),
-          resize: 'vertical',
-          height: '100%',
-          boxSizing: 'border-box',
-        },
         adornedStart: {
           paddingLeft: basicSettings.spacing(0.75),
-        },
-        inputAdornedStart: {
-          paddingLeft: '2px',
+          // MUI v9 removed the inputAdornedStart slot.
+          '& .MuiInputBase-input': {
+            paddingLeft: '2px',
+          },
         },
         adornedEnd: {
           paddingRight: basicSettings.spacing(0.75),
@@ -580,13 +582,17 @@ function getFinalTheme(baseTheme) {
               backgroundColor: baseTheme.otherVars.inputDisabledBg,
             },
           },
-          inputMultiline: {
-            fontSize: baseTheme.typography.fontSize,
-            height: 'unset',
-            backgroundColor: baseTheme.palette.background.default,
-            '&[readonly], &.Mui-disabled': {
-              color: baseTheme.palette.text.muted,
-              backgroundColor: baseTheme.otherVars.inputDisabledBg,
+          // MUI v9 removed the inputMultiline and inputSizeSmall slots, style
+          // the input from the root.
+          multiline: {
+            '& .MuiInputBase-input': {
+              fontSize: baseTheme.typography.fontSize,
+              height: 'unset',
+              backgroundColor: baseTheme.palette.background.default,
+              '&[readonly], &.Mui-disabled': {
+                color: baseTheme.palette.text.muted,
+                backgroundColor: baseTheme.otherVars.inputDisabledBg,
+              },
             },
           },
           input: {
@@ -604,9 +610,9 @@ function getFinalTheme(baseTheme) {
           },
           sizeSmall: {
             height: '28px',
-          },
-          inputSizeSmall: {
-            height: '16px', // + 12px of padding = 28px;
+            '& .MuiInputBase-input': {
+              height: '16px', // + 12px of padding = 28px;
+            },
           },
         }
       },

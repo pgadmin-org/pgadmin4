@@ -97,7 +97,15 @@ export default function SchemaDiffComponent({params}) {
   return (
     <SchemaDiffContext.Provider value={schemaDiffContextValue}>
       <SchemaDiffEventsContext.Provider value={eventBus.current}>
-        <StyledBox display="flex" flexDirection="column" flexGrow="1" height="100%" tabIndex="0" style={{minHeight: 80}}>
+        <StyledBox
+          tabIndex="0"
+          style={{minHeight: 80}}
+          sx={{
+            display: 'flex',
+            flexDirection: 'column',
+            flexGrow: '1',
+            height: '100%'
+          }}>
           <DividerBox mode='vertical' style={{flexGrow: 1}}>
             <div className='SchemaDiff-comparePanel' id="schema-diff-compare-container" ref={containerRef}><SchemaDiffCompare params={params} /></div>
             <div className='SchemaDiff-resultPanel' id="schema-diff-result-container">

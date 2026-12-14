@@ -478,7 +478,13 @@ export function GeometryViewer({rows, columns, column}) {
 
   // Dynamic CRS is not supported. Use srid and column key as key and recreate the map on change
   return (
-    <StyledBox ref={contentRef} width="100%" height="100%" key={`${data.selectedSRID}-${currentColumnKey || 'none'}`}>
+    <StyledBox
+      ref={contentRef}
+      key={`${data.selectedSRID}-${currentColumnKey || 'none'}`}
+      sx={{
+        width: '100%',
+        height: '100%'
+      }}>
       <MapContainer
         crs={data.selectedSRID === 4326 ? CRS.EPSG3857 : CRS.Simple}
         zoom={2} center={[20, 100]}

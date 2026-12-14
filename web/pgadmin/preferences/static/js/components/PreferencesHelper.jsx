@@ -347,7 +347,12 @@ export function showResetPrefModal(api, pgAdmin, preferencesStore, onReset) {
           <li style="list-style-type:disc">${gettext('If the application language changes, a reload of the application will be required. You can choose to reload later at your convenience.')}</li></ul>`;
 
       return (
-        <StyledBox display="flex" flexDirection="column" height="100%">
+        <StyledBox
+          sx={{
+            display: 'flex',
+            flexDirection: 'column',
+            height: '100%'
+          }}>
           <Box
             sx={{
               flexGrow: '1',

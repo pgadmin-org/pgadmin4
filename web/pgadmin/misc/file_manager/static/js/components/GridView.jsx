@@ -136,7 +136,12 @@ export default function GridView({items, operation, onItemSelect, onItemEnter}) 
   }
 
   return (
-    <StyledBox flexGrow={1} overflow="hidden auto" id="grid">
+    <StyledBox
+      id="grid"
+      sx={{
+        flexGrow: 1,
+        overflow: 'hidden auto'
+      }}>
       <div ref={gridRef} className='GridView-grid'>
         {items.map((item, i)=>(
           <ItemView key={item.Filename} idx={i} row={item} selected={selectedIdx==i} onItemSelect={setSelectedIdx}

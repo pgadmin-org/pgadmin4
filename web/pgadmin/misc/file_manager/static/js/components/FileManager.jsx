@@ -774,7 +774,12 @@ export default function FileManager({params, closeModal, onOK, onCancel, sharedS
 
   return (
     <ErrorBoundary>
-      <StyledBox display="flex" flexDirection="column" height="100%">
+      <StyledBox
+        sx={{
+          display: 'flex',
+          flexDirection: 'column',
+          height: '100%'
+        }}>
         <Box
           sx={{
             flexGrow: '1',
