@@ -256,7 +256,8 @@ class QueryToolJourneyTest(BaseFeatureTest):
         history_entries_queries = [
             "BEGIN;",
             "UPDATE public.%s SET normal_column = '10'::numeric "
-            "WHERE pk_column = '1';" % self.test_editable_table_name,
+            "WHERE pk_column = '1' RETURNING pk_column, normal_column;" %
+            self.test_editable_table_name,
             "COMMIT;",
             self.select_query % self.test_editable_table_name,
             self.select_query % self.test_editable_table_name,

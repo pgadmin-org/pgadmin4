@@ -1463,3 +1463,57 @@ class TestSaveUpdatedRowSkipsNonEditableColumn(TestSaveChangedData):
             "FROM {0};"
         ).format(self.test_table_name)
         utils.create_table_with_query(self.server, self.db_name, create_sql)
+
+
+class TestHasUpdateRules(BaseTestGenerator):
+    """_has_update_rules decides whether the UPDATE can ask for the saved
+    row. It must look at the table the UPDATE ends up on (the base table of
+    a view), and a failed look-up must not abort the save's transaction."""
+
+    scenarios = [
+        ('Table: the rule look-up finds a rule',
+         dict(object_type='table', base_oid=None, scalar=(True, True),
+              expected=True, uses_oid=False, rolls_back=False)),
+        ('Table: no rule',
+         dict(object_type='table', base_oid=None, scalar=(True, False),
+              expected=False, uses_oid=False, rolls_back=False)),
+        ('View: the rule look-up is made on its base table',
+         dict(object_type='view', base_oid=12345, scalar=(True, True),
+              expected=True, uses_oid=True, rolls_back=False)),
+        ('View: no rule on its base table',
+         dict(object_type='view', base_oid=12345, scalar=(True, False),
+              expected=False, uses_oid=True, rolls_back=False)),
+        ('Failed look-up: the savepoint is rolled back and rules assumed',
+         dict(object_type='table', base_oid=None, scalar=(False, 'denied'),
+              expected=True, uses_oid=False, rolls_back=True)),
+    ]
+
+    def runTest(self):
+        from unittest.mock import MagicMock
+        from pgadmin.tools.sqleditor.utils.save_changed_data import \
+            _has_update_rules
+
+        conn = MagicMock()
+        conn.execute_void.return_value = (True, None)
+        conn.execute_scalar.return_value = self.scalar
+        command_obj = MagicMock()
+        command_obj.object_type = self.object_type
+        command_obj._base_oid = self.base_oid
+        command_obj.nsp_name = 'public'
+        command_obj.object_name = 'tbl'
+
+        self.assertEqual(_has_update_rules(conn, command_obj), self.expected)
+
+        query, params = conn.execute_scalar.call_args[0]
+        if self.uses_oid:
+            self.assertEqual(params, {'oid': 12345})
+        else:
+            self.assertEqual(params, {'nsp': 'public', 'rel': 'tbl'})
+
+        void_calls = [c[0][0] for c in conn.execute_void.call_args_list]
+        self.assertEqual(void_calls[0], 'SAVEPOINT save_data_rules;')
+        self.assertEqual(void_calls[-1],
+                         'RELEASE SAVEPOINT save_data_rules;')
+        self.assertEqual(
+            'ROLLBACK TO SAVEPOINT save_data_rules;' in void_calls,
+            self.rolls_back)
