@@ -43,6 +43,19 @@ describe('Grant Wizard skipSchemasOnSelectAll', () => {
     expect(skipSchemasOnSelectAll({0: true, 1: true}, {1: true}, rows)).toEqual({1: true});
   });
 
+  it('leaves the schemas out on a second Select All Rows click too', () => {
+    const mixed = [
+      {object_type: 'Schema', name: 'app'},
+      {object_type: 'Table', name: 't1'},
+      {object_type: 'Schema', name: 'public'},
+    ];
+    const first = skipSchemasOnSelectAll({}, {0: true, 1: true, 2: true}, mixed);
+    expect(first).toEqual({1: true});
+    // The second click adds only the two schemas left over from the first.
+    expect(skipSchemasOnSelectAll(first, {0: true, 1: true, 2: true}, mixed))
+      .toEqual({1: true});
+  });
+
   it('selects the schemas when there is nothing else to select', () => {
     const onlySchemas = [{object_type: 'Schema'}, {object_type: 'Schema'}];
     expect(skipSchemasOnSelectAll({}, {0: true, 1: true}, onlySchemas))

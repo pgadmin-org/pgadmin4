@@ -27,8 +27,13 @@ export function skipSchemasOnSelectAll(prev, next, rows) {
   }
 
   const addedSchemas = added.filter((id) => rows[id]?.object_type === 'Schema');
-  // Nothing but schemas to pick from: keep them, or the checkbox does nothing.
-  if (addedSchemas.length === 0 || addedSchemas.length === added.length) {
+  // Nothing but schemas in the whole list: keep them, or the checkbox does
+  // nothing. Judge the list, not the rows added by this click, as a second
+  // click can add only the schemas left over from the first.
+  const onlySchemas = Object.values(rows).every(
+    (row) => row?.object_type === 'Schema'
+  );
+  if (addedSchemas.length === 0 || onlySchemas) {
     return next;
   }
 
