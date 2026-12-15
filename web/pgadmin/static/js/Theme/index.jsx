@@ -263,7 +263,12 @@ basicSettings = createTheme(basicSettings, {
             minHeight: 0,
           },
           padding: basicSettings.spacing(0, 1),
-          fontWeight: basicSettings.typography.fontWeightBold
+          // MUI v9 applies the body typography (Roboto 14px/20px) to the
+          // summary, which makes every section header 4px taller than before.
+          // Revert to the browser's button font, which the layout was
+          // designed with, before the bold weight below.
+          font: 'revert',
+          fontWeight: basicSettings.typography.fontWeightBold,
         },
         content: {
           margin: basicSettings.spacing(0.5),
