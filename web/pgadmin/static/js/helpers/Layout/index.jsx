@@ -126,7 +126,15 @@ export function TabTitle({id, closable, defaultInternal}) {
   }, []);
 
   return (
-    <Box display="flex" alignItems="center" title={attrs.tooltip} onContextMenu={onContextMenu} onMouseDown={onMouseDown} width="100%">
+    <Box
+      title={attrs.tooltip}
+      onContextMenu={onContextMenu}
+      onMouseDown={onMouseDown}
+      sx={{
+        display: 'flex',
+        alignItems: 'center',
+        width: '100%'
+      }}>
       {attrs.icon && <span className={`dock-tab-icon ${attrs.icon}`}></span>}
       {showServerColorIndicator && attrs.bgcolor && !isVisible && (
         <Box
@@ -1071,8 +1079,13 @@ export default function Layout({groups, noContextGroups, getLayoutInstance, layo
   return (
     <ApplicationStateProvider>
       <LayoutDockerContext.Provider value={layoutDockerObj}>
-        <Box height="100%" width="100%" display={isLayoutVisible ? 'initial' : 'none'}
-          className={className} >
+        <Box
+          className={className}
+          sx={{
+            height: '100%',
+            width: '100%',
+            display: isLayoutVisible ? 'initial' : 'none'
+          }}>
           {useMemo(()=>(<DockLayout
             style={{
               height: '100%',

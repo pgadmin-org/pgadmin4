@@ -22,7 +22,7 @@ export default function PasswordResetPage({csrfToken, actionUrl, loginUrl, ...pr
           controlProps={{autoComplete: 'new-password'}} />
         <SecurityButton value="Reset Password">{gettext('Reset Password')}</SecurityButton>
       </form>
-      {loginUrl && <Box textAlign="center">
+      {loginUrl && <Box sx={{ textAlign: 'center' }}>
         <a style={{color: 'inherit'}} href={loginUrl}>{gettext('Back to login')}</a>
       </Box>}
     </BasePage>

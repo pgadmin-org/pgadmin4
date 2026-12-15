@@ -2,7 +2,7 @@ import PropTypes from 'prop-types';
 import gettext from 'sources/gettext';
 import { LAYOUT_EVENTS } from './helpers/Layout';
 import { styled } from '@mui/material/styles';
-import { FormHelperText, Box } from '@mui/material';
+import { FormHelperText } from '@mui/material';
 import { SafeMessage } from './components/SafeMessage';
 import { useApplicationState } from '../../settings/static/ApplicationStateProvider';
 

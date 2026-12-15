@@ -56,8 +56,18 @@ export function AlertContent({ text, confirm, okLabel = gettext('OK'), cancelLab
       : HTMLReactParser(DOMPurify.sanitize(text)))
     : text;
   return (
-    <StyledBox display="flex" flexDirection="column" height="100%">
-      <Box flexGrow="1" p={2} whiteSpace='pre-line'>{body}</Box>
+    <StyledBox
+      sx={{
+        display: 'flex',
+        flexDirection: 'column',
+        height: '100%'
+      }}>
+      <Box
+        sx={{
+          flexGrow: '1',
+          p: 2,
+          whiteSpace: 'pre-line'
+        }}>{body}</Box>
       <Box className='Alert-footer'>
         {confirm &&
           <DefaultButton startIcon={<CloseIcon />} onClick={onCancelClick}>{cancelLabel}</DefaultButton>
@@ -114,8 +124,17 @@ function confirmDelete(title, text, onDeleteClick, onCancelClick, deleteLabel = 
         closeModal();
       };
       return (
-        <StyledBox display="flex" flexDirection="column" height="100%">
-          <Box flexGrow="1" p={2}>
+        <StyledBox
+          sx={{
+            display: 'flex',
+            flexDirection: 'column',
+            height: '100%'
+          }}>
+          <Box
+            sx={{
+              flexGrow: '1',
+              p: 2
+            }}>
             {typeof (text) == 'string' ? HTMLReactParser(DOMPurify.sanitize(text)) : text}
           </Box>
           <Box className='Alert-footer'>

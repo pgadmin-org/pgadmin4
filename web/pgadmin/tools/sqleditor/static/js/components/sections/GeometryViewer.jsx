@@ -465,7 +465,13 @@ export function GeometryViewer({rows, columns, column}) {
     ? `${customTileProvider.crs}|${customTileProvider.url}|${customTileProvider.name}|${customTileProvider.maxZoom}|${customTileProvider.attribution}`
     : 'default';
   return (
-    <StyledBox ref={contentRef} width="100%" height="100%" key={`${data.selectedSRID}-${currentColumnKey || 'none'}-${providerKey}`}>
+    <StyledBox
+      ref={contentRef}
+      key={`${data.selectedSRID}-${currentColumnKey || 'none'}-${providerKey}`}
+      sx={{
+        width: '100%',
+        height: '100%'
+      }}>
       <MapContainer
         crs={getMapCrs(data.selectedSRID, customTileProvider)}
         zoom={2} center={[20, 100]}

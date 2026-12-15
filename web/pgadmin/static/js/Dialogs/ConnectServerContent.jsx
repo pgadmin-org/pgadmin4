@@ -152,7 +152,7 @@ export default function ConnectServerContent({closeModal, data, onOK, setHeight,
               {gettext('You need to sign in again to connect the server "%s".', data.server_label)}
             </span>
           </Box>
-          {signInStatus && <Box marginTop='12px'>{signInStatus}</Box>}
+          {signInStatus && <Box sx={{ marginTop: '12px' }}>{signInStatus}</Box>}
         </>}
         <FormFooterMessage type={MESSAGE_TYPE.ERROR} message={_.escape(data.errmsg)} closable={false} style={{
           position: 'unset', padding: '12px 0px 0px'

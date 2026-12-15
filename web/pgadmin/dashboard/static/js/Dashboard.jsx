@@ -277,7 +277,11 @@ export function ActiveOnlyHeader({
   activeOnly, setActiveOnly, autoRefresh, setAutoRefresh,
 }) {
   return (
-    <Box display="flex" flexDirection="row">
+    <Box
+      sx={{
+        display: 'flex',
+        flexDirection: 'row'
+      }}>
       <InputCheckbox
         label={gettext('Active sessions only')}
         labelPlacement="end"

@@ -1249,7 +1249,7 @@ export function FormNote({ text, className, controlProps }) {
     <Root>
       <Box className={className}>
         <Paper elevation={0} className={controlProps?.raw ? 'Form-noteRaw' : 'Form-noteRoot'}>
-          {!controlProps?.raw && <Box paddingRight="0.25rem"><DescriptionIcon fontSize="small" /></Box>}
+          {!controlProps?.raw && <Box sx={{ paddingRight: '0.25rem' }}><DescriptionIcon fontSize="small" /></Box>}
           <Box>{parseHelpHTML(text)}</Box>
         </Paper>
       </Box>
