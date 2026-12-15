@@ -13,6 +13,7 @@ from unittest.mock import patch
 from pgadmin.utils.route import BaseTestGenerator
 from pgadmin.utils import server_utils
 from pgadmin.tools.restore.new_database import ArchiveInspectionError
+from pgadmin.tools.restore.tests import FAKE_FD, FAKE_PATH, patch_close
 
 RAW_LIST = '; Archive created at 2026-01-01\n;     dbname: app_prod\n'
 
@@ -69,13 +70,13 @@ class ArchiveInfoTest(BaseTestGenerator):
         ('The descriptor is passed on and closed', dict(
             inspect=('archive', 'app_prod'),
             resolved='/some/file', utility_error=False,
-            opened='/dev/fd/99', fd=99,
+            opened=FAKE_PATH, fd=FAKE_FD,
             expected_status=200, expected_success=1,
             expected_data={'format': 'archive', 'dbname': 'app_prod'})),
         ('The descriptor is closed when inspection fails', dict(
             inspect=ArchiveInspectionError('bad header'),
             resolved='/some/file', utility_error=False,
-            opened='/dev/fd/99', fd=99,
+            opened=FAKE_PATH, fd=FAKE_FD,
             expected_status=200, expected_success=0,
             expected_text='bad header')),
         ('A missing file returns 410', dict(
@@ -93,7 +94,7 @@ class ArchiveInfoTest(BaseTestGenerator):
     @patch('pgadmin.tools.restore.filename_with_file_manager_path')
     @patch('pgadmin.tools.restore.does_utility_exist')
     @patch('pgadmin.tools.restore.inspect_archive')
-    @patch('pgadmin.tools.restore.os.close')
+    @patch_close(FAKE_FD)
     def runTest(self, close_mock, inspect_mock, exists_mock, resolve_mock,
                 open_mock):
         if isinstance(self.inspect, Exception):

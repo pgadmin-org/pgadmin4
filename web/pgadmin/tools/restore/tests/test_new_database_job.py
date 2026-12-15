@@ -19,6 +19,7 @@ from psycopg.conninfo import conninfo_to_dict
 from pgadmin.browser.server_groups.servers.databases.tests import \
     utils as database_utils
 from pgadmin.tools.restore import new_database as nd
+from pgadmin.tools.restore.tests import FAKE_FD, FAKE_PATH, patch_close
 from pgadmin.tools.restore import _open_and_inspect, \
     _validate_new_database_job, use_restore_utility
 from pgadmin.utils import server_utils
@@ -189,9 +190,9 @@ class ValidatePhaseOneTestCase(BaseTestGenerator):
             row=None, target='app')),
     ]
 
-    @patch(RESTORE + 'os.close')
+    @patch_close(FAKE_FD)
     @patch(RESTORE + 'open_utility_file_or_error',
-           return_value=('/dev/fd/77', 77, None))
+           return_value=(FAKE_PATH, FAKE_FD, None))
     @patch(RESTORE + 'does_utility_exist', return_value=None)
     @patch(RESTORE + 'inspect_archive')
     def runTest(self, inspect_mock, exists_mock, open_mock, close_mock):
@@ -221,11 +222,11 @@ class ValidatePhaseOneTestCase(BaseTestGenerator):
                              getattr(self, 'status', 409))
             self.assertEqual(json.loads(error.data)['data']['reason'],
                              self.reason)
-            close_mock.assert_called_once_with(77)
+            close_mock.assert_called_once_with(FAKE_FD)
         else:
             self.assertIsNone(error)
             close_mock.assert_not_called()
-            self.assertEqual(plan['fd'], 77)
+            self.assertEqual(plan['fd'], FAKE_FD)
             self.assertEqual(plan['path'], nd.PATH_CREATE)
             self.assertIsNone(plan['drop_oid'])
             args = plan['args']
@@ -401,7 +402,7 @@ class PhaseOneFileAndOptionsTestCase(BaseTestGenerator):
                     replace=True, confirmed_oid=OID,
                     **getattr(self, 'options', {}))
         try:
-            with patch(RESTORE + 'os.close') as close_mock, \
+            with patch_close(fd) as close_mock, \
                     patch(RESTORE + 'open_utility_file_or_error',
                           return_value=opened), \
                     patch(RESTORE + 'does_utility_exist',
@@ -497,7 +498,7 @@ class PhaseOneLoginInheritsOwnerTestCase(BaseTestGenerator):
                     replace=True, confirmed_oid=OID,
                     role=getattr(self, 'role', None))
         try:
-            with patch(RESTORE + 'os.close'), \
+            with patch_close(fd), \
                     patch(RESTORE + 'open_utility_file_or_error',
                           return_value=opened), \
                     patch(RESTORE + 'does_utility_exist',
@@ -531,9 +532,9 @@ class InspectUnexpectedErrorTestCase(BaseTestGenerator):
          dict()),
     ]
 
-    @patch(RESTORE + 'os.close')
+    @patch_close(FAKE_FD)
     @patch(RESTORE + 'open_utility_file_or_error',
-           return_value=('/dev/fd/77', 77, None))
+           return_value=(FAKE_PATH, FAKE_FD, None))
     @patch(RESTORE + 'does_utility_exist', return_value=None)
     @patch(RESTORE + 'inspect_archive', side_effect=ValueError('odd'))
     def runTest(self, inspect_mock, exists_mock, open_mock, close_mock):
@@ -541,7 +542,7 @@ class InspectUnexpectedErrorTestCase(BaseTestGenerator):
                 self.assertRaises(ValueError):
             _open_and_inspect(dict(file='rel/x.dump'), '/some/file',
                               MagicMock())
-        close_mock.assert_called_once_with(77)
+        close_mock.assert_called_once_with(FAKE_FD)
 
 
 class NewDatabaseJobEndpointTestCase(BaseTestGenerator):
@@ -560,13 +561,12 @@ class NewDatabaseJobEndpointTestCase(BaseTestGenerator):
     ]
 
     @patch(RESTORE + 'BatchProcess', side_effect=AssertionError('started'))
-    @patch(RESTORE + 'os.close')
     @patch(RESTORE + 'open_utility_file_or_error')
     @patch(RESTORE + 'filename_with_file_manager_path')
     @patch(RESTORE + 'does_utility_exist')
     @patch(RESTORE + 'inspect_archive')
     def runTest(self, inspect_mock, exists_mock, resolve_mock, open_mock,
-                close_mock, process_mock):
+                process_mock):
         maintenance = self.server['db']
         target = 'restore_t4_{0}'.format(secrets.token_hex(4))
         if self.kind == 'maintenance':

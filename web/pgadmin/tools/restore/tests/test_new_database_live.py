@@ -26,6 +26,7 @@ import config
 from pgadmin.browser.server_groups.servers.databases.tests import \
     utils as database_utils
 from pgadmin.tools.restore import _new_database_job
+from pgadmin.tools.restore.tests import FAKE_FD, FAKE_PATH, patch_close
 from pgadmin.utils import server_utils, does_utility_exist
 from pgadmin.utils.route import BaseTestGenerator
 from regression.python_test_utils import test_utils as utils
@@ -112,14 +113,14 @@ class NewDatabasePhaseTwoTestCase(BaseTestGenerator):
             status=200, creates=True, launches=True, owner='r')),
     ]
 
-    @patch(RESTORE + 'os.close')
+    @patch_close(FAKE_FD)
     @patch(RESTORE + 'does_utility_exist', return_value=None)
     @patch(RESTORE + '_open_and_inspect')
     @patch(RESTORE + 'BatchProcess')
     def runTest(self, process_mock, inspect_mock, exists_mock, close_mock):
         events = []
         inspect_mock.return_value = \
-            None, ('archive', self.archive, 'CUSTOM'), '/dev/fd/77', 77
+            None, ('archive', self.archive, 'CUSTOM'), FAKE_PATH, FAKE_FD
         row = dict(oid=OID, datistemplate=False)
         later_oid = getattr(self, 'later_oid', OID)
         later = dict(oid=later_oid, datistemplate=False) \
@@ -152,7 +153,7 @@ class NewDatabasePhaseTwoTestCase(BaseTestGenerator):
 
         self.assertEqual(response.status_code, self.status)
         result = json.loads(response.data.decode('utf-8'))
-        close_mock.assert_called_once_with(77)
+        close_mock.assert_called_once_with(FAKE_FD)
         statements = [e[1] for e in events if e[0] == 'sql']
         dropped_ok = self.existing and getattr(self, 'drops', True) and \
             getattr(self, 'drop', (True,))[0]
@@ -206,8 +207,8 @@ class NewDatabasePhaseTwoTestCase(BaseTestGenerator):
         self.assertEqual(
             process_mock.call_args.kwargs['desc'].database, NAME)
         start = process_mock.return_value.start.call_args.kwargs
-        self.assertEqual(start['args'][-1], '/dev/fd/77')
-        self.assertEqual(start['pass_fds'], (77,))
+        self.assertEqual(start['args'][-1], FAKE_PATH)
+        self.assertEqual(start['pass_fds'], (FAKE_FD,))
         self.assertEqual(
             process_mock.call_args.kwargs['args'][-1], '/some/file')
         if self.status == 200:
