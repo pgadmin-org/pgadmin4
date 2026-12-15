@@ -51,6 +51,8 @@ export default class ColumnSchema extends BaseUISchema {
       inheritedfrom: undefined,
       attstattarget:undefined,
       attnotnull: false,
+      notnull_notvalid: false,
+      notnull_noinherit: false,
       attlen: null,
       attprecision: null,
       attidentity: 'a',
@@ -63,6 +65,7 @@ export default class ColumnSchema extends BaseUISchema {
       seqcycle: undefined,
       colconstype: 'n',
       genexpr: undefined,
+      attgenerated: undefined,
       srid: null,
       geometry: null,
     });
@@ -88,15 +91,21 @@ export default class ColumnSchema extends BaseUISchema {
     }
 
     if(this.nodeInfo &&  ('schema' in this.nodeInfo)) {
-      if(this.isNew(state)) {
-        return false;
+      // inheritedfrom/inheritedfromtable check is useful when we use this
+      // schema in table node. A column inherited from a parent table should
+      // always be read-only, whether it was already present when the table
+      // was opened (inheritedfromtable, set on the properties fetch) or was
+      // just added interactively via 'Inherited from table(s)'
+      // (inheritedfrom, set on the freshly fetched column). This must be
+      // checked before the isNew() check below, as interactively added
+      // inherited columns don't carry an attnum yet and would otherwise be
+      // (wrongly) treated as new, editable rows.
+      if (this.isInheritedColumn(state)) {
+        return true;
       }
 
-      // We will disable control if it's system columns
-      // inheritedfrom check is useful when we use this schema in table node
-      // inheritedfrom has value then we should disable it
-      if (!isEmptyString(state.inheritedfrom)){
-        return true;
+      if(this.isNew(state)) {
+        return false;
       }
 
       // ie: it's position is less than 1
@@ -164,6 +173,83 @@ export default class ColumnSchema extends BaseUISchema {
     return !isEmptyString(state.inheritedfromtype);
   }
 
+  // A column inherited from a parent table should be treated as read-only,
+  // whether it was already present when the table was opened
+  // (inheritedfromtable, set on the properties fetch) or was just added
+  // interactively via 'Inherited from table(s)' (inheritedfrom, set on the
+  // freshly fetched column). Shared by any editable/disabled check that
+  // needs to special-case inherited columns.
+  isInheritedColumn(state) {
+    return !isEmptyString(state.inheritedfrom) ||
+      !isEmptyString(state.inheritedfromtable);
+  }
+
+  // Shared by the inline grid-cell 'Data type' editor and the expanded
+  // Definition tab's 'Data type' dropdown, so both apply the exact same
+  // edit_types restriction for the same column. isRowNew must be computed
+  // by the caller against the *row's* own state (not the enclosing table's
+  // or the field's own scalar state), since new columns can be set to any
+  // type whilst existing ones may only be altered to one of edit_types.
+  editTypesFilter(edit_types, isRowNew) {
+    return (options)=>{
+      if (isRowNew || this.inErd) {
+        return options;
+      }
+      let allowed = edit_types || [];
+      return _.filter(options, (o)=>allowed.indexOf(o.value) > -1);
+    };
+  }
+
+  // A NOT VALID NOT NULL constraint (PostgreSQL 18+) is offered for a column
+  // of an existing table, whether the column is new or not. A new table is
+  // empty, so there is nothing to gain from skipping validation there.
+  canNotNullBeNotValid() {
+    if (this.inErd || !(this.getServerVersion() >= 180000)) {
+      return false;
+    }
+    if (this.top?.isNew()) {
+      return false;
+    }
+    return Boolean(this.nodeInfo && 'table' in this.nodeInfo);
+  }
+
+  // Whether a NOT NULL constraint can be made NO INHERIT (PostgreSQL 18+):
+  // a column of a table, new or not, but not a partitioned table, which
+  // PostgreSQL does not allow it on. Only the table dialog wraps this
+  // schema, so a top means a table even when it is new.
+  canNotNullBeNoInherit() {
+    if (this.inErd || !(this.getServerVersion() >= 180000)) {
+      return false;
+    }
+    if (this.top) {
+      return !this.top.sessData?.is_partitioned;
+    }
+    if (!this.nodeInfo || !('table' in this.nodeInfo)) {
+      return false;
+    }
+    let rel = this.nodeInfo.partition || this.nodeInfo.table;
+    return !rel?.is_partitioned;
+  }
+
+  // PostgreSQL rejects NOT NULL NO INHERIT when a SERIAL, identity or
+  // primary key column is created, although an existing column's
+  // constraint can be made NO INHERIT.
+  isNoInheritInlineRejected(state) {
+    return state.colconstype == 'i' || Boolean(state.is_primary_key) ||
+      ['serial', 'bigserial', 'smallserial'].indexOf(state.cltype) > -1;
+  }
+
+  // The column as it was loaded, whether this is the column dialog or a row
+  // of the table dialog's column grid.
+  getOrigData(state) {
+    if (this.top) {
+      return _.find(
+        this.top.origData['columns'], (r) => r.cid == state.cid
+      ) || {};
+    }
+    return this.origData || {};
+  }
+
   get baseFields() {
     let obj = this;
 
@@ -171,7 +257,7 @@ export default class ColumnSchema extends BaseUISchema {
       id: 'name', label: gettext('Name'), cell: 'text',
       type: 'text', readonly: obj.inSchemaWithColumnCheck,
       editable: this.editableCheckForTable, noEmpty: true,
-      width: 115,
+      width: 115, controlProps: { trimOnBlur: true },
     },{
       // Need to show this field only when creating new table
       // [in SubNode control]
@@ -241,20 +327,21 @@ export default class ColumnSchema extends BaseUISchema {
       group: gettext('Definition'), noEmpty: true,
       editable: this.editableCheckForTable,
       options: this.cltypeOptions, optionsLoaded: (options)=>{obj.datatypes = options;},
-      type: (state)=>{
+      // 'edit_types'/'attnum' are declared as deps purely so that the
+      // schema view resolves them against this row (not the whole table),
+      // and passes them through as the 2nd (depVals) argument below. This
+      // is what lets the expanded Definition tab's dropdown apply the same
+      // edit_types restriction as the inline grid-cell editor, whose
+      // 'cell' callback already receives the full row.
+      deps: ['edit_types', 'attnum'],
+      type: (state, depVals)=>{
+        let [edit_types, attnum] = depVals || [];
         return {
           type: 'select',
           options: this.cltypeOptions,
           controlProps: {
             allowClear: false,
-            filter: (options)=>{
-              let result = options;
-              let edit_types = state?.edit_types || [];
-              if(!obj.isNew(state) && !this.inErd) {
-                result = _.filter(options, (o)=>edit_types.indexOf(o.value) > -1);
-              }
-              return result;
-            },
+            filter: obj.editTypesFilter(edit_types, obj.isNew({attnum})),
           }
         };
       },
@@ -264,14 +351,7 @@ export default class ColumnSchema extends BaseUISchema {
           options: this.cltypeOptions,
           controlProps: {
             allowClear: false,
-            filter: (options)=>{
-              let result = options;
-              let edit_types = row?.edit_types || [];
-              if(!obj.isNew(row) && !this.inErd) {
-                result = _.filter(options, (o)=>edit_types.indexOf(o.value) > -1);
-              }
-              return result;
-            },
+            filter: obj.editTypesFilter(row?.edit_types, obj.isNew(row)),
           }
         };
       }
@@ -370,8 +450,8 @@ export default class ColumnSchema extends BaseUISchema {
         return !obj.attlenRange(state);
       },
       editable: function(state) {
-        // inheritedfrom has value then we should disable it
-        if (!isEmptyString(state.inheritedfrom)) {
+        // A column inherited from a parent table should stay read-only.
+        if (obj.isInheritedColumn(state)) {
           return false;
         }
         return Boolean(obj.attlenRange(state));
@@ -402,11 +482,11 @@ export default class ColumnSchema extends BaseUISchema {
         return !this.attprecisionRange(state);
       },
       editable: function(state) {
-        // inheritedfrom has value then we should disable it
-        if (!isEmptyString(state.inheritedfrom)) {
+        // A column inherited from a parent table should stay read-only.
+        if (obj.isInheritedColumn(state)) {
           return false;
         }
-        return Boolean(this.attprecisionRange(state));
+        return Boolean(obj.attprecisionRange(state));
       },
     },{
       id: 'min_val_attprecision', skipChange: true, visible: false, type: '',
@@ -528,6 +608,56 @@ export default class ColumnSchema extends BaseUISchema {
           return {attnotnull: true};
         }
       }
+    },{
+      id: 'notnull_notvalid', label: gettext('Don\'t validate?'),
+      type: 'switch', group: gettext('Constraints'),
+      mode: ['properties', 'create', 'edit'], min_version: 180000,
+      deps: ['attnotnull', 'colconstype'],
+      visible: () => obj.canNotNullBeNotValid(),
+      depChange: (state) => {
+        if (!state.attnotnull || state.colconstype == 'i') {
+          return {notnull_notvalid: false};
+        }
+      },
+      readonly: (state) => {
+        if (obj.inSchemaWithColumnCheck(state) || !state.attnotnull
+          || state.colconstype == 'i') {
+          return true;
+        }
+        if (obj.isNew(state)) {
+          return false;
+        }
+        // A validated NOT NULL constraint cannot be made NOT VALID, but a
+        // NOT VALID one can be validated, and one can be added. One that
+        // is only inherited from a parent has no local name, and is
+        // validated on the parent.
+        let origData = obj.getOrigData(state);
+        return Boolean(origData.attnotnull) && !(origData.notnull_notvalid
+          && origData.notnull_notvalid_conname);
+      },
+    },{
+      id: 'notnull_noinherit', label: gettext('No inherit?'),
+      type: 'switch', group: gettext('Constraints'),
+      mode: ['properties', 'create', 'edit'], min_version: 180000,
+      deps: ['attnotnull', 'colconstype', 'cltype', 'is_primary_key'],
+      visible: () => obj.canNotNullBeNoInherit(),
+      depChange: (state) => {
+        if (!state.attnotnull || (obj.isNew(state) &&
+          obj.isNoInheritInlineRejected(state))) {
+          return {notnull_noinherit: false};
+        }
+      },
+      readonly: (state) => {
+        if (obj.inSchemaWithColumnCheck(state) || !state.attnotnull) {
+          return true;
+        }
+        if (obj.isNew(state)) {
+          return obj.isNoInheritInlineRejected(state);
+        }
+        // A NOT NULL constraint inherited from a parent table cannot be
+        // altered.
+        return Boolean(obj.getOrigData(state).notnull_inherited);
+      },
     }, {
       id: 'colconstype',
       label: gettext('Type'),
@@ -611,6 +741,27 @@ export default class ColumnSchema extends BaseUISchema {
       min_version: 120000, deps: ['colconstype'], visible: this.isTypeGenerated,
       readonly: function(state) {
         return !this.isNew(state);
+      },
+    },{
+      // PostgreSQL 18 added virtual generated columns, computed when read
+      // rather than stored, and made VIRTUAL the default. Follow that for a
+      // new generated column, but use STORED, the only kind older versions
+      // support, below 18. An existing column shows the kind it has.
+      id: 'attgenerated', label: gettext('Kind'), type: 'select',
+      mode: ['properties', 'create', 'edit'], group: gettext('Constraints'),
+      controlProps: {allowClear: false},
+      options: [
+        {label: gettext('STORED'), value: 's'},
+        {label: gettext('VIRTUAL'), value: 'v'},
+      ],
+      min_version: 180000, deps: ['colconstype'], visible: this.isTypeGenerated,
+      readonly: function(state) {
+        return !this.isNew(state);
+      },
+      depChange: (state)=>{
+        if (obj.isNew(state) && state.colconstype == 'g' && !state.attgenerated) {
+          return {attgenerated: obj.getServerVersion() >= 180000 ? 'v' : 's'};
+        }
       },
     },{
       id: 'is_pk', label: gettext('Primary key?'),

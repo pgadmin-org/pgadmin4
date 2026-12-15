@@ -16,7 +16,8 @@
           }
         ],
         "schema": "public"
-      }
+      },
+      "store_object_id": true
     },
     {
       "type": "create",

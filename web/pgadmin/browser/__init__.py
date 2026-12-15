@@ -27,7 +27,8 @@ from flask import current_app, render_template, url_for, make_response, \
     flash, Response, request, redirect, session
 from flask_babel import gettext
 from libgravatar import Gravatar
-from flask_security import current_user
+from flask_security import current_user, permissions_required
+from flask_login import COOKIE_NAME as REMEMBER_COOKIE_NAME
 from flask_login.utils import login_url
 from flask_security.changeable import send_password_changed_notice
 from flask_security.decorators import anonymous_user_required
@@ -50,6 +51,8 @@ from pgadmin.utils.ajax import make_json_response, internal_server_error, \
     bad_request
 from pgadmin.utils.csrf import pgCSRFProtect
 from pgadmin.utils.preferences import Preferences
+from pgadmin.tools.user_management.PgAdminPermissions import \
+    AllPermissionTypes
 from pgadmin.browser.register_browser_preferences import \
     register_browser_preferences
 from pgadmin.browser.register_editor_preferences import \
@@ -66,6 +69,8 @@ from pgadmin.utils.constants import MIMETYPE_APP_JS, PGADMIN_NODE, \
     VW_EDT_DEFAULT_PLACEHOLDER, NO_CACHE_CONTROL
 from pgadmin.authenticate import AuthSourceManager
 from pgadmin.utils.exception import CryptKeyMissing
+from pgadmin.utils.passexec import get_server_passexec_commands
+from pgadmin.utils.pg_oauth2 import is_entra_obo_enabled
 
 from pgadmin.user_login_check import pga_login_required
 
@@ -381,13 +386,14 @@ def _get_supported_browser():
 
 
 @blueprint.add_app_template_filter
-def gravatar(username):
+def gravatar(identifier):
     """
     This function adds a template filter which
     returns gravatar image for user.
+    :param identifier: email address or username to hash
     :return: gravatar image
     """
-    g = Gravatar(username)
+    g = Gravatar(identifier)
     return g.get_image(
         size=100,
         rating='g',
@@ -532,6 +538,12 @@ def utils():
     shared_storage_list, \
         restricted_shared_storage_list = get_shared_storage_list()
 
+    # The documentation is not built in a development checkout, so links
+    # to it fall back to the online copy.
+    help_bp = current_app.blueprints.get('help')
+    help_available = bool(help_bp and help_bp.static_folder and os.path.isfile(
+        os.path.join(help_bp.static_folder, 'index.html')))
+
     response = make_response(
         render_template(
             'browser/js/utils.js',
@@ -540,6 +552,7 @@ def utils():
             pg_help_path=pg_help_path,
             app_name=config.APP_NAME,
             app_version_int=config.APP_VERSION_INT,
+            help_available=help_available,
             pg_libpq_version=pg_libpq_version,
             support_ssh_tunnel=config.SUPPORT_SSH_TUNNEL,
             logout_url=get_logout_url(),
@@ -553,14 +566,17 @@ def utils():
             is_admin=current_user.has_role("Administrator"),
             login_url=login_url,
             username=current_user.username.replace("'","\\'"),
+            gravatar_identifier=current_user.email or current_user.username,
             auth_source=auth_source,
             heartbeat_timeout=config.SERVER_HEARTBEAT_TIMEOUT,
             password_length_min=config.PASSWORD_LENGTH_MIN,
             shared_storage_list=shared_storage_list,
             restricted_shared_storage_list=[] if current_user.has_role(
                 "Administrator") else restricted_shared_storage_list,
-            enable_server_passexec_cmd=config.ENABLE_SERVER_PASS_EXEC_CMD,
+            server_passexec_commands=sorted(get_server_passexec_commands())
+            if config.SERVER_MODE else [],
             max_server_tags_allowed=config.MAX_SERVER_TAGS_ALLOWED,
+            entra_obo_available=is_entra_obo_enabled(),
             llm_enabled=is_llm_enabled(),
         ), 200)
     response.headers['Content-Type'] = MIMETYPE_APP_JS
@@ -648,6 +664,7 @@ def check_corrupted_db_file():
 
 @blueprint.route("/master_password", endpoint="check_master_password",
                  methods=["GET"])
+@pga_login_required
 def check_master_password():
     """
     Checks if the master password is available in the memory
@@ -658,6 +675,7 @@ def check_master_password():
 
 @blueprint.route("/master_password", endpoint="reset_master_password",
                  methods=["DELETE"])
+@pga_login_required
 def reset_master_password():
     """
     Removes the master password and remove all saved passwords
@@ -677,6 +695,7 @@ def reset_master_password():
 
 @blueprint.route("/master_password", endpoint="set_master_password",
                  methods=["POST"])
+@pga_login_required
 def set_master_password():
     """
     Set the master password and store in the memory
@@ -891,6 +910,7 @@ if hasattr(config, 'SECURITY_CHANGEABLE') and config.SECURITY_CHANGEABLE:
     @blueprint.route("/change_password", endpoint="change_password",
                      methods=['GET', 'POST'])
     @pgCSRFProtect.exempt
+    @permissions_required(AllPermissionTypes.change_password)
     @pga_login_required
     def change_password():
         """View function which handles a change password request."""
@@ -908,7 +928,10 @@ if hasattr(config, 'SECURITY_CHANGEABLE') and config.SECURITY_CHANGEABLE:
             if form.validate():
                 errormsg = None
                 # change_user_password from flask-security logs out the user
-                # this is undesirable, so change password on own
+                # this is undesirable, so change password on own. We still
+                # rotate the user's fs_uniquifier below so that any other
+                # active sessions for this user are invalidated, and re-login
+                # the current session so it stays authenticated (CWE-613).
                 try:
                     user = User.query.filter(
                         User.fs_uniquifier == current_user.fs_uniquifier)\
@@ -925,26 +948,93 @@ if hasattr(config, 'SECURITY_CHANGEABLE') and config.SECURITY_CHANGEABLE:
                     logging.exception(str(e), exc_info=True)
                     errormsg = gettext(PASS_ERROR).format(e)
 
+                pw_cleared = 0
                 if errormsg is None:
                     old_key = get_crypt_key()[1]
                     set_crypt_key(form.new_password.data, False)
 
-                    from pgadmin.browser.server_groups.servers.utils \
-                        import reencrpyt_server_passwords
-                    reencrpyt_server_passwords(
-                        current_user.id, old_key, form.new_password.data)
-
+                    # Rotate the identity key to invalidate every existing
+                    # session of this user (other browsers/devices), and
+                    # commit it together with the new password, before the
+                    # re-encryption below, so that no failure there can leave
+                    # the password changed while other sessions stay
+                    # authenticated (CWE-613). Only this user's row is
+                    # touched, so other users are unaffected.
+                    old_uniquifier = user.fs_uniquifier
+                    _security.datastore.set_uniquifier(user)
                     db.session.commit()
+
+                    # Re-login so the current session gets a fresh, valid
+                    # cookie and the user who changed the password stays
+                    # logged in - done before the re-encryption so an error
+                    # there cannot log them out. Mirror Flask-Security's
+                    # change_user_password so a "remember me" login is kept.
+                    remember_cookie_name = current_app.config.get(
+                        'REMEMBER_COOKIE_NAME', REMEMBER_COOKIE_NAME)
+                    has_remember_cookie = (
+                        remember_cookie_name in request.cookies and
+                        session.get('remember') != 'clear')
+                    login_user(user, remember=has_remember_cookie,
+                               authn_via=['change'])
+
+                    # This session's connection managers were tagged with
+                    # the old uniquifier, and would otherwise be dropped as
+                    # stale, closing its open connections and transactions.
+                    from pgadmin.utils.driver import get_driver
+                    driver = get_driver(config.PG_DEFAULT_DRIVER)
+                    driver.rebind_session_managers(
+                        old_uniquifier, user.fs_uniquifier)
+
+                    # Re-encrypt saved server passwords with the new key. Runs
+                    # last and is tolerant: a saved password that can no longer
+                    # be decrypted is cleared (reported below) rather than
+                    # failing the change, whose security-critical work (new
+                    # password + revoked sessions) is already committed.
+                    from pgadmin.browser.server_groups.servers.utils \
+                        import reencrpyt_server_passwords, \
+                        remove_saved_passwords
+                    try:
+                        pw_cleared = reencrpyt_server_passwords(
+                            current_user.id, old_key, form.new_password.data,
+                            clear_undecryptable=True)
+                    except Exception as e:
+                        # The password has changed and other sessions are
+                        # revoked, so do not report a failure. The saved
+                        # passwords are still under the old key, which can
+                        # no longer decrypt them, so clear them.
+                        db.session.rollback()
+                        current_app.logger.exception(e)
+                        try:
+                            from pgadmin.model import SharedServer
+                            SharedServer.query.filter_by(
+                                user_id=current_user.id).update(
+                                {SharedServer.password: None,
+                                 SharedServer.tunnel_password: None,
+                                 SharedServer.save_password: 0})
+                            # Commits both.
+                            remove_saved_passwords(current_user.id)
+                        except Exception as e:
+                            current_app.logger.exception(e)
+                        pw_cleared = -1
                 elif errormsg is not None:
                     return internal_server_error(errormsg)
             else:
                 return bad_request(_first_form_error_message(
                     form, gettext('Invalid input.')))
 
-        return make_json_response(
-            success=1,
-            info=gettext('pgAdmin user password changed successfully')
-        )
+        info = gettext('pgAdmin user password changed successfully')
+        if pw_cleared < 0:
+            info = gettext(
+                'pgAdmin user password changed successfully. The saved '
+                'server passwords could not be re-encrypted and were '
+                'cleared; please re-enter them when you next connect.')
+        elif pw_cleared:
+            info = gettext(
+                'pgAdmin user password changed successfully. Some saved '
+                'server passwords could not be re-encrypted and were '
+                'cleared; please re-enter them when you next connect.')
+        return make_json_response(success=1, info=info,
+                                  data={'passwords_cleared': pw_cleared})
 
 # Only register route if SECURITY_RECOVERABLE is set to True
 if hasattr(config, 'SECURITY_RECOVERABLE') and config.SECURITY_RECOVERABLE:
@@ -982,11 +1072,10 @@ if hasattr(config, 'SECURITY_RECOVERABLE') and config.SECURITY_RECOVERABLE:
             form = form_class()
 
         if form.validate_on_submit():
-            # Check the Authentication source of the User
-            user = User.query.filter_by(
-                email=form.data['email'],
-                auth_source=INTERNAL
-            ).first()
+            # Check the Authentication source of the User. form.user is the
+            # internal account with this email (matched as Flask-Security
+            # does, ignoring case) if there is one.
+            user = form.user if form.user.auth_source == INTERNAL else None
 
             if user is None:
                 # If the user is not an internal user, raise the exception
@@ -999,7 +1088,7 @@ if hasattr(config, 'SECURITY_RECOVERABLE') and config.SECURITY_RECOVERABLE:
                 has_error = True
             if not has_error:
                 try:
-                    send_reset_password_instructions(form.user)
+                    send_reset_password_instructions(user)
                 except SOCKETErrorException as e:
                     # Handle socket errors which are not
                     # covered by SMTPExceptions.
@@ -1064,6 +1153,10 @@ if hasattr(config, 'SECURITY_RECOVERABLE') and config.SECURITY_RECOVERABLE:
     def reset_password(token):
         """View function that handles a reset password request."""
         expired, invalid, user = reset_password_token_status(token)
+
+        # Only an internal account has a password to reset.
+        if user is not None and user.auth_source != INTERNAL:
+            invalid, expired = True, False
 
         if invalid:
             do_flash(*get_message('INVALID_RESET_PASSWORD_TOKEN'))

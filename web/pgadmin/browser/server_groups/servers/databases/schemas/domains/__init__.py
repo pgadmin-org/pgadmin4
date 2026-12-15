@@ -23,7 +23,7 @@ from pgadmin.browser.server_groups.servers.databases.utils import \
     parse_sec_labels_from_db
 from pgadmin.browser.utils import PGChildNodeView
 from pgadmin.utils.ajax import make_json_response, internal_server_error, \
-    make_response as ajax_response, gone
+    make_response as ajax_response, gone, bad_request
 from pgadmin.utils.compile_template_name import compile_template_path
 from pgadmin.utils.driver import get_driver
 from pgadmin.tools.schema_diff.node_registry import SchemaDiffRegistry
@@ -645,7 +645,12 @@ AND relkind != 'c'))"""
 
         cascade = self._check_cascade_operation(only_sql)
 
-        for doid in data['ids']:
+        try:
+            ids = self.validate_object_ids(data['ids'])
+        except ValueError as e:
+            return bad_request(errormsg=str(e))
+
+        for doid in ids:
             SQL = render_template("/".join([self.template_path,
                                             self._DELETE_SQL]),
                                   scid=scid, doid=doid)
@@ -776,7 +781,8 @@ AND relkind != 'c'))"""
             data.update(parse_sec_labels_from_db(data['seclabels']))
 
         SQL = render_template("/".join([self.template_path,
-                                        self._CREATE_SQL]), data=data)
+                                        self._CREATE_SQL]),
+                              data=data, conn=self.conn)
 
         sql_header = """-- DOMAIN: {0}.{1}\n\n""".format(
             data['basensp'], data['name'])
@@ -838,7 +844,7 @@ AND relkind != 'c'))"""
         if 'fulltype' in data or 'basetype' in data or 'collname' in data:
             SQL = render_template(
                 "/".join([self.template_path, 'domain_schema_diff.sql']),
-                data=data, o_data=old_data)
+                data=data, o_data=old_data, conn=self.conn)
         else:
             if is_schema_diff:
                 data['is_schema_diff'] = True
@@ -894,7 +900,7 @@ AND relkind != 'c'))"""
         else:
             SQL = render_template("/".join([self.template_path,
                                             self._CREATE_SQL]),
-                                  data=data)
+                                  data=data, conn=self.conn)
             return SQL.strip('\n'), data['name']
 
     @check_precondition

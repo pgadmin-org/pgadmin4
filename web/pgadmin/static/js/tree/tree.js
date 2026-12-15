@@ -12,6 +12,7 @@ import pgAdmin from 'sources/pgadmin';
 
 import { FileType } from 'react-aspen';
 import { TreeNode } from './tree_nodes';
+import { collapseTarget } from '../components/PgTree/services/collapse';
 
 function manageTreeEvents(event, eventName, item) {
   let d = item ? item._metadata.data : [];
@@ -175,6 +176,16 @@ export class Tree {
     await this.tree.closeDir(item);
   }
 
+  // Collapses the item and everything beneath it or, when the item is not an
+  // expanded node, its parent. Returns the node that was collapsed, or null
+  // when there was nothing to collapse.
+  async collapse(item) {
+    const target = collapseTarget(item, this.tree.getModel().root);
+    if (!target) { return null; }
+    await this.tree.collapseAll(target);
+    return target;
+  }
+
   async toggle(item) {
     await this.tree.toggleDirectory(item);
   }
@@ -209,6 +220,33 @@ export class Tree {
     if (item) {
       await this.tree.setLabel(item, label);
     }
+  }
+
+  /*
+   * Move an item to its sorted position amongst its siblings after its
+   * label has changed, so that a renamed node lands where a reload would
+   * put it. The tree sorts on the item's file name, which is the escaped
+   * label it was loaded with (reduced to its base name, as on load), so
+   * that is updated first. Columns are left alone because they keep their
+   * attribute number order, and the item's resolved path is untouched
+   * because pgAdmin paths are built from ids. Returns true if the item was
+   * repositioned.
+   */
+  resortItem(item, label) {
+    const parent = item?.parent;
+    if (!parent?._children ||
+      item.getMetadata('data')?._type === 'column') {
+      return false;
+    }
+    const fileName = item.root.pathfx.basename(label);
+    const oldIndex = parent._children.indexOf(item);
+    if (oldIndex === -1 || item.fileName === fileName) {
+      return false;
+    }
+    item._fileName = fileName;
+    parent.unlinkItem(item, true);
+    parent.insertItem(item);
+    return parent._children.indexOf(item) !== oldIndex;
   }
 
   async setInode(item) {

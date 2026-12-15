@@ -42,6 +42,9 @@ def _make_server(**overrides):
             'sslmode': 'verify-full',
             'sslcert': '/home/owner/.ssl/cert.pem',
             'sslkey': '/home/owner/.ssl/key.pem',
+            'sslpassword': 'owner-key-passphrase',
+            'oauth_client_secret': 'owner-oauth-secret',
+            'password': 'owner-param-password',
             'sslrootcert': '/home/owner/.ssl/ca.pem',
             'sslcrl': '/home/owner/.ssl/crl.pem',
             'sslcrldir': '/home/owner/.ssl/crl.d',
@@ -102,7 +105,7 @@ class TestGetSharedServerProperties(BaseTestGenerator):
     using mock objects."""
 
     scenarios = [
-        ('Merge overlays passexec_cmd from SharedServer',
+        ('Merge keeps the owner passexec fields',
          dict(test_method='test_overlays_passexec')),
         ('Merge overlays post_connection_sql from SharedServer',
          dict(test_method='test_overlays_post_sql')),
@@ -110,6 +113,14 @@ class TestGetSharedServerProperties(BaseTestGenerator):
          dict(test_method='test_overlays_kerberos_tags')),
         ('Merge strips owner SSL paths not in SharedServer',
          dict(test_method='test_strips_owner_ssl_paths')),
+        ('Merge never passes the owner passfile to a non-owner',
+         dict(test_method='test_owner_passfile_not_inherited')),
+        ('Merge honours the non-owner\'s own passfile',
+         dict(test_method='test_own_passfile_is_honoured')),
+        ('Merge falls back to owner tags when SharedServer tags are NULL',
+         dict(test_method='test_tags_fall_back_to_owner')),
+        ('Merge respects tags a user has deliberately cleared',
+         dict(test_method='test_cleared_tags_are_respected')),
         ('Merge applies SharedServer SSL paths',
          dict(test_method='test_applies_ss_ssl_paths')),
         ('Merge overrides service from SharedServer',
@@ -138,17 +149,15 @@ class TestGetSharedServerProperties(BaseTestGenerator):
             server, ss)
 
     def test_overlays_passexec(self):
-        # SharedServer defaults have None - overlay copies that.
-        result = self._merge()
-        self.assertIsNone(result.passexec_cmd)
-        self.assertIsNone(result.passexec_expiration)
-        # If SharedServer has a value, it should appear.
+        # The overlay must not copy the SharedServer's passexec fields;
+        # resolve_server_passexec() reads them from the SharedServer row.
         ss = _make_shared_server(
             passexec_cmd='/usr/bin/get-pw',
             passexec_expiration=120)
         result = self._merge(ss=ss)
-        self.assertEqual(result.passexec_cmd, '/usr/bin/get-pw')
-        self.assertEqual(result.passexec_expiration, 120)
+        self.assertEqual(result.passexec_cmd,
+                         '/usr/bin/vault-get-secret')
+        self.assertEqual(result.passexec_expiration, 300)
 
     def test_overlays_post_sql(self):
         # SharedServer defaults have None - overlay copies that.
@@ -176,13 +185,57 @@ class TestGetSharedServerProperties(BaseTestGenerator):
     def test_strips_owner_ssl_paths(self):
         result = self._merge()
         cp = result.connection_params
-        # Owner had sslkey, sslrootcert, sslcrl, sslcrldir,
-        # passfile — SharedServer did not — should be removed.
+        # Owner had sslkey, sslpassword, oauth_client_secret, password,
+        # sslrootcert, sslcrl, sslcrldir and passfile, but the
+        # SharedServer did not, so they should be removed.
         self.assertNotIn('sslkey', cp)
+        self.assertNotIn('sslpassword', cp)
+        self.assertNotIn('oauth_client_secret', cp)
+        self.assertNotIn('password', cp)
         self.assertNotIn('sslcrl', cp)
         self.assertNotIn('sslcrldir', cp)
         self.assertNotIn('sslrootcert', cp)
         self.assertNotIn('passfile', cp)
+
+    def test_owner_passfile_not_inherited(self):
+        # The owner's passfile is a credential source, like their
+        # password and SSH tunnel key, so a non-owner must never see
+        # it: neither when their row has no passfile at all, nor when
+        # it has no connection_params at all (#10137).
+        without_passfile = _make_shared_server(
+            connection_params={'sslmode': 'require'})
+        without_params = _make_shared_server(connection_params=None)
+        for ss in (without_passfile, without_params):
+            result = self._merge(server=_make_server(), ss=ss)
+            self.assertNotIn('passfile', result.connection_params)
+
+    def test_own_passfile_is_honoured(self):
+        # A passfile the non-owner set in their own row is theirs and
+        # takes effect, whatever the owner has configured.
+        ss = _make_shared_server(connection_params={
+            'passfile': '/home/nonowner/.pgpass'})
+        result = self._merge(ss=ss)
+        self.assertEqual(
+            result.connection_params['passfile'],
+            '/home/nonowner/.pgpass')
+
+    def test_tags_fall_back_to_owner(self):
+        # NULL tags on the SharedServer means the row predates tags
+        # being copied across, so the owner's should show through.
+        owner_tags = [{'text': 'prod', 'color': '#f00'}]
+        result = self._merge(
+            server=_make_server(tags=owner_tags),
+            ss=_make_shared_server(tags=None))
+        self.assertEqual(result.tags, owner_tags)
+
+    def test_cleared_tags_are_respected(self):
+        # An empty list is a user who has removed every tag they had,
+        # which is not the same thing as never having had any, so the
+        # owner's tags must not come back.
+        result = self._merge(
+            server=_make_server(tags=[{'text': 'prod', 'color': '#f00'}]),
+            ss=_make_shared_server(tags=[]))
+        self.assertEqual(result.tags, [])
 
     def test_applies_ss_ssl_paths(self):
         result = self._merge()
@@ -236,6 +289,12 @@ class TestCreateSharedServerSanitization(BaseTestGenerator):
     scenarios = [
         ('Sanitizes connection_params on creation',
          dict(test_method='test_sanitizes_conn_params')),
+        ('Never copies the owner passfile on creation',
+         dict(test_method='test_does_not_copy_passfile')),
+        ('Copies tags from owner on creation',
+         dict(test_method='test_copies_tags')),
+        ('Gives the SharedServer its own copy of the tags',
+         dict(test_method='test_tags_are_a_separate_copy')),
         ('Copies tunnel_port from owner',
          dict(test_method='test_copies_tunnel_port')),
         ('Copies tunnel_keep_alive from owner',
@@ -274,8 +333,9 @@ class TestCreateSharedServerSanitization(BaseTestGenerator):
         self._create()
         cp = self.captured_kwargs.get('connection_params', {})
         # Sensitive keys must be stripped
-        for key in ('sslcert', 'sslkey', 'sslrootcert',
-                    'sslcrl', 'sslcrldir', 'passfile'):
+        for key in ('sslcert', 'sslkey', 'sslpassword', 'sslrootcert',
+                    'sslcrl', 'sslcrldir', 'passfile',
+                    'oauth_client_secret', 'password'):
             self.assertNotIn(
                 key, cp,
                 'Sensitive key "{0}" should be stripped '
@@ -283,6 +343,38 @@ class TestCreateSharedServerSanitization(BaseTestGenerator):
         # Non-sensitive keys preserved
         self.assertEqual(cp.get('sslmode'), 'verify-full')
         self.assertEqual(cp.get('connect_timeout'), '10')
+
+    def test_does_not_copy_passfile(self):
+        # The owner's passfile is a credential source and is never
+        # handed to a non-owner, any more than the owner's password
+        # or SSH tunnel key would be (#10137).
+        self._create()
+        cp = self.captured_kwargs.get('connection_params', {})
+        self.assertNotIn('passfile', cp)
+        self.assertEqual(cp.get('sslmode'), 'verify-full')
+
+    def test_copies_tags(self):
+        # Tags configured on the owner's server (e.g. via
+        # servers.json) must be visible to non-owners too (#10136).
+        server = _make_server(
+            tags=[{'text': 'prod', 'color': '#f00'}])
+        self._create(server)
+        self.assertEqual(
+            self.captured_kwargs.get('tags'),
+            [{'text': 'prod', 'color': '#f00'}])
+
+    def test_tags_are_a_separate_copy(self):
+        # The SharedServer must not hold the owner's live list, or an
+        # edit to one user's tags would change the owner's.
+        owner_tags = [{'text': 'prod', 'color': '#f00'}]
+        self._create(_make_server(tags=owner_tags))
+        copied = self.captured_kwargs.get('tags')
+        self.assertEqual(copied, owner_tags)
+        self.assertIsNot(copied, owner_tags)
+        self.assertIsNot(copied[0], owner_tags[0])
+        copied[0]['text'] = 'changed'
+        copied.append({'text': 'extra', 'color': '#000'})
+        self.assertEqual(owner_tags, [{'text': 'prod', 'color': '#f00'}])
 
     def test_copies_tunnel_port(self):
         server = _make_server(tunnel_port=2222)
@@ -339,8 +431,9 @@ class TestMergeExpungesServer(BaseTestGenerator):
             # Should not crash
             result = ServerModule.get_shared_server_properties(
                 server, ss)
-        # SharedServer defaults passexec_cmd to None
-        self.assertIsNone(result.passexec_cmd)
+        # The owner's passexec fields are left alone by the overlay
+        self.assertEqual(result.passexec_cmd,
+                         '/usr/bin/vault-get-secret')
 
 
 class TestUpdateConnectionParameter(BaseTestGenerator):
@@ -620,6 +713,10 @@ class TestUpdateTagsBase(BaseTestGenerator):
          dict(test_method='test_nonowner_tags_base')),
         ('Owner tag delta uses server tags',
          dict(test_method='test_owner_tags_base')),
+        ('Non-owner delta on NULL tags starts from owner tags',
+         dict(test_method='test_nonowner_null_tags_fallback')),
+        ('Non-owner delta on empty tags ignores owner tags',
+         dict(test_method='test_nonowner_empty_tags_no_fallback')),
     ]
 
     def runTest(self):
@@ -664,6 +761,43 @@ class TestUpdateTagsBase(BaseTestGenerator):
         self.assertIn('owner-tag', texts)
         self.assertIn('new-tag', texts)
 
+    def test_nonowner_null_tags_fallback(self):
+        from pgadmin.browser.server_groups.servers import \
+            ServerNode
+
+        server = _make_server(
+            tags=[{'text': 'owner-tag', 'color': '#000'}])
+        ss = _make_shared_server(tags=None)
+
+        data = {'tags': {
+            'added': [{'text': 'my-tag', 'color': '#f00'}],
+        }}
+
+        # A SharedServer row with NULL tags is shown the owner's tags,
+        # so adding one must keep them rather than replace them.
+        ServerNode.update_tags(data, ss, server.tags)
+
+        texts = {t['text'] for t in data['tags']}
+        self.assertEqual(texts, {'owner-tag', 'my-tag'})
+
+    def test_nonowner_empty_tags_no_fallback(self):
+        from pgadmin.browser.server_groups.servers import \
+            ServerNode
+
+        server = _make_server(
+            tags=[{'text': 'owner-tag', 'color': '#000'}])
+        ss = _make_shared_server(tags=[])
+
+        data = {'tags': {
+            'added': [{'text': 'my-tag', 'color': '#f00'}],
+        }}
+
+        # An explicitly emptied list is the user's choice, so the
+        # owner's tags must not come back.
+        ServerNode.update_tags(data, ss, server.tags)
+
+        self.assertEqual([t['text'] for t in data['tags']], ['my-tag'])
+
 
 class TestGetSharedServerRaisesOnNone(BaseTestGenerator):
     """Verify get_shared_server() raises if SharedServer
@@ -697,3 +831,35 @@ class TestGetSharedServerRaisesOnNone(BaseTestGenerator):
         self.assertIn(
             'Failed to create shared server',
             str(ctx.exception))
+
+
+class TestGetSharedServerUsesServerGroup(BaseTestGenerator):
+    """Verify get_shared_server() files a new SharedServer under the
+    shared server's own group, not the group given in the request."""
+
+    scenarios = [
+        ('Creates the SharedServer in the server\'s group',
+         dict(test_method='test_uses_server_group')),
+    ]
+
+    def runTest(self):
+        getattr(self, self.test_method)()
+
+    @patch(SRV_MODULE + '.SharedServer')
+    @patch(SRV_MODULE + '.current_user')
+    def test_uses_server_group(self, mock_cu, mock_ss):
+        mock_cu.id = 200
+        # No record at first; one exists once it has been created.
+        mock_ss.query.filter_by.return_value.first.side_effect = \
+            [None, MagicMock()]
+
+        from pgadmin.browser.server_groups.servers import \
+            ServerModule
+
+        server = _make_server(servergroup_id=7)
+
+        with patch.object(ServerModule,
+                          'create_shared_server') as create:
+            ServerModule.get_shared_server(server, 99)
+
+        create.assert_called_once_with(server, 7)

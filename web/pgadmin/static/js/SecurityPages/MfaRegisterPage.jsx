@@ -8,7 +8,6 @@
 //////////////////////////////////////////////////////////////
 import { Box } from '@mui/material';
 import { useState } from 'react';
-import LoginImage from '../../img/login.svg?svgr';
 import { FormNote, InputText } from '../components/FormComponents';
 import BasePage, { SecurityButton } from './BasePage';
 import { DefaultButton } from '../components/Buttons';
@@ -74,10 +73,11 @@ AuthenticatorRegisterView.propTypes = {
   mfaView: PropTypes.object,
 };
 
-export default function MfaRegisterPage({actionUrl, mfaList, nextUrl, mfaView, ...props}) {
+export default function MfaRegisterPage({actionUrl, mfaList, nextUrl, mfaView, csrfToken, ...props}) {
   return (
-    <BasePage title={gettext('Authentication Registration')} pageImage={<LoginImage style={{height: '100%', width: '100%'}} />} {...props}>
+    <BasePage title={gettext('Authentication Registration')} {...props}>
       <form style={{display:'flex', gap:'15px', flexDirection:'column', minHeight: 0}} action={actionUrl} method="POST">
+        <input name="csrf_token" defaultValue={csrfToken} hidden/>
         {mfaView ? <>
           {mfaView.auth_method == 'email' && <EmailRegisterView mfaView={mfaView} />}
           {mfaView.auth_method == 'authenticator' && <AuthenticatorRegisterView mfaView={mfaView} />}
@@ -101,7 +101,7 @@ export default function MfaRegisterPage({actionUrl, mfaList, nextUrl, mfaView, .
                 <div style={{
                   width: '10%', mask: `url(${m.icon})`, maskRepeat: 'no-repeat',
                   WebkitMask: `url(${m.icon})`, WebkitMaskRepeat: 'no-repeat',
-                  backgroundColor: '#fff'
+                  backgroundColor: 'currentColor'
                 }}>
                 </div>
                 <div style={{width: '70%'}}>{m.label}</div>
@@ -123,5 +123,6 @@ MfaRegisterPage.propTypes = {
   actionUrl: PropTypes.string,
   mfaList: PropTypes.arrayOf(PropTypes.object),
   nextUrl: PropTypes.string,
-  mfaView: PropTypes.object
+  mfaView: PropTypes.object,
+  csrfToken: PropTypes.string,
 };

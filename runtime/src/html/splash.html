@@ -3,31 +3,139 @@
   <head>
     <title>pgAdmin 4</title>
     <style>
-        body, html {
+        html, body {
           height: 100%;
+          margin: 0;
+          background: transparent;
           font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, "Noto Sans", sans-serif, "Apple Color Emoji", "Segoe UI Emoji", "Segoe UI Symbol", "Noto Color Emoji";
           font-size: 14px;
-          margin: 0 10px;
-          background-color: #e9f8ff;
         }
 
+        /* The splash card fills the transparent, frameless window. */
         .bg {
-          background-image: url("../../assets/welcome_logo.svg");
+          position: relative;
+          box-sizing: border-box;
           height: 100%;
-          background-position: center;
-          background-repeat: no-repeat;
-          background-size: contain;
+          border-radius: 14px;
           overflow: hidden;
+          color: #fff;
+          background: radial-gradient(ellipse 80% 70% at 50% 42%, #0f2741 0%, #0a1b2e 55%, #061220 100%);
           display: flex;
+          flex-direction: column;
+          align-items: center;
+          justify-content: center;
           -webkit-app-region: drag;
         }
 
-        .loader-text {
-          margin-top: auto;
-          margin-left: auto;
-          margin-right: auto;
-          margin-bottom: 10px;
+        /* Background: soft glows behind three layers of contour lines. */
+        .orb, .layer, .vignette {
+          position: absolute;
+          pointer-events: none;
         }
+        .orb {
+          border-radius: 50%;
+          filter: blur(40px);
+        }
+        .orb-1 { left: 155px; top: 40px; width: 440px; height: 420px; background: radial-gradient(circle, rgba(50,102,144,.55) 0%, transparent 62%); }
+        .orb-2 { left: -140px; top: 330px; width: 420px; height: 420px; background: radial-gradient(circle, rgba(35,77,110,.6) 0%, transparent 62%); }
+        .orb-3 { left: 520px; top: -150px; width: 380px; height: 360px; background: radial-gradient(circle, rgba(41,92,133,.45) 0%, transparent 62%); }
+        .layer {
+          inset: -6%;
+          background: center / cover no-repeat;
+        }
+        .layer-deep { background-image: url("../../assets/splash-deep.svg"); opacity: .9; }
+        .layer-base { background-image: url("../../assets/splash-base.svg"); }
+        .layer-glint {
+          background-image: url("../../assets/splash-glint.svg");
+          opacity: 0;
+          -webkit-mask-image: linear-gradient(100deg, transparent 42%, #000 50%, transparent 58%);
+          -webkit-mask-size: 300% 100%;
+          -webkit-mask-repeat: no-repeat;
+          -webkit-mask-position: 100% 0;
+        }
+        .vignette {
+          inset: 0;
+          background: radial-gradient(ellipse 75% 70% at 50% 45%, transparent 55%, rgba(4,12,22,.55) 100%);
+        }
+
+        /* Foreground: logo, name and start-up status. */
+        .brand, .status {
+          position: relative;
+          z-index: 1;
+        }
+        .brand {
+          display: flex;
+          flex-direction: column;
+          align-items: center;
+          gap: 18px;
+          margin-top: -40px;
+        }
+        .mark {
+          width: 104px;
+          height: 110px;
+          background: url("../../assets/slonik.svg") center / contain no-repeat;
+        }
+        .name {
+          margin: 0;
+          font-size: 60px;
+          line-height: 1;
+          letter-spacing: -1px;
+          font-weight: 300;
+        }
+        .name b { font-weight: 700; }
+        .tagline {
+          margin: 0;
+          font-size: 15px;
+          letter-spacing: 3px;
+          text-transform: uppercase;
+          color: #a5cbe2;
+        }
+        .status {
+          position: absolute;
+          left: 48px;
+          right: 48px;
+          bottom: 36px;
+          display: flex;
+          flex-direction: column;
+          gap: 10px;
+        }
+        .track {
+          height: 2px;
+          background: #1d3a57;
+          border-radius: 2px;
+          overflow: hidden;
+        }
+        .bar {
+          width: 30%;
+          height: 2px;
+          background: #84d6ff;
+        }
+        .loader-text {
+          font-size: 12px;
+          color: #a5cbe2;
+        }
+
+        @keyframes drift1 { 0%, 100% { transform: translate(0, 0) scale(1.02); } 50% { transform: translate(-2.2%, 1.2%) scale(1.06); } }
+        @keyframes drift2 { 0%, 100% { transform: translate(0, 0) scale(1.06); } 50% { transform: translate(2.6%, -1.6%) scale(1.02); } }
+        @keyframes breathe { 0%, 100% { opacity: .75; } 50% { opacity: 1; } }
+        @keyframes sweep {
+          0% { -webkit-mask-position: 100% 0; opacity: .75; }
+          70% { -webkit-mask-position: 0% 0; opacity: .9; }
+          71%, 100% { -webkit-mask-position: 0% 0; opacity: 0; }
+        }
+        @keyframes pulse { 0%, 100% { opacity: .55; transform: scale(1); } 50% { opacity: 1; transform: scale(1.08); } }
+        @keyframes progress { 0% { transform: translateX(-100%); } 100% { transform: translateX(340%); } }
+
+        @media (prefers-reduced-motion: no-preference) {
+          .layer-deep { animation: drift2 26s ease-in-out infinite; }
+          .layer-base { animation: drift1 20s ease-in-out infinite, breathe 7s ease-in-out infinite; }
+          .layer-glint { animation: drift1 20s ease-in-out infinite, sweep 7s cubic-bezier(.45, 0, .55, 1) 1.2s infinite; }
+          .orb-1 { animation: pulse 8s ease-in-out infinite; }
+          .orb-2 { animation: pulse 11s ease-in-out -3s infinite; }
+          .orb-3 { animation: pulse 9.5s ease-in-out -6s infinite; }
+          .bar { animation: progress 1.8s ease-in-out infinite; }
+        }
+
         @media screen and (forced-colors: active) {
           body {
             forced-color-adjust: none !important;
@@ -51,7 +159,22 @@
   </head>
   <body>
     <div class="bg">
-      <span id="loader-text-status" class="loader-text">Waiting for pgAdmin 4 to start...</span>
+      <div class="orb orb-1"></div>
+      <div class="orb orb-2"></div>
+      <div class="orb orb-3"></div>
+      <div class="layer layer-deep"></div>
+      <div class="layer layer-base"></div>
+      <div class="layer layer-glint"></div>
+      <div class="vignette"></div>
+      <div class="brand">
+        <div class="mark" role="img" aria-label="PostgreSQL elephant"></div>
+        <h1 class="name">pg<b>Admin</b></h1>
+        <p class="tagline">Management tools for PostgreSQL</p>
+      </div>
+      <div class="status">
+        <div class="track"><div class="bar"></div></div>
+        <span id="loader-text-status" class="loader-text">Waiting for pgAdmin 4 to start...</span>
+      </div>
     </div>
   </body>
 </html>

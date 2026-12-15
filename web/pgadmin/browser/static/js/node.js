@@ -15,6 +15,15 @@ import ErrorBoundary from '../../../static/js/helpers/ErrorBoundary';
 import toPx from '../../../static/js/to_px';
 import usePreferences from '../../../preferences/static/js/store';
 import { evalFunc } from '../../../static/js/utils';
+import { recordRecentServer } from '../../../dashboard/static/js/recent_servers';
+
+// A server registered or copied with "Connect now" is connected as it is
+// saved, without the pgadmin:server:connected event.
+function recordIfConnectedServer(node) {
+  if (node?._type === 'server' && node.connected) {
+    recordRecentServer(node._id);
+  }
+}
 
 define('pgadmin.browser.node', [
   'sources/gettext', 'sources/pgadmin',
@@ -130,6 +139,15 @@ define('pgadmin.browser.node', [
         priority: 2,
         label: gettext('Refresh...'),
         shortcut_preference: ['browser', 'sub_menu_refresh'],
+        enable: true,
+      }, {
+        name: 'collapse',
+        node: self.type,
+        module: self,
+        applies: ['context'],
+        callback: 'collapse',
+        priority: 3,
+        label: gettext('Collapse'),
         enable: true,
       }]);
 
@@ -414,6 +432,7 @@ define('pgadmin.browser.node', [
             } catch (e) {
               console.warn(e.stack || e);
             }
+            recordIfConnectedServer(newNodeData.node);
             onClose();
           };
           this.showPropertiesDialog(panelId, panelTitle, {
@@ -444,6 +463,7 @@ define('pgadmin.browser.node', [
             } catch (e) {
               console.warn(e.stack || e);
             }
+            recordIfConnectedServer(newNodeData.node);
             onClose();
           };
           this.showPropertiesDialog(panelId, panelTitle, {
@@ -479,6 +499,23 @@ define('pgadmin.browser.node', [
                     'pgadmin:browser:node:' + _newNodeData._type + ':updated',
                     _item, _newNodeData, _oldNodeData
                   );
+
+                  // Trigger a specific event for server color updates
+                  // This allows tabs to update their color indicators when server colors change
+                  if (_newNodeData._type === 'server') {
+                    // Extract colors from the icon string using getServerColors utility
+                    const newColors = commonUtils.getServerColors(_newNodeData?.icon);
+
+                    pgBrowser.Events.trigger(
+                      'pgadmin:server:colors:updated',
+                      _newNodeData._id,
+                      {
+                        bgcolor: newColors.bgcolor,
+                        fgcolor: newColors.fgcolor,
+                        icon: _newNodeData.icon
+                      }
+                    );
+                  }
                 },
               }
             );
@@ -549,7 +586,7 @@ define('pgadmin.browser.node', [
 
           if (!(_.isFunction(obj.canDropCascade) ?
             obj.canDropCascade(d, i) : obj.canDropCascade)) {
-            pgAdmin.Browser.notifier.error(
+            pgAdmin.Browser.notifier.errorText(
               gettext('The %s "%s" cannot be dropped.', obj.label, d.label),
               10000
             );
@@ -566,7 +603,7 @@ define('pgadmin.browser.node', [
 
           if (!(_.isFunction(obj.canDrop) ?
             obj.canDrop(d, i) : obj.canDrop)) {
-            pgAdmin.Browser.notifier.error(
+            pgAdmin.Browser.notifier.errorText(
               gettext('The %s "%s" cannot be dropped/removed.', obj.label, d.label),
               10000
             );
@@ -579,11 +616,11 @@ define('pgadmin.browser.node', [
               obj.generate_url(i, input.url, d, true),
             ).then(({data: res})=> {
               if(res.success == 2){
-                pgAdmin.Browser.notifier.error(res.info, null);
+                pgAdmin.Browser.notifier.errorText(res.info, null);
                 return;
               }
               if (res.success == 0) {
-                pgAdmin.Browser.notifier.alert(res.errormsg, res.info);
+                pgAdmin.Browser.notifier.alertText(res.errormsg, res.info);
               } else {
                 // Remove the node from tree and set collection node as selected.
                 let selectNextNode = true;
@@ -613,7 +650,7 @@ define('pgadmin.browser.node', [
                   console.warn(e.stack || e);
                 }
               }
-              pgAdmin.Browser.notifier.alert(gettext('Error dropping/removing %s: "%s"', obj.label, objName), errmsg);
+              pgAdmin.Browser.notifier.alertText(gettext('Error dropping/removing %s: "%s"', obj.label, objName), errmsg);
             });
           },
           () => {},
@@ -708,9 +745,8 @@ define('pgadmin.browser.node', [
 
         // Go further only if node type is a Server
         if (index !== -1) {
-          // First element will be icon and second will be colour code
-          let bgcolor = serverData.icon.split(' ')[1] || null,
-            fgcolor = serverData.icon.split(' ')[2] || '';
+          // Extract bgcolor and fgcolor from server icon
+          const { bgcolor, fgcolor } = commonUtils.getServerColors(serverData.icon);
 
           if (bgcolor) {
             let dynamic_class = 'pga_server_' + serverData._id + '_bgcolor';
@@ -725,8 +761,12 @@ define('pgadmin.browser.node', [
                 background: ${bgcolor} !important;
               }
               ${fgcolor ? `
-              .${dynamic_class} span.file-name, .${dynamic_class} span.file-name:hover, .${dynamic_class} span.file-name.pseudo-active {
+              .${dynamic_class} span.file-name, .${dynamic_class} span.file-name:hover, .${dynamic_class} span.file-name.pseudo-active,
+              .${dynamic_class} span.children-count {
                 color: ${fgcolor} !important;
+              }
+              .${dynamic_class} span.text-muted {
+                color: color-mix(in srgb, ${fgcolor} 65%, transparent) !important;
               }
               `:''}
             `;
@@ -800,6 +840,20 @@ define('pgadmin.browser.node', [
               self.callbacks.selected.apply(self, [_item, data, pgBrowser]);
             },
           });
+      },
+      // Collapses the node and everything beneath it or, when the node is not
+      // expanded, its parent, which is then selected and scrolled into view.
+      collapse: async function(_data, _item) {
+        const t = pgBrowser.tree,
+          item = _item || t.selected();
+
+        if (!item)
+          return;
+
+        const target = await t.collapse(item);
+        if (target && target !== item) {
+          await t.select(target, true);
+        }
       },
       opened: function(item) {
         let tree = pgBrowser.tree,

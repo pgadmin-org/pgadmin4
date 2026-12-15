@@ -23,6 +23,7 @@ import AddIcon from '@mui/icons-material/Add';
 import ClearAllIcon from '@mui/icons-material/ClearAll';
 import AutoFixHighIcon from '@mui/icons-material/AutoFixHigh';
 import { format as formatSQL } from 'sql-formatter';
+import { getFormatOptions } from '../../../../../../static/js/components/ReactCodeMirror/formatSQL';
 import { marked } from 'marked';
 import DOMPurify from 'dompurify';
 import gettext from 'sources/gettext';
@@ -601,21 +602,9 @@ export function NLQChatPanel() {
   const formatSqlWithPrefs = useCallback((sql) => {
     if (!sql) return sql;
     try {
-      const formatPrefs = {
-        language: 'postgresql',
-        keywordCase: editorPrefs.keyword_case === 'capitalize' ? 'preserve' : editorPrefs.keyword_case,
-        identifierCase: editorPrefs.identifier_case === 'capitalize' ? 'preserve' : editorPrefs.identifier_case,
-        dataTypeCase: editorPrefs.data_type_case,
-        functionCase: editorPrefs.function_case,
-        logicalOperatorNewline: editorPrefs.logical_operator_new_line,
-        expressionWidth: editorPrefs.expression_width,
-        linesBetweenQueries: editorPrefs.lines_between_queries,
-        tabWidth: editorPrefs.tab_size,
-        useTabs: !editorPrefs.use_spaces,
-        denseOperators: !editorPrefs.spaces_around_operators,
-        newlineBeforeSemicolon: editorPrefs.new_line_before_semicolon
-      };
-      return formatSQL(sql, formatPrefs);
+      // Always lay out generated SQL fully, whatever the editor's
+      // preserve layout preference, as it usually arrives on one line.
+      return formatSQL(sql, getFormatOptions(editorPrefs));
     } catch {
       // If formatting fails, return original SQL
       return sql;
@@ -967,19 +956,31 @@ export function NLQChatPanel() {
     case 'thinking': {
       const streamId = streamingIdRef.current;
       if (streamId) {
-        // Transition from streaming back to thinking (tool use)
-        // Remove streaming message and re-add thinking indicator
+        // Transition from streaming back to thinking (tool use).
+        // Keep the text the LLM streamed so far as a message of its
+        // own, as the final 'complete' event only carries the last
+        // response, then re-add the thinking indicator below it.
+        const interimText = streamingTextRef.current;
         streamingTextRef.current = '';
         streamingIdRef.current = null;
+        const interimMessages = interimText.trim() ? [{
+          type: interimText.includes('```')
+            ? MESSAGE_TYPES.SQL : MESSAGE_TYPES.ASSISTANT,
+          content: interimText,
+        }] : [];
         setMessages((prev) => [
           ...prev.filter((m) => m.id !== streamId),
+          ...interimMessages,
           {
             type: MESSAGE_TYPES.THINKING,
             content: event.message,
             id: thinkingId,
           },
         ]);
-        setThinkingMessageId(thinkingId);
+        // The LLM is now producing its own output, so show the
+        // server's status message rather than cycling through the
+        // random placeholder messages.
+        setThinkingMessageId(null);
       } else {
         setMessages((prev) =>
           prev.map((m) =>
@@ -993,8 +994,10 @@ export function NLQChatPanel() {
     case 'text_delta':
       streamingTextRef.current += event.content;
       if (!streamingIdRef.current) {
-        // First text chunk: replace thinking with streaming message
+        // First text chunk: replace thinking with streaming message,
+        // and stop cycling the placeholder messages for this request
         streamingIdRef.current = Date.now();
+        setThinkingMessageId(null);
         setMessages((prev) => [
           ...prev.filter((m) => m.id !== thinkingId),
           {

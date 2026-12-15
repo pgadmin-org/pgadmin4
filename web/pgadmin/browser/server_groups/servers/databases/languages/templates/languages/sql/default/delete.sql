@@ -1,6 +1,6 @@
 {# ============= Get the language name using oid ============= #}
 {% if lid %}
-    SELECT lanname FROM pg_catalog.pg_language WHERE oid = {{lid}}::oid;
+    SELECT lanname FROM pg_catalog.pg_language WHERE oid = {{ lid|qtLiteral(conn) }}::oid;
 {% endif %}
 {# ============= Drop the language ============= #}
 {% if lname %}

@@ -7,7 +7,7 @@
 {% if data.columns|length > 0 %}
 
     {% if data.name %}CONSTRAINT {{conn|qtIdent(data.name)}} {% endif %}PRIMARY KEY ({% for c in data.columns%}
-{% if loop.index != 1 %}, {% endif %}{{conn|qtIdent(c.column)}}{% endfor %}){% if data.include|length > 0 %}
+{% if loop.index != 1 %}, {% endif %}{{conn|qtIdent(c.column)}}{% if loop.last and data.conperiod %} WITHOUT OVERLAPS{% endif %}{% endfor %}){% if data.include|length > 0 %}
 
         INCLUDE({% for col in data.include %}{% if loop.index != 1 %}, {% endif %}{{conn|qtIdent(col)}}{% endfor %}){% endif %}
 {% if data.fillfactor %}
@@ -26,7 +26,7 @@
 {% if data.columns|length > 0 %}{% if loop.index !=1 %},{% endif %}
 
     {% if data.name %}CONSTRAINT {{conn|qtIdent(data.name)}} {% endif %}UNIQUE {% if data.indnullsnotdistinct %}NULLS NOT DISTINCT {% endif %}({% for c in data.columns%}
-{% if loop.index != 1 %}, {% endif %}{{conn|qtIdent(c.column)}}{% endfor %}){% if data.include|length > 0 %}
+{% if loop.index != 1 %}, {% endif %}{{conn|qtIdent(c.column)}}{% if loop.last and data.conperiod %} WITHOUT OVERLAPS{% endif %}{% endfor %}){% if data.include|length > 0 %}
 
         INCLUDE({% for col in data.include %}{% if loop.index != 1 %}, {% endif %}{{conn|qtIdent(col)}}{% endfor %}){% endif %}
 {% if data.fillfactor %}
@@ -44,7 +44,8 @@
 {% macro CHECK(conn, check_data) -%}
 {% for data in check_data %}{% if loop.index !=1 %},{% endif %}
 
-    {% if data.name %}CONSTRAINT {{ conn|qtIdent(data.name) }} {% endif%}CHECK ({{ data.consrc }}){% if data.convalidated %}
+    {% if data.name %}CONSTRAINT {{ conn|qtIdent(data.name) }} {% endif%}CHECK ({{ data.consrc }}){% if data.conenforced is defined and not data.conenforced %}
+ NOT ENFORCED{% elif data.convalidated %}
  NOT VALID{% endif %}{% if data.connoinherit %} NO INHERIT{% endif %}
 {% endfor %}
 {%- endmacro %}
@@ -52,9 +53,9 @@
 {% for data in foreign_key_data %}{% if loop.index != 1 %},{% endif %}
 
     {% if data.name %}CONSTRAINT {{conn|qtIdent(data.name)}} {% endif %}FOREIGN KEY ({% for columnobj in data.columns %}{% if loop.index != 1 %}
-, {% endif %}{{ conn|qtIdent(columnobj.local_column)}}{% endfor %})
+, {% endif %}{% if data.conperiod and loop.last %}PERIOD {% endif %}{{ conn|qtIdent(columnobj.local_column)}}{% endfor %})
         REFERENCES {{ conn|qtIdent(data.remote_schema, data.remote_table) }} ({% for columnobj in data.columns %}{% if loop.index != 1 %}
-, {% endif %}{{ conn|qtIdent(columnobj.referenced)}}{% endfor %}) {% if data.confmatchtype %}MATCH FULL{% else %}MATCH SIMPLE{% endif%}
+, {% endif %}{% if data.conperiod and loop.last %}PERIOD {% endif %}{{ conn|qtIdent(columnobj.referenced)}}{% endfor %}) {% if data.confmatchtype %}MATCH FULL{% else %}MATCH SIMPLE{% endif%}
 
         ON UPDATE{% if data.confupdtype  == 'a' %}
  NO ACTION{% elif data.confupdtype  == 'r' %}
@@ -68,13 +69,15 @@
  RESTRICT{% elif data.confdeltype  == 'c' %}
  CASCADE{% elif data.confdeltype  == 'n' %}
  SET NULL{% elif data.confdeltype  == 'd' %}
- SET DEFAULT{% endif %}
+ SET DEFAULT{% endif %}{% if data.confdeltype in ('n', 'd') and data.confdelsetcols %} ({% for col in data.confdelsetcols %}{% if loop.index != 1 %}, {% endif %}{{ conn|qtIdent(col) }}{% endfor %}){% endif %}
 {% if data.condeferrable %}
 
         DEFERRABLE{% if data.condeferred %}
  INITIALLY DEFERRED{% endif%}
 {% endif%}
-{% if not data.convalidated %}
+{% if data.conenforced is defined and not data.conenforced %}
+
+        NOT ENFORCED{% elif not data.convalidated %}
 
         NOT VALID{% endif%}
 {% endfor %}

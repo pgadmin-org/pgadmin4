@@ -2,7 +2,8 @@
 name: Feature request
 about: Suggest an idea or new feature for pgAdmin
 title: ''
-labels: Feature
+labels: ''
+type: Feature
 assignees: ''
 
 ---

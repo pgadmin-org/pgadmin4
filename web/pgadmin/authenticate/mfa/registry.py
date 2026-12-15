@@ -108,6 +108,20 @@ class BaseMFAuth(metaclass=MultiFactorAuthRegistry):
         """
         return None
 
+    @property
+    def is_available(self) -> bool:
+        """
+        Whether the auth method can be used at present. An unavailable
+        method is neither offered for registration nor at login.
+
+        Override this method for the auth methods, which depend on something
+        that can be turned off in the configuration (e.g. email).
+
+        Returns:
+            bool: True if the auth method can be used
+        """
+        return True
+
     @abstractmethod
     def validate(self, **kwargs) -> str:
         """

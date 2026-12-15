@@ -9,7 +9,7 @@
 
 
 import BaseUISchema from 'sources/SchemaView/base_schema.ui';
-import ForeignTableSchema, { ColumnSchema, CheckConstraintSchema } from '../../../pgadmin/browser/server_groups/servers/databases/schemas/foreign_tables/static/js/foreign_table.ui';
+import ForeignTableSchema, { ColumnSchema, CheckConstraintSchema, ForeignTableLikeSchema } from '../../../pgadmin/browser/server_groups/servers/databases/schemas/foreign_tables/static/js/foreign_table.ui';
 import {genericBeforeEach, getCreateView, getEditView, getPropertiesView} from '../genericFunctions';
 
 class MockSchema extends BaseUISchema {
@@ -173,6 +173,31 @@ describe('ForeignTableSchema', ()=>{
 });
 
 
+describe('ForeignTableLikeSchema', ()=>{
+  let likeObj = new ForeignTableLikeSchema([]);
+
+  it('offers only the like_options CREATE FOREIGN TABLE accepts', ()=>{
+    expect(likeObj.fields.map((f)=>f.id)).toEqual([
+      'like_relation', 'like_comments', 'like_constraints',
+      'like_default_value', 'like_generated', 'like_statistics',
+    ]);
+    likeObj.fields.forEach((f)=>expect(f.min_version).toBe(180000));
+  });
+
+  it('disables and resets the options without a relation', ()=>{
+    expect(likeObj.isRelationDisable({like_relation: null})).toBe(true);
+    expect(likeObj.isRelationDisable({like_relation: 1234})).toBe(false);
+    expect(likeObj.resetVals({like_relation: null, like_comments: true})).toEqual({
+      like_comments: false,
+      like_constraints: false,
+      like_default_value: false,
+      like_generated: false,
+      like_statistics: false,
+    });
+    expect(likeObj.resetVals({like_relation: 1234})).toBeUndefined();
+  });
+});
+
 describe('ForeignTableColumnSchema', ()=>{
 
   let schemaObj = new ColumnSchema(
@@ -206,6 +231,31 @@ describe('ForeignTableColumnSchema', ()=>{
 
   it('edit', async ()=>{
     await getEditView(schemaObj, getInitData);
+  });
+
+  it('attgenerated', ()=>{
+    let field = _.find(schemaObj.fields, (f)=>f.id=='attgenerated');
+    expect(field.min_version).toBe(180000);
+    expect(field.options.map((o)=>o.value)).toEqual(['s', 'v']);
+    // The schema's server is 9.4, so a new generated column is STORED.
+    expect(field.depChange({colconstype: 'g'})).toEqual({attgenerated: 's'});
+    expect(field.depChange({attnum: 2, colconstype: 'g'})).toBeUndefined();
+    expect(field.visible.call(schemaObj, {colconstype: 'g'})).toBe(true);
+    expect(field.visible.call(schemaObj, {colconstype: 'n'})).toBe(false);
+    expect(field.readonly.call(schemaObj, {attnum: undefined, colconstype: 'g'})).toBe(false);
+    expect(field.readonly.call(schemaObj, {attnum: 2, colconstype: 'g', attgenerated: 'v'})).toBe(true);
+  });
+
+  it('attgenerated defaults to VIRTUAL on PostgreSQL 18', ()=>{
+    let pg18Obj = new ColumnSchema(
+      {},
+      ()=>new MockSchema(),
+      {schema: {}, server: {user: {name:'postgres', id:0}, server_type: 'pg', version: 180000}, table: {}},
+      [],
+      ()=>[],
+    );
+    let field = _.find(pg18Obj.fields, (f)=>f.id=='attgenerated');
+    expect(field.depChange({colconstype: 'g'})).toEqual({attgenerated: 'v'});
   });
 
   it('column editable', ()=>{

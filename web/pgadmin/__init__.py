@@ -21,7 +21,8 @@ from types import MethodType
 from collections import defaultdict
 from importlib import import_module
 
-from flask import Flask, abort, request, current_app, session, url_for
+from flask import Flask, Response, abort, request, current_app, g, \
+    session, url_for
 from flask_socketio import SocketIO
 from werkzeug.exceptions import HTTPException
 from flask_babel import Babel, gettext
@@ -31,7 +32,6 @@ from flask_mail import Mail
 from flask_paranoid import Paranoid
 from flask_security import Security, SQLAlchemyUserDatastore, current_user
 from flask_security.utils import login_user, logout_user
-from flask_migrate import Migrate
 from werkzeug.datastructures import ImmutableDict
 from werkzeug.local import LocalProxy
 from werkzeug.utils import find_modules
@@ -40,7 +40,11 @@ from flask_wtf.csrf import CSRFError
 
 from pgadmin.model import db, Role, Server, SharedServer, ServerGroup, \
     User, Keys, Version, SCHEMA_VERSION as CURRENT_SCHEMA_VERSION
-from pgadmin.utils import PgAdminModule, driver, KeyManager, heartbeat
+from pgadmin.utils import PgAdminModule, driver, KeyManager, heartbeat, \
+    remove_inherited_libpq_credentials, is_mail_enabled
+from pgadmin.utils.db_utils import normalize_database_uri
+from pgadmin.utils.locker import isolate_kerberos_credentials, \
+    warn_if_no_auth_refusal
 from pgadmin.utils.preferences import Preferences
 from pgadmin.utils.session import create_session_interface, pga_unauthorised
 from pgadmin.utils.versioned_template_loader import VersionedTemplateLoader
@@ -181,6 +185,124 @@ def _find_blueprint():
 
 current_blueprint = LocalProxy(_find_blueprint)
 
+# Flask-Security's views whose submission is refused: see
+# refuse_flask_security_forms() in create_app().
+FLASK_SECURITY_FORM_ENDPOINTS = (
+    'security.login', 'security.verify', 'security.change_password',
+    'security.forgot_password', 'security.reset_password'
+)
+
+# Password recovery views, which are not found when email is turned off: see
+# refuse_password_recovery() in create_app().
+PASSWORD_RECOVERY_ENDPOINTS = (
+    'browser.forgot_password', 'browser.reset_password',
+    'security.forgot_password', 'security.reset_password'
+)
+
+
+class PgAdminUserDatastore(SQLAlchemyUserDatastore):
+    def find_user(self, case_insensitive=False, **kwargs):
+        """Prefer the internal account when looking up by email or username.
+
+        Neither is unique on its own: accounts from several auth sources may
+        share them. Flask-Security looks the account up this way to check
+        the password at login and to validate a password recovery request,
+        both of which only make sense for an internal account, so find that
+        one if there is one, rather than whichever row comes first.
+
+        Ignoring case, several internal accounts may match too: prefer the
+        one matching exactly, then the oldest.
+
+        A missing email or username identifies no account. Compared to None,
+        the column matches every account without one, Flask-Security's own
+        lookup included, so none is looked up.
+        """
+        if len(kwargs) == 1 and next(iter(kwargs)) in ('email', 'username'):
+            attr, value = next(iter(kwargs.items()))
+            if value is None:
+                return None
+            column = getattr(self.user_model, attr)
+            if case_insensitive:
+                match = db.func.lower(column) == db.func.lower(value)
+            else:
+                match = column == value
+            user = self.user_model.query.filter(
+                match, self.user_model.auth_source == INTERNAL
+            ).order_by(
+                db.case((column == value, 0), else_=1),
+                self.user_model.id
+            ).first()
+            if user is not None:
+                return user
+        return super().find_user(case_insensitive=case_insensitive,
+                                 **kwargs)
+
+
+def _remember_authenticated_user():
+    """Stash the username so a logout within this request doesn't lose it."""
+    if current_app.config.get('LOG_AUTHENTICATED_USER') and \
+            current_user.is_authenticated:
+        g.authenticated_user_name = current_user.username
+
+
+def _set_remote_user_header(response):
+    """Report the authenticated user to the HTTP access log."""
+    if not current_app.config.get('LOG_AUTHENTICATED_USER'):
+        return response
+
+    username = current_user.username if current_user.is_authenticated \
+        else g.get('authenticated_user_name')
+
+    if username:
+        # HTTP headers are latin-1 only, so transliterate anything outside
+        # that range to avoid gunicorn 500s for unicode names.
+        safe = username.encode('latin-1', 'replace').decode('latin-1')
+        # CR/LF and other control chars are valid latin-1 but Werkzeug
+        # rejects them in header values (would 500 every request for that
+        # user), so drop any non-printable characters too.
+        safe = ''.join(c for c in safe if c.isprintable())
+        response.headers['X-Remote-User'] = safe
+    else:
+        response.headers.pop('X-Remote-User', None)
+
+    return response
+
+
+def login_password_crypt_key(user, form, server_mode):
+    """Return the login form password to use as this session's crypt key,
+    or None when the form password must not be used.
+
+    Only the internal and LDAP sources authenticate with the login form
+    password, and it is that password that encrypts the saved database
+    passwords. The token-based sources (Kerberos, OAuth2, webserver) use a
+    random per-session key set during their own login, so the form field
+    must not overwrite it; neither must an empty password, which
+    get_crypt_key() would otherwise pad to a known constant key (#10140).
+
+    The source is read from the user rather than the session, because this
+    runs during login(), before the login view writes
+    session['auth_source_manager'].
+    """
+    if not server_mode:
+        return None
+
+    password = form.get('password')
+    auth_source = getattr(user, 'auth_source', None)
+
+    if password and auth_source in (INTERNAL, LDAP):
+        return password
+
+    return None
+
+
+def _loaded_by_flask_cli():
+    """Return True if the 'flask' command line tool is loading the app."""
+    import click
+    from flask.cli import FlaskGroup
+
+    ctx = click.get_current_context(silent=True)
+    return ctx is not None and isinstance(ctx.find_root().command, FlaskGroup)
+
 
 def create_app(app_name=None):
     # Configuration settings
@@ -209,6 +331,12 @@ def create_app(app_name=None):
         # we don't want it to redirect to main page after password
         # change operation so we will open the same password change page again.
         config.SECURITY_POST_CHANGE_VIEW = 'browser.change_password'
+    else:
+        # Desktop mode: re-check the keyring backend picked at config-load
+        # time is actually usable, without blocking startup on a possible
+        # hang (see pgadmin/keyring_probe.py for why).
+        from pgadmin.utils.keyring_probe import start_async_probe
+        start_async_probe(config.__dict__)
 
     """Create the Flask application, startup logging and dynamically load
     additional modules (blueprints) that are found in this directory."""
@@ -291,12 +419,29 @@ def create_app(app_name=None):
     app.logger.info('########################################################')
     app.logger.debug("Python syspath: %s", sys.path)
 
+    # In server mode, libpq connects on behalf of pgAdmin users, so must not
+    # pick up a password or service from the service account's environment.
+    if config.SERVER_MODE is True:
+        remove_inherited_libpq_credentials(app.logger)
+        isolate_kerberos_credentials()
+        warn_if_no_auth_refusal(app.logger)
+
     ##########################################################################
     # Setup i18n
     ##########################################################################
 
     # Initialise i18n
     babel = Babel(app)
+
+    def _known_language(language):
+        """Return the language if it is one pgAdmin ships translations for,
+        otherwise None. flask-babel passes whatever get_locale() returns to
+        Locale.parse(), which raises on unknown values, so a bad value from
+        a form field or cookie must never reach it.
+        """
+        if isinstance(language, str) and language in config.LANGUAGES:
+            return language
+        return None
 
     def get_locale():
         """Get the language for the user."""
@@ -313,21 +458,22 @@ def create_app(app_name=None):
             user_language = Preferences.raw_value(
                 'misc', 'user_language', 'user_interface', user_id
             )
-            if user_language is not None:
-                language = user_language
+            language = _known_language(user_language) or language
         else:
-            # If language is available in get request then return the same
-            # otherwise check the session or cookie
+            # If language is available in the request then use that and
+            # remember it in the session, otherwise check the session or
+            # cookie. Only known languages are accepted; anything else
+            # falls back to the default and is never stored.
             data = request.form
             if 'language' in data:
-                language = data['language'] or language
-                setattr(session, 'PGADMIN_LANGUAGE', language)
-            elif hasattr(session, 'PGADMIN_LANGUAGE'):
-                language = getattr(session, 'PGADMIN_LANGUAGE', language)
-            elif hasattr(request.cookies, 'PGADMIN_LANGUAGE'):
-                language = getattr(
-                    request.cookies, 'PGADMIN_LANGUAGE', language
-                )
+                language = _known_language(data['language']) or language
+                session['PGADMIN_LANGUAGE'] = language
+            elif 'PGADMIN_LANGUAGE' in session:
+                language = _known_language(
+                    session['PGADMIN_LANGUAGE']) or language
+            elif 'PGADMIN_LANGUAGE' in request.cookies:
+                language = _known_language(
+                    request.cookies['PGADMIN_LANGUAGE']) or language
 
         return language
 
@@ -337,7 +483,8 @@ def create_app(app_name=None):
     ##########################################################################
     if config.CONFIG_DATABASE_URI is not None and \
             len(config.CONFIG_DATABASE_URI) > 0:
-        app.config['SQLALCHEMY_DATABASE_URI'] = config.CONFIG_DATABASE_URI
+        app.config['SQLALCHEMY_DATABASE_URI'] = \
+            normalize_database_uri(config.CONFIG_DATABASE_URI)
     else:
         app.config['SQLALCHEMY_DATABASE_URI'] = 'sqlite:///{0}?timeout={1}' \
             .format(config.SQLITE_PATH.replace('\\', '/'),
@@ -354,7 +501,16 @@ def create_app(app_name=None):
 
     # Create database connection object and mailer
     db.init_app(app)
-    Migrate(app, db)
+
+    # Flask-Migrate pulls in Alembic, about 110ms of imports, and is only
+    # needed when a schema migration actually runs, so db_upgrade()
+    # registers it on demand rather than paying for it on every start. The
+    # 'flask db' commands used to create new migrations need it registered
+    # up front, so do that only when the flask command line tool is loading
+    # the app.
+    if _loaded_by_flask_cli():
+        from flask_migrate import Migrate
+        Migrate(app, db)
 
     ##########################################################################
     # Upgrade the schema (if required)
@@ -495,7 +651,21 @@ def create_app(app_name=None):
             run_migration_for_sqlite()
 
         # Delete all the adhoc(temporary) servers from the pgAdmin database.
-        delete_adhoc_servers()
+        # Adhoc servers are created by interactive tools (Schema Diff,
+        # Query Tool ad-hoc connections, etc.) — they have no meaning
+        # in CLI sessions (`setup.py update-user`, etc.) and accessing
+        # `current_user` inside the user-scoped cleanup branch would
+        # fail with `AttributeError: 'PgAdmin' object has no attribute
+        # 'login_manager'` because Flask-Security has not yet been
+        # initialised at this point in create_app.
+        if not cli_mode:
+            delete_adhoc_servers()
+
+        from pgadmin.utils.passexec import server_passexec_startup
+        server_passexec_startup(app, cli_mode)
+
+        from pgadmin.utils import check_non_admin_shared_servers
+        check_non_admin_shared_servers(app.logger, cli_mode)
 
     Mail(app)
 
@@ -505,7 +675,7 @@ def create_app(app_name=None):
         paths.init_app()
 
     # Setup Flask-Security
-    user_datastore = SQLAlchemyUserDatastore(db, User, Role)
+    user_datastore = PgAdminUserDatastore(db, User, Role)
     security = Security(None, user_datastore)
 
     ##########################################################################
@@ -746,10 +916,13 @@ def create_app(app_name=None):
 
     @user_logged_in.connect_via(app)
     def store_crypt_key(app, user):
-        # in desktop mode, master password is used to encrypt/decrypt
-        # and is stored in the keyManager memory
-        if config.SERVER_MODE and 'password' in request.form:
-            current_app.keyManager.set(request.form['password'])
+        # In server mode the login form password encrypts the saved
+        # database passwords and is stored in the keyManager memory, but
+        # only for the sources that actually authenticate with it (see
+        # login_password_crypt_key, #10140).
+        key = login_password_crypt_key(user, request.form, config.SERVER_MODE)
+        if key is not None:
+            current_app.keyManager.set(key)
 
     @user_logged_out.connect_via(app)
     def current_user_cleanup(app, user):
@@ -814,6 +987,37 @@ def create_app(app_name=None):
                 errormsg=_("403 FORBIDDEN")
             )
 
+    @app.before_request
+    def refuse_flask_security_forms():
+        """
+        Flask-Security's own views log a user in, check, change and reset
+        passwords without pgAdmin's checks: failed login counting, the
+        account lock, internal accounts only, permissions, and re-encrypting
+        saved server passwords. pgAdmin does all of these through views of
+        its own (authenticate.login and browser.change_password,
+        forgot_password and reset_password), so refuse any submission to
+        Flask-Security's. A GET only renders a page: GET /login renders
+        pgAdmin's login page, whose form is posted to /authenticate/login.
+
+        The refusal is a plain response, not an error: anyone can send
+        such a request, and an error would be logged with a traceback.
+        """
+        if request.endpoint in FLASK_SECURITY_FORM_ENDPOINTS and \
+                request.method not in ('GET', 'HEAD', 'OPTIONS'):
+            return Response(status=405,
+                            headers={'Allow': 'GET, HEAD, OPTIONS'})
+
+    @app.before_request
+    def refuse_password_recovery():
+        """
+        Password recovery emails a reset link, so with email turned off
+        (an empty MAIL_SERVER) its pages are not found, and the login page
+        does not link to them.
+        """
+        if request.endpoint in PASSWORD_RECOVERY_ENDPOINTS and \
+                not is_mail_enabled():
+            return Response(status=404)
+
     ##########################################################################
     # Handle the desktop login
     ##########################################################################
@@ -821,6 +1025,10 @@ def create_app(app_name=None):
     @app.before_request
     def before_request():
         """Login the default user if running in desktop mode"""
+
+        # current_user is already anonymous by the time after_request runs on
+        # a logout, so remember who made the request while we still can.
+        _remember_authenticated_user()
 
         # Check the auth key is valid, if it's set, and we're not in server
         # mode, and it's not a help file request.
@@ -850,19 +1058,32 @@ def create_app(app_name=None):
                 request.endpoint in ('redirects.index', 'security.login') and \
                 app.PGADMIN_EXTERNAL_AUTH_SOURCE in [KERBEROS, WEBSERVER]:
             return authenticate.login()
+        elif config.SERVER_MODE and not current_user.is_authenticated and \
+                request.endpoint in ('redirects.index', 'security.login') and \
+                app.PGADMIN_EXTERNAL_AUTH_SOURCE == OAUTH2:
+            # Send the user straight to the OAuth2 provider if
+            # OAUTH2_AUTO_LOGIN allows it; otherwise show the login page.
+            from pgadmin.authenticate.oauth2 import auto_login_redirect
+            response = auto_login_redirect()
+            if response is not None:
+                return response
         # if the server is restarted the in memory key will be lost
         # but the user session may still be active. Logout the user
-        # to get the key again when login
+        # to get the key again when login. A session left by an older
+        # version may hold a None auth_source_manager: treat that as an
+        # unknown source.
         if config.SERVER_MODE and current_user.is_authenticated and \
             'auth_source_manager' in session and \
-            session['auth_source_manager']['current_source'] not in \
-            [KERBEROS, OAUTH2, WEBSERVER] and \
+            (session['auth_source_manager'] or {}).get('current_source') \
+            not in [KERBEROS, OAUTH2, WEBSERVER] and \
                 current_app.keyManager.get() is None and \
                 request.endpoint not in ('security.login', 'security.logout'):
             logout_user()
 
     @app.after_request
     def after_request(response):
+        _set_remote_user_header(response)
+
         if 'key' in request.args:
             domain = dict()
             if config.COOKIE_DEFAULT_DOMAIN and \
@@ -928,6 +1149,10 @@ def create_app(app_name=None):
         return {
             'current_app': current_app,
             'current_blueprint': current_blueprint,
+            # Per-request Content-Security-Policy nonce, for use on inline
+            # <script>/<style> tags when a nonce based CSP is configured.
+            'csp_nonce': SecurityHeaders.get_nonce(),
+            'mail_enabled': is_mail_enabled(),
         }
 
     @app.errorhandler(Exception)

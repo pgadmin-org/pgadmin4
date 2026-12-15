@@ -200,9 +200,24 @@ export class ConstraintsSchema extends BaseUISchema {
       disabled: this.inCatalog,
       canAddRow: obj.anyColumnAdded,
       expandEditOnAdd: true,
-      depChange: (state)=>{
+      depChange: (state, source, topState, actionObj)=>{
         if (state.is_partitioned && obj.top.getServerVersion() < 110000 || state.columns?.length <= 0) {
           return {foreign_key: []};
+        }
+        /* If a column is renamed, sync the foreign key local column references. #9060 */
+        if(actionObj.type == SCHEMA_STATE_ACTIONS.SET_VALUE && actionObj.path[0] == 'columns' &&
+        actionObj.path[actionObj.path.length-1] == 'name' && state.oid === undefined &&
+        state.foreign_key?.length) {
+          let oldName = actionObj.oldState.columns[actionObj.path[1]]?.name,
+            newName = _.get(state, _.slice(actionObj.path, 0, -1))?.name;
+          if(oldName && newName && oldName !== newName) {
+            return {foreign_key: state.foreign_key.map((fk)=>({
+              ...fk,
+              columns: fk.columns?.map((c)=>(
+                c.local_column === oldName ? {...c, local_column: newName} : c
+              )),
+            }))};
+          }
         }
       }
     },{
@@ -223,7 +238,7 @@ export class ConstraintsSchema extends BaseUISchema {
       schema: this.uniqueConsObj,
       editable: false, type: 'collection',
       group: 'unique_group', mode: ['edit', 'create'],
-      canEdit: true, canDelete: true, deps:['is_partitioned', 'typname'],
+      canEdit: true, canDelete: true, deps:['is_partitioned', 'typname', 'columns'],
       columns : ['name', 'columns'],
       disabled: this.inCatalog,
       canAdd: function(state) {
@@ -231,9 +246,25 @@ export class ConstraintsSchema extends BaseUISchema {
       },
       canAddRow: obj.anyColumnAdded,
       expandEditOnAdd: true,
-      depChange: (state)=>{
+      depChange: (state, source, topState, actionObj)=>{
         if (state.is_partitioned && obj.top.getServerVersion() < 110000 || state.columns?.length <= 0) {
           return {unique_constraint: []};
+        }
+        /* If a column is renamed, sync the unique constraint column references. #9060 */
+        if(actionObj.type == SCHEMA_STATE_ACTIONS.SET_VALUE && actionObj.path[0] == 'columns' &&
+        actionObj.path[actionObj.path.length-1] == 'name' && state.oid === undefined &&
+        state.unique_constraint?.length) {
+          let oldName = actionObj.oldState.columns[actionObj.path[1]]?.name,
+            newName = _.get(state, _.slice(actionObj.path, 0, -1))?.name;
+          if(oldName && newName && oldName !== newName) {
+            return {unique_constraint: state.unique_constraint.map((uc)=>({
+              ...uc,
+              columns: uc.columns?.map((c)=>(
+                c.column === oldName ? {...c, column: newName} : c
+              )),
+              include: uc.include?.map((c)=>(c === oldName ? newName : c)),
+            }))};
+          }
         }
       }
     },{
@@ -479,7 +510,12 @@ export default class TableSchema extends BaseUISchema {
 
   // Check for column grid when to edit/delete (for each row)
   canEditDeleteRowColumns(colstate) {
-    return isEmptyString(colstate.inheritedfrom);
+    // 'inheritedfrom' is set on columns fetched interactively via
+    // 'Inherited from table(s)'; 'inheritedfromtable' is set on columns
+    // already inherited when the table's properties were fetched. Both
+    // must disable the row's edit/delete buttons.
+    return isEmptyString(colstate.inheritedfrom) &&
+      isEmptyString(colstate.inheritedfromtable);
   }
 
   isPartitioned(state) {
@@ -487,6 +523,10 @@ export default class TableSchema extends BaseUISchema {
       return true;
     }
     return this.inCatalog();
+  }
+
+  isUnloggedUnsupported(state) {
+    return Boolean(state.is_partitioned) && this.getServerVersion() >= 180000;
   }
 
   changeColumnOptions(columns) {
@@ -659,8 +699,15 @@ export default class TableSchema extends BaseUISchema {
           }
           if(removeOid) {
             resolve((tmpstate)=>{
-              let finalCols = tmpstate.columns;
-              _.remove(tmpstate.columns, (col)=>col.inheritedid==removeOid);
+              // Columns added with the parent in this dialog are removed.
+              // The ones the table already has are kept as ordinary
+              // columns, as NO INHERIT keeps them on the table.
+              let finalCols = _.reject(tmpstate.columns, (col)=>(
+                col.inheritedid==removeOid && _.isUndefined(col.attnum)
+              )).map((col)=>(col.inheritedid==removeOid ? {
+                ...col, inheritedfrom: null, inheritedfromtable: null,
+                inheritedid: null,
+              } : col));
               obj.changeColumnOptions(finalCols);
               return {
                 adding_inherit_cols: false,
@@ -854,17 +901,17 @@ export default class TableSchema extends BaseUISchema {
     },
     {
       id: 'fillfactor', label: gettext('Fill factor'), type: 'int',
-      mode: ['create', 'edit'], min: 10, max: 100,
+      mode: ['properties', 'create', 'edit'], min: 10, max: 100,
       group: 'advanced',
       disabled: obj.isPartitioned,
     },{
       id: 'toast_tuple_target', label: gettext('Toast tuple target'), type: 'int',
-      mode: ['create', 'edit'], min: 128, min_version: 110000,
+      mode: ['properties', 'create', 'edit'], min: 128, min_version: 110000,
       group: 'advanced',
       disabled: obj.isPartitioned,
     },{
       id: 'parallel_workers', label: gettext('Parallel workers'), type: 'int',
-      mode: ['create', 'edit'], group: 'advanced', min_version: 90600,
+      mode: ['properties', 'create', 'edit'], group: 'advanced', min_version: 90600,
       disabled: obj.isPartitioned,
     },
     {
@@ -881,6 +928,15 @@ export default class TableSchema extends BaseUISchema {
       id: 'relpersistence', label: gettext('Unlogged?'), cell: 'switch',
       type: 'switch', mode: ['properties', 'create', 'edit'],
       readonly: obj.inSchemaWithModelCheck,
+      deps: ['is_partitioned'],
+      // PostgreSQL 18 and later do not allow a partitioned table to be
+      // unlogged (its partitions still can be).
+      disabled: (state) => obj.isUnloggedUnsupported(state),
+      depChange: (state) => {
+        if (obj.isUnloggedUnsupported(state) && state.relpersistence) {
+          return {relpersistence: false};
+        }
+      },
       group: 'advanced',
     },{
       id: 'conname', label: gettext('Primary key'), cell: 'text',

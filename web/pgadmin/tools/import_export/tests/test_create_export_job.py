@@ -41,7 +41,7 @@ class ExportJobTest(BaseTestGenerator):
              ),
              url=import_export_url,
              expected_params=dict(
-                 expected_cmd_opts=['--command', 'copy', 'TO', 'WITH',
+                 expected_cmd_opts=['--command', 'COPY', 'TO', 'WITH',
                                     'FORMAT csv', 'QUOTE \'\\"\'',
                                     'ESCAPE \'\'\'\''],
                  not_expected_cmd_opts=['FORMAT binary', 'FORMAT text',
@@ -68,7 +68,7 @@ class ExportJobTest(BaseTestGenerator):
              ),
              url=import_export_url,
              expected_params=dict(
-                 expected_cmd_opts=['--command', 'copy', 'TO', 'WITH',
+                 expected_cmd_opts=['--command', 'COPY', 'TO', 'WITH',
                                     'FORMAT csv', 'QUOTE \'\\"\'',
                                     'ESCAPE \'\'\'\'', 'HEADER',
                                     'NULL \'test\''],
@@ -97,7 +97,7 @@ class ExportJobTest(BaseTestGenerator):
              ),
              url=import_export_url,
              expected_params=dict(
-                 expected_cmd_opts=['--command', 'copy', 'TO', 'WITH',
+                 expected_cmd_opts=['--command', 'COPY', 'TO', 'WITH',
                                     'FORMAT binary', 'ENCODING \'LATIN1\''],
                  not_expected_cmd_opts=['FORMAT csv', 'FORMAT text', 'HEADER',
                                         'DELIMITER', 'QUOTE', 'ESCAPE',
@@ -127,7 +127,7 @@ class ExportJobTest(BaseTestGenerator):
              ),
              url=import_export_url,
              expected_params=dict(
-                 expected_cmd_opts=['--command', 'copy', 'TO', 'WITH',
+                 expected_cmd_opts=['--command', 'COPY', 'TO', 'WITH',
                                     'FORMAT text', 'DELIMITER E\'\\\\t\'',
                                     'ENCODING \'ISO_8859_5\'',
                                     'NULL \'test\''],

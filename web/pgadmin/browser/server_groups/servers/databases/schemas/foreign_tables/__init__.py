@@ -147,6 +147,9 @@ class ForeignTableView(BaseTableView, DataTypeReader,
     * get_tables(gid, sid, did, scid, foid=None):
       - Returns the Foreign Tables as well as Plain Tables.
 
+    * get_like_relations(gid, sid, did, scid, foid=None):
+      - Returns the relations a new Foreign Table can copy with LIKE.
+
     * get_columns(gid, sid, did, scid, foid=None):
       - Returns the Table Columns.
 
@@ -232,6 +235,8 @@ class ForeignTableView(BaseTableView, DataTypeReader,
         'get_foreign_servers': [{'get': 'get_foreign_servers'},
                                 {'get': 'get_foreign_servers'}],
         'get_tables': [{'get': 'get_tables'}, {'get': 'get_tables'}],
+        'get_like_relations': [{'get': 'get_like_relations'},
+                               {'get': 'get_like_relations'}],
         'set_trigger': [{'put': 'enable_disable_triggers'}],
         'get_columns': [{'get': 'get_columns'}, {'get': 'get_columns'}],
         'select_sql': [{'get': 'select_sql'}],
@@ -681,6 +686,36 @@ class ForeignTableView(BaseTableView, DataTypeReader,
             return internal_server_error(errormsg=str(exc_value))
 
     @check_precondition
+    def get_like_relations(self, gid, sid, did, scid, foid=None):
+        """
+        Returns the relations that the LIKE clause of a new Foreign Table
+        can copy from (PostgreSQL 18 and later).
+
+        Args:
+            gid: Server Group Id
+            sid: Server Id
+            did: Database Id
+            scid: Schema Id
+            foid: Foreign Table Id
+        """
+        try:
+            SQL = render_template("/".join(
+                [self.template_path, 'get_like_relations.sql']),
+                server_type=self.manager.server_type,
+                show_sys_objects=self.blueprint.show_system_objects)
+            status, rset = self.conn.execute_dict(SQL)
+            if not status:
+                return internal_server_error(errormsg=rset)
+
+            return make_json_response(
+                data=rset['rows'],
+                status=200
+            )
+
+        except Exception as e:
+            return internal_server_error(errormsg=str(e))
+
+    @check_precondition
     def get_columns(self, gid, sid, did, scid, foid=None):
         """
         Returns the Table Columns.
@@ -706,7 +741,8 @@ class ForeignTableView(BaseTableView, DataTypeReader,
             if data and 'attrelid' in data:
                 SQL = render_template("/".join([self.template_path,
                                                 'get_table_columns.sql']),
-                                      attrelid=data['attrelid'])
+                                      attrelid=data['attrelid'],
+                                      conn=self.conn)
                 status, res = self.conn.execute_dict(SQL)
 
                 if not status:
@@ -1194,6 +1230,8 @@ class ForeignTableView(BaseTableView, DataTypeReader,
                 # Parse the data coming from client
                 data = column_utils.parse_format_columns(data, mode='edit')
 
+                ForeignTableView._normalise_column_collation(data['columns'])
+
                 columns = data['columns']
                 column_sql = '\n'
 
@@ -1219,6 +1257,11 @@ class ForeignTableView(BaseTableView, DataTypeReader,
         else:
             data['columns'] = self._format_columns(data['columns'])
 
+            # Resolve the LIKE source relation from its oid
+            status, errmsg = self._get_like_relation_name(data)
+            if not status:
+                return internal_server_error(errormsg=errmsg), data['name']
+
             # Parse Privileges
             if 'relacl' in data:
                 data['relacl'] = parse_priv_to_db(data['relacl'],
@@ -1228,6 +1271,58 @@ class ForeignTableView(BaseTableView, DataTypeReader,
                                             self._CREATE_SQL]), data=data,
                                   conn=self.conn)
             return sql, data['name']
+
+    def _get_like_relation_name(self, data):
+        """
+        Replace the oid of the relation chosen for the LIKE clause with its
+        schema-qualified, quoted name. CREATE FOREIGN TABLE only accepts LIKE
+        from PostgreSQL 18, so on older servers the LIKE settings are
+        dropped.
+
+        :param data: The create request, modified in place
+        :return: (status, error message)
+        """
+        like_relation = data.pop('like_relation', None)
+        if not like_relation or self.manager.version < 180000:
+            return True, None
+
+        SQL = render_template(
+            "/".join([self.template_path, 'get_like_relations.sql']),
+            relid=int(like_relation))
+        status, res = self.conn.execute_scalar(SQL)
+        if not status:
+            return False, res
+        if res is None:
+            return False, gettext(
+                'Could not find the relation to copy with LIKE.')
+
+        data['like_relation'] = res
+        return True, None
+
+    @staticmethod
+    def _normalise_column_collation(columns):
+        """
+        Give a column's collation the name the column templates expect.
+
+        The dialog calls a column's collation ``collspcname``, and that is
+        what foreign_table_columns' create and update templates render,
+        whilst get_columns.sql calls it ``collname``, which is what Schema
+        Diff hands us. Without reconciling the two, a column added or
+        retyped by Schema Diff silently loses its collation and the two
+        databases stay different however many times the script is applied
+        (#10300).
+
+        :param columns: The column difference, modified in place
+        """
+        # A create carries a plain list of columns; only an update carries
+        # the added/changed/deleted difference this applies to.
+        if not isinstance(columns, dict):
+            return
+
+        for action in ('added', 'changed'):
+            for column in columns.get(action) or []:
+                if not column.get('collspcname') and column.get('collname'):
+                    column['collspcname'] = column['collname']
 
     def _check_for_column_delete(self, columns, data, column_sql):
         # If column(s) is/are deleted
@@ -1826,15 +1921,31 @@ class ForeignTableView(BaseTableView, DataTypeReader,
         :param data: Data for columns.
         :param tmp_columns: tmp_columns list.
         """
+        def index_of(name):
+            for index, column in enumerate(tmp_columns):
+                if column.get('name') == name:
+                    return index
+            return None
+
         if 'added' in data['columns']:
             for item in data['columns']['added']:
                 tmp_columns.append(item)
         if 'changed' in data['columns']:
+            # tmp_columns holds the table as it stands, so a changed column
+            # is already in it in its old form and has to be replaced;
+            # appending it would declare the column twice and PostgreSQL
+            # would reject the recreated table outright (#10297).
             for item in data['columns']['changed']:
-                tmp_columns.append(item)
+                index = index_of(item.get('name'))
+                if index is None:
+                    tmp_columns.append(item)
+                else:
+                    tmp_columns[index] = item
         if 'deleted' in data['columns']:
             for item in data['columns']['deleted']:
-                tmp_columns.remove(item)
+                index = index_of(item.get('name'))
+                if index is not None:
+                    tmp_columns.pop(index)
 
     @staticmethod
     def _modify_constraints_data(data):

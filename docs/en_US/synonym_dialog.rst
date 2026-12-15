@@ -44,7 +44,7 @@ Your selections and entries in the *Synonym* dialog generate a SQL command.
     :alt: Synonym dialog sql tab
     :align: center
 
-The example creates a synonym for the *emp* table named *emp_hist*.
+The example creates a synonym for the *emp* table named *employee*.
 
 * Click the *Save* button to save work.
 * Click the *Close* button to exit without saving work.

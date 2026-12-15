@@ -4,8 +4,9 @@ import gettext from 'sources/gettext';
 import BaseUISchema from '../SchemaView/base_schema.ui';
 import SchemaView from '../SchemaView';
 
-class ChangePasswordSchema extends BaseUISchema {
-  constructor(user, isPgpassFileUsed, hasCsrfToken=false, showUser=true) {
+export class ChangePasswordSchema extends BaseUISchema {
+  constructor(user, isPgpassFileUsed, hasCsrfToken=false, showUser=true,
+    warnSessionLogout=false) {
     super({
       user: user,
       password: '',
@@ -15,6 +16,15 @@ class ChangePasswordSchema extends BaseUISchema {
     this.isPgpassFileUsed = isPgpassFileUsed;
     this.hasCsrfToken = hasCsrfToken;
     this.showUser = showUser;
+    // Changing the pgAdmin login password rotates the session uniquifier,
+    // which signs the user out everywhere else. Warn them first (SchemaView
+    // turns warningText into a Yes/No confirm before the save goes through).
+    if (warnSessionLogout) {
+      this.warningText = gettext(
+        'Changing your password will log you out of all your other active '
+        + 'sessions. Do you want to continue?'
+      );
+    }
   }
 
   get baseFields() {
@@ -64,11 +74,12 @@ class ChangePasswordSchema extends BaseUISchema {
 }
 
 export default function ChangePasswordContent({getInitData=() => { /*This is intentional (SonarQube)*/ },
-  onSave, onClose, hasCsrfToken=false, showUser=true}) {
+  onSave, onClose, hasCsrfToken=false, showUser=true, userName='', isPgpassFileUsed=false,
+  warnSessionLogout=false}) {
   const schema=React.useRef(null);
   if (!schema.current)
     schema.current = new ChangePasswordSchema(
-      '', false, hasCsrfToken, showUser
+      userName, isPgpassFileUsed, hasCsrfToken, showUser, warnSessionLogout
     );
 
   return <SchemaView
@@ -78,7 +89,7 @@ export default function ChangePasswordContent({getInitData=() => { /*This is int
     viewHelperProps={{
       mode: 'create',
     }}
-    customSaveBtnName={'Change'}
+    customSaveBtnName={gettext('Change')}
     onSave={onSave}
     onClose={onClose}
     hasSQL={false}
@@ -92,5 +103,8 @@ ChangePasswordContent.propTypes = {
   onClose: PropTypes.func,
   getInitData: PropTypes.func,
   hasCsrfToken: PropTypes.bool,
-  showUser: PropTypes.bool
+  showUser: PropTypes.bool,
+  userName: PropTypes.string,
+  isPgpassFileUsed: PropTypes.bool,
+  warnSessionLogout: PropTypes.bool
 };

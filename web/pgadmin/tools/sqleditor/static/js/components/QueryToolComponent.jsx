@@ -24,7 +24,7 @@ import { Box } from '@mui/material';
 import { getDatabaseLabel, getTitle, setQueryToolDockerTitle } from '../sqleditor_title';
 import gettext from 'sources/gettext';
 import NewConnectionDialog from './dialogs/NewConnectionDialog';
-import { evalFunc } from '../../../../../static/js/utils';
+import { evalFunc, registerPageHideHandler } from '../../../../../static/js/utils';
 import { Notifications } from './sections/Notifications';
 import MacrosDialog from './dialogs/MacrosDialog';
 import FilterDialog from './dialogs/FilterDialog';
@@ -38,7 +38,7 @@ import { retrieveNodeName } from '../show_view_data';
 import { useModal } from '../../../../../static/js/helpers/ModalProvider';
 import usePreferences from '../../../../../preferences/static/js/store';
 import { useApplicationState } from '../../../../../settings/static/ApplicationStateProvider';
-import { connectServer, connectServerModal } from './connectServer';
+import { connectServer, connectServerModal, connectionCancelledError, ensureServerConnected } from './connectServer';
 import { FileManagerUtils  } from '../../../../../misc/file_manager/static/js/components/FileManager';
 
 export const QueryToolContext = React.createContext();
@@ -94,6 +94,21 @@ function setPanelTitle(docker, panelId, title, qtState, dirty=false) {
   }
 }
 
+// Choosing a file closes the dialog, and that close is reported as a cancel.
+// Only a real cancel should keep the tab in the close batch.
+export function showSaveFileDialog(show, fileParams, modal, onFile, onCancel) {
+  let fileSelected = false;
+  show(fileParams, (fileName)=>{
+    fileSelected = true;
+    onFile(fileName);
+  }, ()=>{
+    if(fileSelected) {
+      return;
+    }
+    onCancel?.();
+  }, modal);
+}
+
 const FIXED_PREF = {
   indent: {
     'control': false,
@@ -115,9 +130,40 @@ const FIXED_PREF = {
   },
 };
 
+export function getSQLScriptSource(params) {
+  if (params.restore === true) return 'restore';
+  if (params.is_query_tool && params.query_url) return 'query_url';
+  if (params.sql_id) return 'sql_id';
+  return 'none';
+}
+
+// A restored tab can come back with no saved content, for instance when the
+// application state was never saved. If the tab was opened from a script, it
+// still knows its query_url, and should fall back to that so the restored
+// editor keeps the SQL it showed before instead of coming back empty.
+export function shouldLoadQueryUrlOnRestore(params) {
+  return Boolean(params?.is_query_tool && params?.query_url);
+}
+
+// The body of the request that initialises the transaction. A Query Tool
+// sends the execute options currently chosen on the toolbar, so that they
+// are kept rather than reset to the preferences when the transaction is
+// re-created; only boolean values are sent, and the server uses the
+// preference for any that are missing.
+export function getInitialiseRequestData(params, connParams, toolbarOptions) {
+  if(params.is_query_tool) {
+    return {
+      ..._.pickBy(_.pick(toolbarOptions ?? {}, ['auto_commit', 'auto_rollback', 'server_cursor']), _.isBoolean),
+      ...connParams,
+    };
+  }
+  return {sql_filter: params.sql_filter, server_cursor: params.server_cursor, ...connParams};
+}
+
 export default function QueryToolComponent({params, pgWindow, pgAdmin, selectedNodeInfo, qtPanelDocker, qtPanelId, eventBusObj}) {
   const containerRef = React.useRef(null);
   const preferencesStore = usePreferences();
+  const isQueryTool = params.is_query_tool === true || params.is_query_tool === 'true';
   const [qtState, setQtState] = useState({
     preferences: {
       browser: preferencesStore.getPreferencesForModule('browser'),
@@ -134,11 +180,13 @@ export default function QueryToolComponent({params, pgWindow, pgAdmin, selectedN
     connected_once: false,
     connection_status: null,
     connection_status_msg: '',
+    serverVersion: null,
     server_cursor: preferencesStore.getPreferencesForModule('sqleditor').server_cursor === true,
     params: {
       ...params,
       title: _.unescape(params.title),
-      is_query_tool: params.is_query_tool == 'true',
+      is_query_tool: isQueryTool,
+      restore: params.restore === true || params.restore === 'true',
       node_name: retrieveNodeName(selectedNodeInfo),
       dbname: _.unescape(params.database_name) || getDatabaseLabel(selectedNodeInfo),
       server_cursor: preferencesStore.getPreferencesForModule('sqleditor').server_cursor === true,
@@ -154,7 +202,7 @@ export default function QueryToolComponent({params, pgWindow, pgAdmin, selectedN
       bgcolor: params.bgcolor,
       conn_title: getTitle(
         pgAdmin, null, selectedNodeInfo, true, _.unescape(params.server_name), _.unescape(params.database_name) || getDatabaseLabel(selectedNodeInfo),
-        _.unescape(params.role) || _.unescape(params.user), params.is_query_tool == 'true'),
+        _.unescape(params.role) || _.unescape(params.user), isQueryTool),
       server_name: _.unescape(params.server_name),
       database_name: _.unescape(params.database_name) || getDatabaseLabel(selectedNodeInfo),
       is_selected: true,
@@ -168,6 +216,11 @@ export default function QueryToolComponent({params, pgWindow, pgAdmin, selectedN
     setQtState((prev)=>({...prev,...evalFunc(null, state, prev)}));
   };
   const isDirtyRef = useRef(false); // usefull when conn change.
+  const qtStateRef = useRef(qtState);
+  // The toolbar's check menu options (execute, explain and open file
+  // options) for this tab, kept up to date by MainToolBar so that they are
+  // saved and restored with the rest of the tab's state.
+  const toolbarOptionsRef = useRef(null);
   const eventBus = useRef(eventBusObj || (new EventBus()));
   const docker = useRef(null);
   const api = useMemo(()=>getApiInstance(), []);
@@ -192,23 +245,23 @@ export default function QueryToolComponent({params, pgWindow, pgAdmin, selectedN
     eventBus.current.fireEvent(QUERY_TOOL_EVENTS.CHANGE_EOL, lineSep);
   }, []);
 
-  useInterval(async ()=>{
+  const refreshConnectionStatus = useCallback(async (transId) => {
     try {
-      let {data: respData} = await fetchConnectionStatus(api, qtState.params.trans_id);
+      let {data: respData} = await fetchConnectionStatus(api, transId);
       if(respData.data) {
         setQtStatePartial({
           connected: true,
           connection_status: respData.data.status,
         });
+        if(respData.data.notifies) {
+          eventBus.current.fireEvent(QUERY_TOOL_EVENTS.PUSH_NOTICE, respData.data.notifies);
+        }
       } else {
         setQtStatePartial({
           connected: false,
           connection_status: null,
           connection_status_msg: gettext('An unexpected error occurred - ensure you are logged into the application.')
         });
-      }
-      if(respData.data.notifies) {
-        eventBus.current.fireEvent(QUERY_TOOL_EVENTS.PUSH_NOTICE, respData.data.notifies);
       }
     } catch (error) {
       console.error(error);
@@ -218,6 +271,10 @@ export default function QueryToolComponent({params, pgWindow, pgAdmin, selectedN
         connection_status_msg: parseApiError(error),
       });
     }
+  }, [api]);
+
+  useInterval(()=>{
+    refreshConnectionStatus(qtState.params.trans_id);
   }, pollTime);
 
 
@@ -232,7 +289,7 @@ export default function QueryToolComponent({params, pgWindow, pgAdmin, selectedN
               maximizable: true,
               tabs: [
                 LayoutDocker.getPanel({id: PANELS.QUERY, title: gettext('Query'), content: <Query  onTextSelect={(text) => setSelectedText(text)} setQtStatePartial={setQtStatePartial}/>}),
-                ...(pgAdmin.llm_enabled ? [LayoutDocker.getPanel({id: PANELS.AI_ASSISTANT, title: gettext('AI Assistant'), content: <NLQChatPanel />})] : []),
+                ...(params.llm_enabled ? [LayoutDocker.getPanel({id: PANELS.AI_ASSISTANT, title: gettext('AI Assistant'), content: <NLQChatPanel />})] : []),
                 LayoutDocker.getPanel({id: PANELS.HISTORY, title: gettext('Query History'), content: <QueryHistory />}),
               ],
             },
@@ -278,9 +335,16 @@ export default function QueryToolComponent({params, pgWindow, pgAdmin, selectedN
   };
 
   const getSQLScript = () => {
-    // Fetch the SQL for Scripts (eg: CREATE/UPDATE/DELETE/SELECT)
-    // Call AJAX only if script type URL is present
-    if (qtState.params.is_query_tool && qtState.params.query_url) {
+    switch (getSQLScriptSource(qtState.params)) {
+    case 'restore':
+      // Never leave the editor disabled if the restore fails, or the tab
+      // comes back read-only with no indication of why.
+      restoreToolContent().catch((err) => {
+        eventBus.current.fireEvent(QUERY_TOOL_EVENTS.HANDLE_API_ERROR, err);
+        setQtStatePartial({ editor_disabled: false });
+      });
+      break;
+    case 'query_url':
       api.get(qtState.params.query_url)
         .then((res) => {
           eventBus.current.fireEvent(QUERY_TOOL_EVENTS.EDITOR_SET_SQL, res.data);
@@ -290,16 +354,17 @@ export default function QueryToolComponent({params, pgWindow, pgAdmin, selectedN
           eventBus.current.fireEvent(QUERY_TOOL_EVENTS.HANDLE_API_ERROR, err);
           setQtStatePartial({ editor_disabled: true });
         });
-    } else if (qtState.params.sql_id && qtState.params.restore != 'true') {
+      break;
+    case 'sql_id': {
       let sqlValue = localStorage.getItem(qtState.params.sql_id);
       localStorage.removeItem(qtState.params.sql_id);
       if (sqlValue) {
         eventBus.current.fireEvent(QUERY_TOOL_EVENTS.EDITOR_SET_SQL, sqlValue);
       }
       setQtStatePartial({ editor_disabled: false });
-    } else if (qtState.params.restore == 'true') {
-      restoreToolContent();
-    } else {
+      break;
+    }
+    default:
       setQtStatePartial({ editor_disabled: false });
     }
   };
@@ -331,6 +396,10 @@ export default function QueryToolComponent({params, pgWindow, pgAdmin, selectedN
           },
         }));
       }
+      const toolbarOptions = toolContent.connectionInfo?.toolbar_options;
+      if (toolbarOptions && typeof toolbarOptions === 'object') {
+        eventBus.current.fireEvent(QUERY_TOOL_EVENTS.RESTORE_TOOLBAR_OPTIONS, toolbarOptions);
+      }
       if (toolContent?.modifiedExternally) {
         toolContent = await fmUtilsObj.warnFileReload(toolContent?.fileName, toolContent.data, '');
       }
@@ -341,8 +410,22 @@ export default function QueryToolComponent({params, pgWindow, pgAdmin, selectedN
         eventBus.current.fireEvent(QUERY_TOOL_EVENTS.EDITOR_SET_SQL, toolContent.data);
         if(toolContent?.fileName)eventBus.current.fireEvent(QUERY_TOOL_EVENTS.LOAD_FILE_DONE, toolContent.fileName, true);
       }
+    } else if (shouldLoadQueryUrlOnRestore(qtState.params)) {
+      // No saved content for this tab. Fall back to the query_url it was
+      // opened with, so the restored tab keeps the script it showed before.
+      // A failure here reaches the caller's catch in getSQLScript, which
+      // reports the error and still enables the editor.
+      const res = await api.get(qtState.params.query_url);
+      eventBus.current.fireEvent(QUERY_TOOL_EVENTS.EDITOR_SET_SQL, res.data);
     }
-    setQtStatePartial({ editor_disabled: false });
+    setQtStatePartial(prev => ({
+      ...prev,
+      editor_disabled: false,
+      params: {
+        ...prev.params,
+        restore: false
+      }
+    }));
   };
 
   const initializeQueryTool = (password, explainObject=null, macroSQL='', executeCursor=false, executeServerCursor=false, reexecute=false)=>{
@@ -370,13 +453,12 @@ export default function QueryToolComponent({params, pgWindow, pgAdmin, selectedN
       password: password,
       dbname: selectedConn.database_name
     };
-    api.post(baseUrl, qtState.params.is_query_tool ?
-      {...requestParams} :
-      {sql_filter: qtState.params.sql_filter, server_cursor: qtState.params.server_cursor, ...requestParams})
-      .then(()=>{
+    api.post(baseUrl, getInitialiseRequestData(qtState.params, requestParams, toolbarOptionsRef.current))
+      .then(({data})=>{
         setQtStatePartial({
           connected: true,
           connected_once: true,
+          serverVersion: data?.data?.serverVersion ?? null,
           obtaining_conn: false,
         });
         //this condition works if user is in View/Edit Data or user does not saved server or tunnel password and disconnected the server and executing the query
@@ -403,17 +485,28 @@ export default function QueryToolComponent({params, pgWindow, pgAdmin, selectedN
               eventBus.current.fireEvent(QUERY_TOOL_EVENTS.HANDLE_API_ERROR, kberr);
             });
         } else if(error?.response?.status == 428) {
-          connectServerModal(modal, error.response?.data?.result, async (passwordData)=>{
-            await connectServer(api, modal, selectedConn.sid, selectedConn.user, passwordData, async ()=>{
-              initializeQueryTool();
-            });
-          }, ()=>{
+          setQtStatePartial({
+            connected: false,
+            obtaining_conn: false,
+          });
+          const onCancel = ()=>{
             setQtStatePartial({
               connected: false,
               obtaining_conn: false,
               connection_status_msg: gettext('Not Connected'),
             });
-          });
+          };
+          const onConnecting = (isConnecting)=>{
+            setQtStatePartial({
+              obtaining_conn: isConnecting,
+            });
+          };
+          connectServerModal(modal, error.response?.data?.result, async (passwordData)=>{
+            onConnecting(true);
+            await connectServer(api, modal, selectedConn.sid, selectedConn.user, passwordData, async ()=>{
+              initializeQueryTool();
+            }, onCancel, onConnecting);
+          }, onCancel);
         } else {
           setQtStatePartial({
             connected: false,
@@ -453,13 +546,14 @@ export default function QueryToolComponent({params, pgWindow, pgAdmin, selectedN
       forceClose();
     });
 
-    qtPanelDocker.eventBus.registerListener(LAYOUT_EVENTS.CLOSING, (id)=>{
+    const onLayoutClosing = (id)=>{
       if(qtPanelId == id) {
         eventBus.current.fireEvent(QUERY_TOOL_EVENTS.WARN_SAVE_DATA_CLOSE);
       }
-    });
+    };
+    qtPanelDocker.eventBus.registerListener(LAYOUT_EVENTS.CLOSING, onLayoutClosing);
 
-    qtPanelDocker.eventBus.registerListener(LAYOUT_EVENTS.ACTIVE, _.debounce((currentTabId)=>{
+    const onLayoutActive = _.debounce((currentTabId)=>{
       /* Focus the appropriate panel on visible */
       if(qtPanelId == currentTabId) {
         setQtStatePartial({is_visible: true});
@@ -474,17 +568,43 @@ export default function QueryToolComponent({params, pgWindow, pgAdmin, selectedN
       } else {
         setQtStatePartial({is_visible: false});
       }
-    }, 100));
+    }, 100);
+    qtPanelDocker.eventBus.registerListener(LAYOUT_EVENTS.ACTIVE, onLayoutActive);
 
     /* If the tab or window is not visible, applicable for open in new tab */
-    document.addEventListener('visibilitychange', function() {
+    // Track whether this panel was active before the window was hidden,
+    // so only the active instance refreshes on return.
+    let wasActiveBeforeHide = false;
+    const onVisibilityChange = function() {
       if(document.hidden) {
+        wasActiveBeforeHide = qtStateRef.current.is_visible;
         setQtStatePartial({is_visible: false});
       } else {
+        if(!wasActiveBeforeHide) return;
         setQtStatePartial({is_visible: true});
+        // When the tab becomes visible again after being hidden (e.g. user
+        // switched away on Linux Desktop), immediately check the connection
+        // status.  This ensures a dead connection is detected right away
+        // instead of waiting for the next poll interval, which was disabled
+        // while the tab was hidden.
+        const {params, connected_once} = qtStateRef.current;
+        if(params?.trans_id && connected_once) {
+          refreshConnectionStatus(params.trans_id);
+        }
       }
-    });
+    };
+    document.addEventListener('visibilitychange', onVisibilityChange);
+    return ()=>{
+      document.removeEventListener('visibilitychange', onVisibilityChange);
+      onLayoutActive.cancel();
+      if(qtPanelDocker?.eventBus) {
+        qtPanelDocker.eventBus.deregisterListener(LAYOUT_EVENTS.CLOSING, onLayoutClosing);
+        qtPanelDocker.eventBus.deregisterListener(LAYOUT_EVENTS.ACTIVE, onLayoutActive);
+      }
+    };
   }, []);
+
+  useEffect(() => { qtStateRef.current = qtState; }, [qtState]);
 
   useEffect(() => usePreferences.subscribe(
     state => {
@@ -514,7 +634,7 @@ export default function QueryToolComponent({params, pgWindow, pgAdmin, selectedN
         .then(()=>{/* Success */})
         .catch((err)=>console.error(err));
     };
-    window.addEventListener('unload', closeConn);
+    const deregisterPageHide = registerPageHideHandler(closeConn);
 
     const pushHistory = (h)=>{
       // Do not store query text if max lenght exceeds.
@@ -534,7 +654,7 @@ export default function QueryToolComponent({params, pgWindow, pgAdmin, selectedN
     eventBus.current.registerListener(QUERY_TOOL_EVENTS.PUSH_HISTORY, pushHistory);
     return ()=>{
       eventBus.current.deregisterListener(QUERY_TOOL_EVENTS.PUSH_HISTORY, pushHistory);
-      window.removeEventListener('unload', closeConn);
+      deregisterPageHide();
     };
   }, [qtState.params.trans_id]);
 
@@ -570,18 +690,31 @@ export default function QueryToolComponent({params, pgWindow, pgAdmin, selectedN
         eventBus.current.fireEvent(QUERY_TOOL_EVENTS.HANDLE_API_ERROR, err);
       });
     } else if(error.response?.status == 403  && error.response?.data.info == 'ACCESS_DENIED') {
-      pgAdmin.Browser.notifier.error(error.response.data.errormsg);
+      pgAdmin.Browser.notifier.errorText(error.response.data.errormsg);
 
     }else if(error?.response?.status == 428) {
+      setQtStatePartial({
+        obtaining_conn: false,
+      });
+      const onCancel = ()=>{
+        setQtStatePartial({
+          connected: false,
+          obtaining_conn: false,
+          connection_status_msg: gettext('Not Connected'),
+        });
+      };
+      const onConnecting = (isConnecting)=>{
+        setQtStatePartial({
+          obtaining_conn: isConnecting,
+        });
+      };
       connectServerModal(modal, error.response?.data?.result, async (passwordData)=>{
-
+        onConnecting(true);
         await connectServer(api, modal, selectedConn.sid, selectedConn.user, passwordData, async ()=>{
           initializeQueryTool();
-        });
+        }, onCancel, onConnecting);
 
-      }, ()=>{
-        /*This is intentional (SonarQube)*/
-      });
+      }, onCancel);
     }else {
       let msg = parseApiError(error);
       eventBus.current.fireEvent(QUERY_TOOL_EVENTS.SET_MESSAGE, msg, true);
@@ -590,15 +723,13 @@ export default function QueryToolComponent({params, pgWindow, pgAdmin, selectedN
   };
 
   useEffect(()=>{
-    const fileDone = (fileName, success=true)=>{
+    const fileDone = (fileName, success, isDirty = false)=>{
       if(success) {
         setQtStatePartial({
           current_file: fileName
         });
-        isDirtyRef.current = false;
+        isDirtyRef.current = isDirty;
         setPanelTitle(qtPanelDocker, qtPanelId, fileName, {...qtState, current_file: fileName}, isDirtyRef.current);
-
-        if(isSaveToolDataEnabled('sqleditor'))eventBus.current.fireEvent(QUERY_TOOL_EVENTS.TRIGGER_SAVE_QUERY_TOOL_DATA);
       }
       eventBus.current.fireEvent(QUERY_TOOL_EVENTS.EDITOR_LAST_FOCUS);
     };
@@ -607,6 +738,7 @@ export default function QueryToolComponent({params, pgWindow, pgAdmin, selectedN
         let fileParams = {
           'supported_types': ['sql', '*'], // file types allowed
           'dialog_type': 'open_file', // open select file dialog
+          'purpose': 'query_tool',
         };
         if(openInNewTab){
           pgAdmin.Tools.FileManager.show(fileParams, (fileName, storage)=>{
@@ -618,7 +750,7 @@ export default function QueryToolComponent({params, pgWindow, pgAdmin, selectedN
           }, null, modal);
         }
       }],
-      [QUERY_TOOL_EVENTS.TRIGGER_SAVE_FILE, (isSaveAs=false)=>{
+      [QUERY_TOOL_EVENTS.TRIGGER_SAVE_FILE, (isSaveAs=false, onCancel)=>{
         if(!isSaveAs && qtState.current_file) {
           eventBus.current.fireEvent(QUERY_TOOL_EVENTS.SAVE_FILE, qtState.current_file);
         } else {
@@ -627,13 +759,28 @@ export default function QueryToolComponent({params, pgWindow, pgAdmin, selectedN
             'dialog_type': 'create_file',
             'dialog_title': 'Save File',
             'btn_primary': 'Save',
+            'purpose': 'query_tool',
           };
-          pgAdmin.Tools.FileManager.show(fileParams, (fileName)=>{
-            eventBus.current.fireEvent(QUERY_TOOL_EVENTS.SAVE_FILE, fileName);
-          }, null, modal);
+          showSaveFileDialog(
+            (...args)=>pgAdmin.Tools.FileManager.show(...args),
+            fileParams,
+            modal,
+            (fileName)=>{
+              eventBus.current.fireEvent(QUERY_TOOL_EVENTS.SAVE_FILE, fileName);
+            },
+            ()=>{
+              onCancel?.();
+              qtPanelDocker.retainTabInCloseQueue?.(qtPanelId);
+            },
+          );
         }
       }],
-      [QUERY_TOOL_EVENTS.LOAD_FILE_DONE, fileDone],
+      [QUERY_TOOL_EVENTS.LOAD_FILE_DONE, (fileName, success = true)=>{
+        fileDone(fileName, success);
+        if (success && isSaveToolDataEnabled('sqleditor')) {
+          eventBus.current.fireEvent(QUERY_TOOL_EVENTS.TRIGGER_SAVE_QUERY_TOOL_DATA);
+        }
+      }],
       [QUERY_TOOL_EVENTS.SAVE_FILE_DONE, fileDone],
       [QUERY_TOOL_EVENTS.QUERY_CHANGED, (isDirty)=>{
         if(isDirtyRef.current === isDirty) return;
@@ -670,15 +817,18 @@ export default function QueryToolComponent({params, pgWindow, pgAdmin, selectedN
     const selectConn = (newConnData, connected=false, obtainingConn=true)=>{
       setQtStatePartial((prevQtState)=>{
         let newConnList = [...prevQtState.connection_list];
-        /* If new, add to the list */
-        if(isNew) {
+        /* If new, add to the list if not already present */
+        if(isNew && !newConnList.some((c)=>c.sid == newConnData.sid
+          && c.did == newConnData.did
+          && c.user == newConnData.user
+          && (c.role || null) == (newConnData.role || null))) {
           newConnList.push(newConnData);
         }
         for (const connItem of newConnList) {
           if(newConnData.sid == connItem.sid
             && newConnData.did == connItem.did
             && newConnData.user == connItem.user
-            && newConnData.role == connItem.role) {
+            && (newConnData.role || null) == (connItem.role || null)) {
             connItem.is_selected = true;
           } else {
             connItem.is_selected = false;
@@ -691,12 +841,39 @@ export default function QueryToolComponent({params, pgWindow, pgAdmin, selectedN
         };
       });
     };
+    /* Put the previous selection back if the change does not go ahead */
+    const revertSelection = ()=>{
+      if(!isNew) {
+        selectConn(currSelectedConn, currConnected, false);
+      } else {
+        setQtStatePartial({
+          obtaining_conn: false,
+        });
+      }
+    };
     /* If not new, select it initially to show loading */
     if(!isNew) {
       selectConn(connectionData);
+    } else {
+      setQtStatePartial({
+        obtaining_conn: true,
+      });
     }
 
-    return new Promise((resolve, reject)=>{
+    /* Connect the server itself first, so that the Object Explorer reflects
+     * the connection if the server had been disconnected. The backend only
+     * does so when this connection uses the server's own user and role. */
+    return ensureServerConnected(api, modal, connectionData.sid, (isConnecting)=>{
+      setQtStatePartial({
+        obtaining_conn: isConnecting,
+      });
+    }, {
+      user: connectionData.user,
+      role: connectionData.role,
+    }).catch((error)=>{
+      revertSelection();
+      throw error;
+    }).then(()=>new Promise((resolve, reject)=>{
       api.post(url_for('sqleditor.update_sqleditor_connection', {
         trans_id: qtState.params.trans_id,
         sgid: connectionData.sgid,
@@ -723,6 +900,7 @@ export default function QueryToolComponent({params, pgWindow, pgAdmin, selectedN
                 bgcolor: connectionData.bgcolor,
               },
               connected: Boolean(respData.data.trans_id),
+              serverVersion: respData.data.serverVersion ?? null,
               obtaining_conn: false,
             };
           });
@@ -733,22 +911,30 @@ export default function QueryToolComponent({params, pgWindow, pgAdmin, selectedN
         })
         .catch((error)=>{
           if(error?.response?.status == 428) {
+            setQtStatePartial({
+              obtaining_conn: false,
+            });
+            const onCancel = ()=>{
+              revertSelection();
+              reject(connectionCancelledError());
+            };
             connectServerModal(modal, error.response?.data?.result, (passwordData)=>{
+              setQtStatePartial({
+                obtaining_conn: true,
+              });
               resolve(
                 updateQueryToolConnection({
                   ...connectionData,
                   ...passwordData,
                 }, isNew)
               );
-            }, ()=>{
-              /*This is intentional (SonarQube)*/
-            });
+            }, onCancel);
           } else {
-            selectConn(currSelectedConn, currConnected, false);
+            revertSelection();
             reject(error instanceof Error ? error : Error(gettext('Something went wrong')));
           }
         });
-    });
+    }));
   };
 
   const onNewConnClick = useCallback(()=>{
@@ -775,10 +961,9 @@ export default function QueryToolComponent({params, pgWindow, pgAdmin, selectedN
           };
 
           let existIdx = _.findIndex(qtState.connection_list, (conn)=>{
-            conn.role= conn.role == ''? null :conn.role;
             return(
               conn.sid == connectionData.sid  && conn.database_name == connectionData.database_name
-              && conn.user == connectionData.user && conn.role == connectionData.role
+              && conn.user == connectionData.user && (conn.role || null) == (connectionData.role || null)
             );
           });
           if(existIdx > -1) {
@@ -786,11 +971,12 @@ export default function QueryToolComponent({params, pgWindow, pgAdmin, selectedN
             return;
           }
           updateQueryToolConnection(connectionData, true)
-            .catch((err)=>{
-              reject(err instanceof Error ? err : Error(gettext('Something went wrong')));
-            }).then(()=>{
+            .then(()=>{
               resolve();
               onClose();
+            })
+            .catch((err)=>{
+              reject(err instanceof Error ? err : Error(gettext('Something went wrong')));
             });
         });
       }}
@@ -894,10 +1080,15 @@ export default function QueryToolComponent({params, pgWindow, pgAdmin, selectedN
     eventBus.current.fireEvent(QUERY_TOOL_EVENTS.FOCUS_PANEL, PANELS.QUERY);
   }, []);
 
+  const keepTabInCloseBatch = useCallback(()=>{
+    qtPanelDocker.retainTabInCloseQueue?.(qtPanelId);
+  }, [qtPanelDocker, qtPanelId]);
+
   const queryToolContextValue = React.useMemo(()=>({
     docker: docker.current,
     api: api,
     modal: modal,
+    keepTabInCloseBatch: keepTabInCloseBatch,
     params: qtState.params,
     server_cursor: qtState.server_cursor,
     preferences: qtState.preferences,
@@ -906,15 +1097,32 @@ export default function QueryToolComponent({params, pgWindow, pgAdmin, selectedN
     eol: qtState.eol,
     connection_list: qtState.connection_list,
     current_file: qtState.current_file,
-    toggleQueryTool: () => setQtStatePartial((prev)=>{
-      return {
+    toolbarOptionsRef: toolbarOptionsRef,
+    toggleQueryTool: () => {
+      let panel = qtPanelDocker?.find(qtPanelId);
+      if (!panel) {
+        console.warn('toggleQueryTool: panel not found for qtPanelId', qtPanelId);
+      } else if (panel.metaData?.toolUrl) {
+        try {
+          const toolUrl = panel.metaData.toolUrl;
+          const url = new URL(toolUrl, window.location.origin);
+          url.searchParams.set('is_query_tool', 'true');
+          panel.metaData = Object.assign({}, panel.metaData, {
+            toolUrl: url.pathname + url.search,
+          });
+          qtPanelDocker?.saveLayout();
+        } catch (e) {
+          console.warn(`Failed to update is_query_tool parameter for toolUrl "${panel?.metaData?.toolUrl}" using origin "${window.location.origin}":`, e);
+        }
+      }
+      setQtStatePartial((prev) => ({
         ...prev,
         params: {
           ...prev.params,
-          is_query_tool: true
-        }
-      };
-    }),
+          is_query_tool: true,
+        },
+      }));
+    },
     updateTitle: (title) => {
       setPanelTitle(qtPanelDocker, qtPanelId, title, qtState, isDirtyRef.current);
       setQtStatePartial((prev) => {
@@ -939,13 +1147,14 @@ export default function QueryToolComponent({params, pgWindow, pgAdmin, selectedN
     updateServerCursor: (state) => {
       setQtStatePartial(state);
     },
-  }), [qtState.params, qtState.preferences, containerRef.current, qtState.editor_disabled, qtState.eol,  qtState.current_file, qtState.server_cursor, docker.current]);
+  }), [qtState.params, qtState.preferences, containerRef.current, qtState.editor_disabled, qtState.eol,  qtState.current_file, qtState.server_cursor, docker.current, keepTabInCloseBatch]);
 
 
   const queryToolConnContextValue = React.useMemo(()=>({
     connected: qtState.connected,
     obtainingConn: qtState.obtaining_conn,
     connectionStatus: qtState.connection_status,
+    serverVersion: qtState.serverVersion,
   }), [qtState]);
 
   /* Push only those things in context which do not change frequently */
@@ -969,7 +1178,13 @@ export default function QueryToolComponent({params, pgWindow, pgAdmin, selectedN
               connectionStatus={qtState.connection_status}
               connectionStatusMsg={qtState.connection_status_msg}
               connectionList={qtState.connection_list}
-              onConnectionChange={(connectionData)=>updateQueryToolConnection(connectionData)}
+              onConnectionChange={(connectionData)=>{
+                updateQueryToolConnection(connectionData).catch((err)=>{
+                  if(!err?.cancelled) {
+                    pgAdmin.Browser.notifier.error(err?.message || gettext('Something went wrong'));
+                  }
+                });
+              }}
               onNewConnClick={onNewConnClick}
               onNewQueryToolClick={onNewQueryToolClick}
               onResetLayout={onResetLayout}
@@ -989,6 +1204,7 @@ export default function QueryToolComponent({params, pgWindow, pgAdmin, selectedN
               layoutId="SQLEditor/Layout"
               savedLayout={params.layout}
               resetToTabPanel={PANELS.MESSAGES}
+              allowAddPanel
             />
             <StatusBar eol={qtState.eol} handleEndOfLineChange={handleEndOfLineChange}/>
           </Box>
@@ -1009,12 +1225,14 @@ QueryToolComponent.propTypes = {
     bgcolor: PropTypes.string,
     fgcolor: PropTypes.string,
     is_query_tool: PropTypes.oneOfType([PropTypes.bool, PropTypes.string]).isRequired,
+    restore: PropTypes.oneOfType([PropTypes.bool, PropTypes.string]),
     server_cursor: PropTypes.oneOfType([PropTypes.bool, PropTypes.string]),
     user: PropTypes.string,
     role: PropTypes.string,
     server_name: PropTypes.string,
     database_name: PropTypes.string,
     layout: PropTypes.string,
+    llm_enabled: PropTypes.bool,
     fileName: PropTypes.string,
     storage: PropTypes.string,
   }),

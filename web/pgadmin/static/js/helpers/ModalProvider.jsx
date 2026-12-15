@@ -18,6 +18,8 @@ import CustomPropTypes from '../custom_prop_types';
 import PropTypes from 'prop-types';
 import gettext from 'sources/gettext';
 import HTMLReactParser from 'html-react-parser';
+import DOMPurify from 'dompurify';
+import { SafeMessage } from '../components/SafeMessage';
 import CheckRoundedIcon from '@mui/icons-material/CheckRounded';
 import { Rnd } from 'react-rnd';
 import { ExpandDialogIcon, MinimizeDialogIcon, DisconnectedIcon } from '../components/ExternalIcon';
@@ -47,20 +49,15 @@ export function useModal() {
   return React.useContext(ModalContext);
 }
 
-function AlertContent({ text, confirm, okLabel = gettext('OK'), cancelLabel = gettext('Cancel'), onOkClick, onCancelClick, okIcon = 'default'}) {
+export function AlertContent({ text, confirm, okLabel = gettext('OK'), cancelLabel = gettext('Cancel'), onOkClick, onCancelClick, okIcon = 'default', plainText = false}) {
+  const body = (typeof text === 'string')
+    ? (plainText
+      ? <SafeMessage text={text} />
+      : HTMLReactParser(DOMPurify.sanitize(text)))
+    : text;
   return (
-    <StyledBox
-      sx={{
-        display: 'flex',
-        flexDirection: 'column',
-        height: '100%'
-      }}>
-      <Box
-        sx={{
-          flexGrow: '1',
-          p: 2,
-          whiteSpace: 'pre-line'
-        }}>{typeof (text) == 'string' ? HTMLReactParser(text) : text}</Box>
+    <StyledBox display="flex" flexDirection="column" height="100%">
+      <Box flexGrow="1" p={2} whiteSpace='pre-line'>{body}</Box>
       <Box className='Alert-footer'>
         {confirm &&
           <DefaultButton startIcon={<CloseIcon />} onClick={onCancelClick}>{cancelLabel}</DefaultButton>
@@ -71,16 +68,18 @@ function AlertContent({ text, confirm, okLabel = gettext('OK'), cancelLabel = ge
   );
 }
 AlertContent.propTypes = {
-  text: PropTypes.string,
+  text: PropTypes.node,
   confirm: PropTypes.bool,
   onOkClick: PropTypes.func,
   onCancelClick: PropTypes.func,
   okLabel: PropTypes.string,
   cancelLabel: PropTypes.string,
-  okIcon : PropTypes.string
+  okIcon : PropTypes.string,
+  plainText: PropTypes.bool,
 };
 
-function alert(title, text, onOkClick, okLabel = gettext('OK')) {
+function alert(title, text, onOkClick, okLabel = gettext('OK'), options = {}) {
+  const {plainText = false} = options;
   // bind the modal provider before calling
   this.showModal(title, (closeModal) => {
     const onOkClickClose = () => {
@@ -88,7 +87,7 @@ function alert(title, text, onOkClick, okLabel = gettext('OK')) {
       closeModal();
     };
     return (
-      <AlertContent text={text} onOkClick={onOkClickClose} okLabel={okLabel} />
+      <AlertContent text={text} onOkClick={onOkClickClose} okLabel={okLabel} plainText={plainText} />
     );
   });
 }
@@ -115,18 +114,9 @@ function confirmDelete(title, text, onDeleteClick, onCancelClick, deleteLabel = 
         closeModal();
       };
       return (
-        <StyledBox
-          sx={{
-            display: 'flex',
-            flexDirection: 'column',
-            height: '100%'
-          }}>
-          <Box
-            sx={{
-              flexGrow: '1',
-              p: 2
-            }}>
-            {typeof (text) == 'string' ? HTMLReactParser(text) : text}
+        <StyledBox display="flex" flexDirection="column" height="100%">
+          <Box flexGrow="1" p={2}>
+            {typeof (text) == 'string' ? HTMLReactParser(DOMPurify.sanitize(text)) : text}
           </Box>
           <Box className='Alert-footer'>
             <DefaultButton className='Alert-margin' startIcon={<CloseIcon />} onClick={() => handleOkClose(onCancelClick)} autoFocus>{cancelLabel}</DefaultButton>
@@ -139,8 +129,63 @@ function confirmDelete(title, text, onDeleteClick, onCancelClick, deleteLabel = 
   );
 }
 
+// Tools such as the Query Tool run in same-origin iframes, and when one of
+// them calls focus() (e.g. a restored Query Tool loading in the background)
+// keyboard focus moves into the iframe. The browser fires no focusin event in
+// this document when that happens, so MUI's focus trap never notices and an
+// open modal (e.g. the master password prompt) silently loses focus, with
+// keystrokes going to the tool behind it. Whilst a modal is open, take focus
+// back whenever it lands in an iframe outside the dialog. #9784
+export function useKeepFocusInModal(isModalOpen) {
+  React.useEffect(()=>{
+    if(!isModalOpen) {
+      return;
+    }
+    const isOutsideIframe = (el)=>(
+      el?.tagName === 'IFRAME' && !el.closest('.MuiDialog-root')
+    );
+    let lastFocused = isOutsideIframe(document.activeElement) ?
+      null : document.activeElement;
+    let timer = null;
+
+    const onFocusIn = (e)=>{
+      if(!isOutsideIframe(e.target)) {
+        lastFocused = e.target;
+      }
+    };
+    const onWindowBlur = ()=>{
+      clearTimeout(timer);
+      timer = setTimeout(()=>{
+        if(!isOutsideIframe(document.activeElement)) {
+          return;
+        }
+        if(lastFocused?.isConnected && lastFocused !== document.body) {
+          lastFocused.focus();
+        }
+        // Fall back to the top-most dialog, which MUI makes focusable, if
+        // there was nothing to return to or it can no longer take focus
+        // (e.g. it has since been disabled).
+        if(isOutsideIframe(document.activeElement)) {
+          const dialogs = document.querySelectorAll(
+            '.MuiDialog-root [role="dialog"]');
+          dialogs[dialogs.length - 1]?.focus();
+        }
+      }, 0);
+    };
+
+    document.addEventListener('focusin', onFocusIn);
+    window.addEventListener('blur', onWindowBlur);
+    return ()=>{
+      clearTimeout(timer);
+      document.removeEventListener('focusin', onFocusIn);
+      window.removeEventListener('blur', onWindowBlur);
+    };
+  }, [isModalOpen]);
+}
+
 export default function ModalProvider({ children }) {
   const [modals, setModals] = React.useState([]);
+  useKeepFocusInModal(modals.length > 0);
   const showModal = (title, content, modalOptions) => {
     let id = getEpoch().toString() + crypto.getRandomValues(new Uint8Array(4));
     if(modalOptions?.id){
@@ -321,9 +366,11 @@ function ModalContainer({ id, title, content, dialogHeight, dialogWidth, onClose
     }
   };
   const [isFullScreen, setIsFullScreen] = useState(fullScreen);
+  const dialogRef = useRef(null);
 
   return (
     <StyleDialog
+      ref={dialogRef}
       open={true}
       onClose={closeModal}
       PaperComponent={PaperComponent}
@@ -335,6 +382,14 @@ function ModalContainer({ id, title, content, dialogHeight, dialogWidth, onClose
       fullScreen={isFullScreen}
       fullWidth={isFullWidth}
       disablePortal
+      // The dialog is rendered in place (disablePortal), so it sits inside
+      // the application root rather than directly under <body>. MUI's modal
+      // manager sets aria-hidden on the children of its container, which
+      // defaults to <body>, so it would hide the application root and the
+      // dialog along with it, whilst focus is inside the dialog. Use the
+      // dialog's own parent as the container so that only its siblings, the
+      // background content, are hidden.
+      container={() => dialogRef.current?.parentElement}
       {...props}
     >
       { showTitle &&

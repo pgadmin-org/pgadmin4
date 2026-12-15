@@ -5,9 +5,12 @@
 CREATE UNIQUE INDEX IF NOT EXISTS "Idx3_$%{}[]()&*^!@""'`\/#"
     ON public.test_table_for_indexes USING btree
     (id ASC NULLS LAST, lower(name) COLLATE pg_catalog."POSIX" text_pattern_ops ASC NULLS LAST)
-    WITH (fillfactor=10)
-    TABLESPACE pg_default
+    INCLUDE(name, id)
+    WITH (fillfactor='10')
+
     WHERE id < 100;
 
+ALTER INDEX public."Idx3_$%{}[]()&*^!@""'`\/#"
+    ALTER COLUMN 2 SET STATISTICS 1000;
 COMMENT ON INDEX public."Idx3_$%{}[]()&*^!@""'`\/#"
     IS 'Test Comment';

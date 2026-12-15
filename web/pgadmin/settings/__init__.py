@@ -24,6 +24,7 @@ from pgadmin.model import db, Setting, ApplicationState
 from pgadmin.utils.constants import MIMETYPE_APP_JS
 from .utils import get_dialog_type, get_file_type_setting
 from cryptography.fernet import Fernet
+import base64
 import hashlib
 
 MODULE_NAME = 'settings'
@@ -97,7 +98,12 @@ def get_workspace_layout():
 
 
 def get_layout():
-    layout = {'Browser/Layout': get_setting('Browser/Layout', default='')}
+    layout = {
+        'Browser/Layout': get_setting('Browser/Layout', default=''),
+        # Persist Object Explorer sidebar visibility across refresh/navigation
+        'Browser/ObjectExplorerVisible': get_setting(
+            'Browser/ObjectExplorerVisible', default='true'),
+    }
     layout = {**layout, **get_workspace_layout()}
     return layout
 
@@ -160,12 +166,20 @@ def reset_layout():
                 .filter(Setting.user_id == current_user.id) \
                 .filter((Setting.setting == request.params['setting'])) \
                 .delete()
+            # Resetting Browser layout restores Object Explorer visibility.
+            if request.params['setting'] == 'Browser/Layout':
+                db.session.query(Setting) \
+                    .filter(Setting.user_id == current_user.id) \
+                    .filter(Setting.setting ==
+                            'Browser/ObjectExplorerVisible') \
+                    .delete()
         else:
             db.session.query(Setting) \
                 .filter(Setting.user_id == current_user.id)\
                 .filter((Setting.setting == 'Browser/Layout') |
                         (Setting.setting == 'SQLEditor/Layout') |
-                        (Setting.setting == 'Debugger/Layout'))\
+                        (Setting.setting == 'Debugger/Layout') |
+                        (Setting.setting == 'Browser/ObjectExplorerVisible'))\
                 .delete()
 
         db.session.commit()
@@ -281,6 +295,25 @@ def get_file_format_setting():
                               info=get_file_type_setting(list(data.values())))
 
 
+def get_application_state_fernet():
+    """
+    Return the Fernet instance used to encrypt the stored application state.
+
+    SECRET_KEY is normally auto-generated as a valid Fernet key, but
+    installations that set SECRET_KEY in their configuration before it moved
+    into the configuration database have that arbitrary string stored
+    verbatim, which Fernet rejects. In that case, derive a valid key from it;
+    no state can have been stored with such a key, so nothing existing
+    becomes unreadable.
+    """
+    secret = current_app.config['SECRET_KEY']
+    key = secret.encode() if isinstance(secret, str) else secret
+    try:
+        return Fernet(key)
+    except ValueError:
+        return Fernet(base64.urlsafe_b64encode(hashlib.sha256(key).digest()))
+
+
 @blueprint.route(
     '/save_application_state',
     methods=["POST"], endpoint='save_application_state'
@@ -293,13 +326,13 @@ def save_application_state():
     """
     data = json.loads(request.data)
     trans_id = data['trans_id']
-    fernet = Fernet(current_app.config['SECRET_KEY'].encode())
+    fernet = get_application_state_fernet()
     tool_data = fernet.encrypt(json.dumps(data['tool_data']).encode())
     connection_info = data['connection_info'] \
         if 'connection_info' in data else None
     if (connection_info and 'open_file_name' in connection_info and
             connection_info['open_file_name']):
-        file_path = get_complete_file_path(connection_info['open_file_name'])
+        file_path = _get_open_file_path(connection_info['open_file_name'])
         connection_info['last_saved_file_hash'] = (
             get_last_saved_file_hash(file_path, trans_id))
 
@@ -321,6 +354,17 @@ def save_application_state():
         })
 
 
+def _get_open_file_path(open_file_name):
+    """
+    Resolve the file a tool has open, treating one outside the user's
+    storage directory as though it had been deleted.
+    """
+    try:
+        return get_complete_file_path(open_file_name)
+    except PermissionError:
+        return None
+
+
 def get_last_saved_file_hash(file_path, trans_id):
     result = db.session \
         .query(ApplicationState) \
@@ -336,7 +380,7 @@ def get_last_saved_file_hash(file_path, trans_id):
             file_hash_update_require = not connection_info['is_editor_dirty']
             last_saved_file_hash = connection_info['last_saved_file_hash']
 
-    if file_hash_update_require:
+    if file_hash_update_require and file_path:
         last_saved_file_hash = compute_md5_hash_file(file_path)
 
     return last_saved_file_hash
@@ -350,7 +394,7 @@ def get_application_state():
     """
     Returns application state if any stored.
     """
-    fernet = Fernet(current_app.config['SECRET_KEY'].encode())
+    fernet = get_application_state_fernet()
     result = db.session \
         .query(ApplicationState) \
         .filter(ApplicationState.uid == current_user.id) \
@@ -361,7 +405,7 @@ def get_application_state():
         connection_info = row.connection_info
         if (connection_info and 'open_file_name' in connection_info and
                 connection_info['open_file_name']):
-            file_path = get_complete_file_path(
+            file_path = _get_open_file_path(
                 connection_info['open_file_name'])
             file_deleted = False if file_path else True
             connection_info['file_deleted'] = file_deleted
@@ -391,7 +435,7 @@ def get_application_state():
     methods=["GET"], endpoint='get_tool_data')
 @pga_login_required
 def get_tool_data(trans_id):
-    fernet = Fernet(current_app.config['SECRET_KEY'].encode())
+    fernet = get_application_state_fernet()
     result = db.session \
         .query(ApplicationState) \
         .filter(ApplicationState.uid == current_user.id,
@@ -405,7 +449,7 @@ def get_tool_data(trans_id):
         if (connection_info and 'open_file_name' in connection_info and
                 connection_info['open_file_name']):
             file_path = (
-                get_complete_file_path(connection_info['open_file_name']))
+                _get_open_file_path(connection_info['open_file_name']))
             file_deleted = False if file_path else True
             connection_info['file_deleted'] = file_deleted
 

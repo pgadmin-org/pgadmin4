@@ -36,6 +36,9 @@ Click the *Next* button to continue, or the *X* button to close the wizard.
 
 * Select the Server Groups/ Servers to be imported/exported.
 
+* Use the *Select all* checkbox above the tree to select or deselect all of the
+  Server Groups/Servers at once.
+
 Click the *Next* button to continue, or the *X* button to close the wizard.
 
 .. image:: images/import_export_servers_step3.png
@@ -132,9 +135,31 @@ The JSON file format used when importing or exporting servers is quite
 straightforward and simply contains a list of servers, with a number of
 attributes. The following attributes are required to be present in every server
 definition: Name, Group, Port, Username, SSLMode, MaintenanceDB and one of Host,
-HostAddr or Service.
+HostAddr or Service. A shared server may supply SharedUsername in place of
+Username, in which case the shared username is also used as the username of the
+imported server.
 
 Password fields cannot be imported or exported.
+
+In desktop mode, ``PasswordExecCommand`` is the shell command to run, as shown
+in the example below. In server mode it must instead be the name of a command
+defined in the ``SERVER_PASSEXEC_COMMANDS`` setting (see :ref:`config_py`), and
+the same name is written when servers are exported. A server whose
+``PasswordExecCommand`` is not the name of a configured command is still
+imported, but without a password exec command, and a warning naming the server
+is printed. ``PasswordExecExpiration`` is imported only together with a valid
+command name.
+
+``AuthMethod`` is the server authentication method: ``password``,
+``oauth_direct``, ``oauth_exchange`` or ``entra``. A file without ``AuthMethod`` is
+imported as ``password``, so files exported by earlier versions keep working.
+An unknown value is an error and nothing is imported. Kerberos cannot be
+combined with a token method: ``KerberosAuthentication`` must not be true for a
+server whose ``AuthMethod`` is not ``password``, and such a file is also
+refused. A server whose ``AuthMethod`` is a token method must have
+``"sslmode": "verify-full"`` in its ``ConnectionParameters`` and a TCP
+``Host``, not a Unix-domain socket, or the file is refused. Whether the importing user may use ``entra`` is checked when they
+connect.
 
 The following example shows both a minimally defined and a fully defined server:
 
@@ -178,6 +203,7 @@ The following example shows both a minimally defined and a fully defined server:
                 "TunnelKeepAlive": 30,
                 "PasswordExecCommand": "echo 'test'",
                 "PasswordExecExpiration": 100,
+                "AuthMethod": "password",
                 "KerberosAuthentication": true,
                 "ConnectionParameters": {
                     "sslmode": "prefer",

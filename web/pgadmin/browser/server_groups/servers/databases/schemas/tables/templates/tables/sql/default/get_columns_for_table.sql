@@ -13,7 +13,7 @@ LEFT OUTER JOIN
     pg_catalog.pg_attrdef def ON adrelid=a.attrelid AND adnum=a.attnum
 WHERE
 {% if tid %}
-    c.oid = {{tid}}::OID
+    c.oid = {{ tid|qtLiteral(conn) }}::OID
 {% else %}
     c.relname = {{tname|qtLiteral(conn)}}
 {% endif %}

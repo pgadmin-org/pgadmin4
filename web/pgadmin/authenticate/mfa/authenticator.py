@@ -16,8 +16,6 @@ from typing import Union
 from flask import url_for, session, flash
 from flask_babel import gettext as _
 from flask_login import current_user
-import pyotp
-import qrcode
 
 import config
 from pgadmin.model import UserMFA
@@ -27,9 +25,17 @@ from .utils import ValidationException, fetch_auth_option, mfa_add
 from pgadmin.utils.constants import MessageType
 
 
+# pyotp and qrcode are imported by the methods that use them, not here.
+# This module is loaded at start in server mode whenever MFA is enabled,
+# which it is by default, but they cost about 20ms and are only needed
+# when a user registers or validates an authenticator code.
+
 _TOTP_AUTH_METHOD = "authenticator"
 _TOTP_AUTHENTICATOR = _("Authenticator App")
 _OTP_PLACEHOLDER = _("Enter code")
+# Accept codes from one 30-second step either side of the current one, to
+# allow for a small difference between the server and authenticator clocks.
+_TOTP_VALID_WINDOW = 1
 
 
 class TOTPAuthenticator(BaseMFAuth):
@@ -40,7 +46,7 @@ class TOTPAuthenticator(BaseMFAuth):
     """
 
     @classmethod
-    def __create_topt_for_currentuser(cls) -> pyotp.TOTP:
+    def __create_topt_for_currentuser(cls) -> 'pyotp.TOTP':
         """
         Create the TOPT object using the secret stored for the current user in
         the configuration database.
@@ -55,6 +61,8 @@ class TOTPAuthenticator(BaseMFAuth):
         Returns:
             pyotp.TOTP: TOTP object for the current user (if registered)
         """
+        import pyotp  # Deferred: see the note above _TOTP_AUTH_METHOD.
+
         options, found = fetch_auth_option(_TOTP_AUTH_METHOD)
 
         if found is False:
@@ -111,7 +119,7 @@ class TOTPAuthenticator(BaseMFAuth):
         code = kwargs.get('code', None)
         totp = TOTPAuthenticator.__create_topt_for_currentuser()
 
-        if totp.verify(code) is False:
+        if totp.verify(code, valid_window=_TOTP_VALID_WINDOW) is False:
             raise ValidationException("Invalid Code")
 
     def validation_view(self) -> dict:
@@ -139,6 +147,8 @@ class TOTPAuthenticator(BaseMFAuth):
         Returns:
             str: Registration view with QRcode for TOTP based applications
         """
+        import pyotp  # Deferred: see the note above _TOTP_AUTH_METHOD.
+        import qrcode  # Deferred: see the note above _TOTP_AUTH_METHOD.
 
         option = session.pop('mfa_authenticator_opt', None)
         if option is None:
@@ -188,10 +198,13 @@ class TOTPAuthenticator(BaseMFAuth):
         if 'VALIDATE' not in form_data:
             return self._registration_view()
 
+        import pyotp  # Deferred: see the note above _TOTP_AUTH_METHOD.
+
         code = form_data.get('code', None)
         authenticator_opt = session.get('mfa_authenticator_opt', None)
         if authenticator_opt is None or \
-                pyotp.TOTP(authenticator_opt).verify(code) is False:
+                pyotp.TOTP(authenticator_opt).verify(
+                    code, valid_window=_TOTP_VALID_WINDOW) is False:
             flash(_("Failed to validate the code"), MessageType.ERROR)
             return self._registration_view()
 

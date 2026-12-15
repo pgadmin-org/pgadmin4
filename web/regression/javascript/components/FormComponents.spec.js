@@ -13,7 +13,7 @@ import { withTheme } from '../fake_theme';
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 
 
-import {FormInputText, FormInputFileSelect, FormInputSQL,
+import {FormInput, FormInputText, FormInputFileSelect, FormInputSQL, InputSQL,
   FormInputSwitch, FormInputCheckbox, FormInputToggle, FormInputSelect,
   FormInputColor,
   FormFooterMessage,
@@ -95,6 +95,39 @@ describe('FormComponents', ()=>{
     it('accessibility', ()=>{
       onAccessibility();
     });
+
+    it.each([
+      [true, '  my col  ', 'my col', ['  my col  ', 'my col']],
+      [true, 'my col', 'my col', ['my col']],
+      [false, '  my col  ', '  my col  ', ['  my col  ']],
+    ])('trimOnBlur=%s, typed %p, blurred to %p',
+      (trimOnBlur, typed, expected, expectedCalls)=>{
+        const onChange = jest.fn();
+        ctrlRerender({
+          value: '',
+          onChange: onChange,
+          controlProps: {trimOnBlur: trimOnBlur},
+        });
+        const input = screen.getByTestId('input-text');
+        fireEvent.change(input, {target: {value: typed}});
+        fireEvent.blur(input);
+        expect(input.value).toBe(expected);
+        expect(onChange.mock.calls.map((c)=>c[0])).toEqual(expectedCalls);
+      });
+
+    it('trimOnBlur does not trim a value the user has not edited', ()=>{
+      const onChange = jest.fn();
+      ctrlRerender({
+        value: ' existing ',
+        onChange: onChange,
+        controlProps: {trimOnBlur: true},
+      });
+      const input = screen.getByTestId('input-text');
+      fireEvent.focus(input);
+      fireEvent.blur(input);
+      expect(input.value).toBe(' existing ');
+      expect(onChange).not.toHaveBeenCalled();
+    });
   });
 
   describe('FormInputFileSelect', ()=>{
@@ -169,6 +202,19 @@ describe('FormComponents', ()=>{
       expect(onChange).toHaveBeenCalledWith('selected/file');
     });
 
+    it('file select passes the dialog purpose', ()=>{
+      ctrlRerender({
+        controlProps: {
+          dialogType: 'create_file', dialogPurpose: 'backup', supportedTypes: ['*'],
+        },
+      });
+      fireEvent.click(screen.getByRole('button'));
+      expect(showFileManager.showFileManager).toHaveBeenLastCalledWith(
+        expect.objectContaining({dialog_type: 'create_file', purpose: 'backup'}),
+        expect.any(Function),
+      );
+    });
+
     it('accessibility', ()=>{
       onAccessibility();
     });
@@ -196,6 +242,121 @@ describe('FormComponents', ()=>{
       expect(screen.getByLabelText('First')).toBeInTheDocument();
       expect(screen.getByText('thevalue')).toBeInTheDocument();
       expect(screen.getByText('some help message')).toBeInTheDocument();
+    });
+  });
+
+  describe('InputSQL with a lagging value', ()=>{
+    let ThemedInputSQL = withTheme(InputSQL), ctrl, editor, onChange;
+    const renderSQL = (value)=>{
+      const elem = (
+        <ThemedInputSQL
+          value={value}
+          onChange={onChange}
+          inputRef={(obj)=>{editor = obj;}}
+        />
+      );
+      if(ctrl) {
+        ctrl.rerender(elem);
+      } else {
+        ctrl = render(elem);
+      }
+    };
+    const typeAt = (pos, text)=>{
+      act(()=>{
+        editor.dispatch({
+          changes: {from: pos, insert: text},
+          selection: {anchor: pos + text.length},
+          userEvent: 'input.type',
+        });
+      });
+    };
+    const deleteBefore = (pos)=>{
+      act(()=>{
+        editor.dispatch({
+          changes: {from: pos - 1, to: pos},
+          selection: {anchor: pos - 1},
+          userEvent: 'delete.backward',
+        });
+      });
+    };
+
+    beforeEach(()=>{
+      ctrl = null;
+      // The parent passes the value back later, by calling renderSQL.
+      onChange = jest.fn();
+      renderSQL('BEGIN END;');
+      // Ignore the change the editor reports when it loads the first value.
+      onChange.mockClear();
+    });
+
+    it('keeps the cursor when an older value is passed back', ()=>{
+      // Two keys pressed together: the editor reports both changes before
+      // the parent has passed either of them back.
+      typeAt(6, 'x');
+      typeAt(7, 'y');
+      expect(editor.getValue()).toBe('BEGIN xyEND;');
+
+      // The parent passes back the value from the first key, then the second.
+      renderSQL('BEGIN xEND;');
+      expect(editor.getValue()).toBe('BEGIN xyEND;');
+      expect(editor.state.selection.main.head).toBe(8);
+
+      renderSQL('BEGIN xyEND;');
+      expect(editor.getValue()).toBe('BEGIN xyEND;');
+      expect(editor.state.selection.main.head).toBe(8);
+    });
+
+    it('keeps the cursor when an edit and its undo are passed back', ()=>{
+      // Type, delete and retype a key before the parent passes any of the
+      // values back, so the editor reports the same text twice.
+      typeAt(6, 'x');
+      deleteBefore(7);
+      typeAt(6, 'x');
+      expect(editor.getValue()).toBe('BEGIN xEND;');
+      expect(onChange).toHaveBeenCalledTimes(3);
+
+      // The parent passes back each value in turn.
+      for (const passedBack of ['BEGIN xEND;', 'BEGIN END;', 'BEGIN xEND;']) {
+        renderSQL(passedBack);
+        expect(editor.getValue()).toBe('BEGIN xEND;');
+        expect(editor.state.selection.main.head).toBe(7);
+      }
+      expect(onChange).toHaveBeenCalledTimes(3);
+    });
+
+    it('keeps the editor content when values are skipped', ()=>{
+      typeAt(6, 'x');
+      deleteBefore(7);
+      typeAt(6, 'x');
+
+      // The parent handles all three changes in one render, so only the
+      // final value comes back.
+      renderSQL('BEGIN xEND;');
+      expect(editor.getValue()).toBe('BEGIN xEND;');
+      expect(editor.state.selection.main.head).toBe(7);
+
+      // A later edit still comes back cleanly.
+      typeAt(7, 'y');
+      renderSQL('BEGIN xyEND;');
+      expect(editor.getValue()).toBe('BEGIN xyEND;');
+      expect(editor.state.selection.main.head).toBe(8);
+      expect(onChange).toHaveBeenCalledTimes(4);
+
+      // And a value the editor did not produce is still applied.
+      renderSQL('SELECT 1;');
+      expect(editor.getValue()).toBe('SELECT 1;');
+    });
+
+    it('applies a value the editor did not produce', ()=>{
+      typeAt(6, 'x');
+      renderSQL('BEGIN xEND;');
+
+      renderSQL('SELECT 1;');
+      expect(editor.getValue()).toBe('SELECT 1;');
+
+      // Once replaced, earlier editor values are no longer treated as stale.
+      renderSQL('BEGIN xEND;');
+      expect(editor.getValue()).toBe('BEGIN xEND;');
     });
   });
 
@@ -482,6 +643,23 @@ describe('FormComponents', ()=>{
       await waitFor(()=>expect(screen.getByText('PrOp3')).toBeInTheDocument(), {timeout: 500});
     });
 
+    it('clears a load error once a reload succeeds', async ()=>{
+      ctrlRerender({
+        options: ()=>Promise.reject(new Error('load failed')),
+        optionsReloadBasis: 'a',
+        value: 3,
+      });
+      await waitFor(()=>expect(screen.getByText('load failed')).toBeInTheDocument(), {timeout: 500});
+
+      ctrlRerender({
+        options: ()=>Promise.resolve([{label: 'PrOp3', value: 3}]),
+        optionsReloadBasis: 'b',
+        value: 3,
+      });
+      await waitFor(()=>expect(screen.getByText('PrOp3')).toBeInTheDocument(), {timeout: 500});
+      expect(screen.queryByText('load failed')).not.toBeInTheDocument();
+    });
+
     it('accessibility', ()=>{
       const input = ctrl.container.querySelectorAll('input')[1];
       expect(input.getAttribute('id')).toBe('inpCid');
@@ -596,5 +774,174 @@ describe('FormComponents', ()=>{
       });
       expect(ctrl.container).toBeEmptyDOMElement();
     });
+  });
+
+  describe('XSS sanitization', ()=>{
+    let ThemedFormFooterMessage = withTheme(FormFooterMessage);
+    let ThemedFormInput = withTheme(FormInput);
+
+    it('NotifierMessage strips iframe srcdoc payload', ()=>{
+      const xss = '<iframe srcdoc="&lt;script&gt;window.__xss=true&lt;/script&gt;">';
+      const ctrl = render(
+        <ThemedFormFooterMessage
+          type={MESSAGE_TYPE.ERROR}
+          message={'Failed to connect:\n' + xss}
+          closable={false}
+        />);
+      expect(ctrl.container.querySelector('iframe')).toBeNull();
+      expect(ctrl.container.querySelector('script')).toBeNull();
+    });
+
+    it('FormInput strips script tag in errorMessage', ()=>{
+      const xss = '<script>window.__xss=true</script>Bad input';
+      const ctrl = render(
+        <ThemedFormInput label="Field" errorMessage={xss}>
+          <input />
+        </ThemedFormInput>);
+      expect(ctrl.container.querySelector('script')).toBeNull();
+    });
+
+    it('opens help message links in a new window', ()=>{
+      const ctrl = render(
+        <ThemedFormInput label="Field"
+          helpMessage={'See <a href="https://example.com/docs">the docs</a>.'}>
+          <input />
+        </ThemedFormInput>);
+      const link = ctrl.container.querySelector('a');
+      expect(link.getAttribute('href')).toBe('https://example.com/docs');
+      expect(link.getAttribute('target')).toBe('_blank');
+      expect(link.getAttribute('rel')).toBe('noopener noreferrer');
+    });
+
+    it('still strips unsafe links from help messages', ()=>{
+      const ctrl = render(
+        <ThemedFormInput label="Field"
+          helpMessage={'<a href="javascript:window.__xss=true">bad</a>'}>
+          <input />
+        </ThemedFormInput>);
+      const link = ctrl.container.querySelector('a');
+      expect(link.getAttribute('href')).toBeNull();
+      expect(link.getAttribute('target')).toBeNull();
+    });
+
+    it('preserves safe HTML formatting', ()=>{
+      const ctrl = render(
+        <ThemedFormFooterMessage
+          type={MESSAGE_TYPE.INFO}
+          message={'Connected to <b>prod</b><br/>OK'}
+          closable={false}
+        />);
+      expect(ctrl.container.querySelector('b')).not.toBeNull();
+      expect(ctrl.container.querySelector('br')).not.toBeNull();
+    });
+
+    it('NotifierMessage in plainText mode renders raw text, no HTML parsing', ()=>{
+      const ctrl = render(
+        <ThemedFormFooterMessage
+          type={MESSAGE_TYPE.ERROR}
+          message={'oops: <b>bold</b><br/>line two'}
+          plainText={true}
+          closable={false}
+        />);
+      // Even <b> and <br> tags must NOT be interpreted as DOM.
+      expect(ctrl.container.querySelector('b')).toBeNull();
+      expect(ctrl.container.querySelector('br')).toBeNull();
+      // The raw characters appear in the text content instead.
+      expect(ctrl.container.textContent)
+        .toContain('oops: <b>bold</b><br/>line two');
+    });
+
+    it('NotifierMessage in plainText mode strips iframe payload', ()=>{
+      const xss = '<iframe srcdoc="&lt;script&gt;alert(1)&lt;/script&gt;">';
+      const ctrl = render(
+        <ThemedFormFooterMessage
+          type={MESSAGE_TYPE.ERROR}
+          message={'Failed to connect:\n' + xss}
+          plainText={true}
+          closable={false}
+        />);
+      expect(ctrl.container.querySelector('iframe')).toBeNull();
+      expect(ctrl.container.querySelector('script')).toBeNull();
+    });
+
+    it('FormInput errorMessage is rendered as plain text', ()=>{
+      // The errorMessage prop is always treated as a validation / driver
+      // error string. Even safe-looking HTML must render literally.
+      const ctrl = render(
+        <ThemedFormInput label="Field" errorMessage={'bad: <b>field</b>'}>
+          <input />
+        </ThemedFormInput>);
+      expect(ctrl.container.querySelector('b')).toBeNull();
+      expect(ctrl.container.textContent).toContain('bad: <b>field</b>');
+    });
+
+    // Exercise common XSS vectors beyond the iframe srcdoc payload cited
+    // in the original report. DOMPurify's default config (used by the
+    // HTML-mode NotifierMessage / AlertContent renderers) should
+    // neutralise all of them — these tests pin that behavior so a
+    // future config tweak (ADD_TAGS, FORBID_* relaxation, etc.) can't
+    // silently re-open the class of bug.
+    const VECTORS = [
+      ['svg onload', '<svg/onload=alert(1)>'],
+      ['img onerror', '<img src=x onerror=alert(1)>'],
+      ['body onload', '<body onload=alert(1)>'],
+      ['math href javascript',
+        '<math href="javascript:alert(1)"><mtext>x</mtext></math>'],
+      ['anchor javascript URI',
+        '<a href="javascript:alert(1)">click</a>'],
+      ['form action javascript',
+        '<form action="javascript:alert(1)"><input></form>'],
+      ['object data javascript',
+        '<object data="javascript:alert(1)"></object>'],
+      ['embed src javascript', '<embed src="javascript:alert(1)">'],
+      ['style expression',
+        '<div style="background:url(javascript:alert(1))">x</div>'],
+      ['data URI in iframe src',
+        '<iframe src="data:text/html,<script>alert(1)</script>"></iframe>'],
+      ['marquee onstart', '<marquee onstart=alert(1)>x</marquee>'],
+      ['details ontoggle', '<details ontoggle=alert(1) open>x</details>'],
+      ['template script',
+        '<template><script>alert(1)</script></template>'],
+      ['xss in noscript',
+        '<noscript><script>alert(1)</script></noscript>'],
+    ];
+
+    for (const [name, payload] of VECTORS) {
+      it(`NotifierMessage neutralises XSS vector: ${name}`, ()=>{
+        window.__xss = undefined;
+        const ctrl = render(
+          <ThemedFormFooterMessage
+            type={MESSAGE_TYPE.ERROR}
+            message={payload}
+            closable={false}
+          />);
+        // No script element should reach the DOM.
+        expect(ctrl.container.querySelector('script')).toBeNull();
+        // No iframe or embed escape.
+        expect(ctrl.container.querySelector('iframe')).toBeNull();
+        expect(ctrl.container.querySelector('embed')).toBeNull();
+        // Inline event handlers stripped — verify nothing fires by
+        // re-checking the global sentinel.
+        expect(window.__xss).toBeUndefined();
+        // No element should keep a javascript: / data: URL in
+        // href / src / action.
+        ctrl.container.querySelectorAll('[href], [src], [action]')
+          .forEach((el) => {
+            for (const attr of ['href', 'src', 'action']) {
+              const v = el.getAttribute(attr);
+              if (v) {
+                expect(v.toLowerCase()).not.toMatch(/^\s*javascript:/);
+                expect(v.toLowerCase()).not.toMatch(/^\s*data:/);
+              }
+            }
+          });
+        // No on* event-handler attributes survive.
+        ctrl.container.querySelectorAll('*').forEach((el) => {
+          for (const attr of el.attributes) {
+            expect(attr.name.toLowerCase()).not.toMatch(/^on/);
+          }
+        });
+      });
+    }
   });
 });

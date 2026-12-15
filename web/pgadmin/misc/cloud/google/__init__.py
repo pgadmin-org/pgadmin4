@@ -10,6 +10,7 @@
 # Google Cloud Deployment Implementation
 import json
 import os
+import sys
 from urllib.parse import unquote
 
 from config import root
@@ -17,17 +18,28 @@ from pgadmin.utils.csrf import pgCSRFProtect
 from pgadmin.utils.ajax import plain_text_response, unauthorized, \
     make_json_response, bad_request
 from pgadmin.misc.bgprocess import BatchProcess
-from pgadmin.misc.cloud.utils import _create_server, CloudProcessDesc
+from pgadmin.misc.cloud.utils import _create_server, CloudProcessDesc, \
+    write_session_through
 from pgadmin.utils import PgAdminModule, filename_with_file_manager_path
+from pgadmin.utils.text_sanitize import sanitize_external_text
 from pgadmin.user_login_check import pga_login_required
+from pgadmin.utils.tls import ca_file_env
+from pgadmin.utils.tls_requests import mount_tls_adapter
 from flask import session, current_app, request
 from flask_babel import gettext as _
 
 from oauthlib.oauth2 import AccessDeniedError
-from googleapiclient import discovery
-from googleapiclient.errors import HttpError
-from google_auth_oauthlib.flow import InstalledAppFlow
-from google.auth.transport.requests import Request
+
+# pgAdmin only authenticates to Google via google-auth and
+# google-auth-oauthlib, never the long-deprecated oauth2client.
+# googleapiclient still tries to import oauth2client optionally, and on
+# packaged installs the venv inherits the system site-packages
+# (--system-site-packages, see issue #7173) where a stale oauth2client and
+# an incompatible pyOpenSSL may be present. That optional import drags in
+# the broken pyOpenSSL and aborts startup with "module 'lib' has no
+# attribute 'GEN_EMAIL'". Blocking the module here makes googleapiclient
+# fall back to google-auth cleanly. See issue #10110.
+sys.modules.setdefault('oauth2client', None)
 
 MODULE_NAME = 'google'
 os.environ['OAUTHLIB_INSECURE_TRANSPORT'] = '1'  # Required for Oauth2
@@ -75,6 +87,7 @@ def _save_google_to_session(google_obj):
     if 'google' not in session:
         session['google'] = {}
     session['google']['state'] = google_obj.to_state()
+    write_session_through()
 
 
 @blueprint.route("/")
@@ -97,18 +110,40 @@ def verify_credentials():
     error = None
     res_data = {}
 
-    client_secret_path = unquote(client_secret_path)
-    try:
-        client_secret_path = \
-            filename_with_file_manager_path(client_secret_path)
-    except PermissionError as e:
-        return unauthorized(errormsg=str(e))
-    except Exception as e:
-        return bad_request(errormsg=str(e))
+    client_secret_path = unquote(client_secret_path) \
+        if isinstance(client_secret_path, str) else None
+    if client_secret_path:
+        try:
+            client_secret_path = \
+                filename_with_file_manager_path(client_secret_path)
+        except PermissionError as e:
+            return unauthorized(errormsg=sanitize_external_text(str(e)))
+        except Exception as e:
+            return bad_request(errormsg=sanitize_external_text(str(e)))
 
     if client_secret_path and os.path.exists(client_secret_path):
-        with open(client_secret_path, 'r') as json_file:
-            client_config = json.load(json_file)
+        try:
+            with open(client_secret_path, 'r', encoding='utf-8') as json_file:
+                client_config = json.load(json_file)
+        except (FileNotFoundError, IsADirectoryError, PermissionError):
+            clear_google_session()
+            return bad_request(errormsg=_(
+                'The client secret file could not be read.'))
+        except (ValueError, RecursionError):
+            clear_google_session()
+            return bad_request(errormsg=_(
+                'The client secret file is not a valid Google OAuth '
+                'client secret JSON file.'))
+
+        client_type = None
+        if isinstance(client_config, dict):
+            key = 'web' if 'web' in client_config else 'installed'
+            client_type = client_config.get(key)
+        if not isinstance(client_type, dict):
+            clear_google_session()
+            return bad_request(errormsg=_(
+                'The client secret file is not a valid Google OAuth '
+                'client secret JSON file.'))
 
         if 'google' not in session:
             session['google'] = {}
@@ -138,8 +173,12 @@ def verify_credentials():
     else:
         error = 'Client secret path not found'
         session.pop('google', None)
+        write_session_through()
 
-    return make_json_response(success=status, errormsg=error, data=res_data)
+    return make_json_response(
+        success=status,
+        errormsg=sanitize_external_text(error),
+        data=res_data)
 
 
 @blueprint.route('/callback',
@@ -173,7 +212,8 @@ def verification_ack():
     if google_obj is not None:
         verified, error = google_obj.verification_ack()
         _save_google_to_session(google_obj)
-        return make_json_response(success=verified, errormsg=error)
+        return make_json_response(
+            success=verified, errormsg=sanitize_external_text(error))
     else:
         return make_json_response(success=verified,
                                   errormsg='Authentication is failed.')
@@ -191,7 +231,7 @@ def get_projects():
     if google_obj is not None:
         projects_list, error = google_obj.get_projects()
         if error:
-            return bad_request(errormsg=error)
+            return bad_request(errormsg=sanitize_external_text(error))
         return make_json_response(data=projects_list)
 
 
@@ -209,7 +249,7 @@ def get_regions(project_id):
         regions_list, error = google_obj.get_regions(project_id)
         _save_google_to_session(google_obj)
         if error:
-            return bad_request(errormsg=error)
+            return bad_request(errormsg=sanitize_external_text(error))
         return make_json_response(data=regions_list)
     else:
         return make_json_response(data=[])
@@ -246,12 +286,11 @@ def get_instance_types(project_id, region, instance_class):
     """
     google_obj = _get_google_from_session()
     if google_obj is not None and project_id and region:
-        instance_types_dict = google_obj.get_instance_types(
+        instance_types_dict, error = google_obj.get_instance_types(
             project_id, region)
-        instance_types_list, error = (
-            instance_types_dict.get(instance_class, []))
         if error:
-            return bad_request(errormsg=error)
+            return bad_request(errormsg=sanitize_external_text(error))
+        instance_types_list = instance_types_dict.get(instance_class, [])
         return make_json_response(data=instance_types_list)
     else:
         return make_json_response(data=[])
@@ -269,7 +308,7 @@ def get_database_versions():
     if google_obj is not None:
         db_version_list, error = google_obj.get_database_versions()
         if error:
-            return bad_request(errormsg=error)
+            return bad_request(errormsg=sanitize_external_text(error))
         return make_json_response(data=db_version_list)
     else:
         return make_json_response(data=[])
@@ -340,6 +379,9 @@ def deploy_on_google(data):
         if 'db_password' in data['db_details']:
             env['GOOGLE_DATABASE_PASSWORD'] = data['db_details']['db_password']
 
+        # pgacloud's own HTTPS requests (such as the public IP lookup)
+        # verify against the same CA bundle as pgAdmin.
+        env.update(ca_file_env())
         p.set_env_variables(None, env=env)
         p.update_server_id(p.id, sid)
         p.start()
@@ -354,11 +396,49 @@ def clear_google_session():
     """Clear Google Session"""
     if 'google' in session:
         session.pop('google')
+        write_session_through()
+
+
+def _google_sdk():
+    """Defer heavy Google API client imports until required by user actions.
+    Repeat calls are cheap via sys.modules caching.
+
+    Note: The oauth2client sentinel installed at module import (line 39)
+    must precede this googleapiclient import. See issue #10110.
+    """
+    from types import SimpleNamespace
+    from googleapiclient import discovery
+    from googleapiclient.errors import HttpError
+
+    return SimpleNamespace(discovery=discovery, HttpError=HttpError)
+
+
+def _tls_http(credentials):
+    """
+    Return an authorised httplib2 client for googleapiclient's `http`
+    argument that honours TLS_MIN_VERSION. httplib2 only takes a minimum
+    version, so TLS_GROUPS does not apply to these API calls. The timeout
+    and redirect codes follow googleapiclient.http.build_http().
+    """
+    import socket
+    import google_auth_httplib2
+    import httplib2
+    from googleapiclient.http import DEFAULT_HTTP_TIMEOUT_SEC
+    from pgadmin.utils.tls import get_tls_min_version
+    timeout = socket.getdefaulttimeout()
+    if timeout is None:
+        timeout = DEFAULT_HTTP_TIMEOUT_SEC
+    http = httplib2.Http(timeout=timeout,
+                         tls_minimum_version=get_tls_min_version())
+    # Google APIs use 308 for resumable uploads, not as a redirect.
+    http.redirect_codes = http.redirect_codes - {308}
+    return google_auth_httplib2.AuthorizedHttp(credentials, http=http)
 
 
 class Google:
     def __init__(self, client_config=None):
-        # Google cloud sql api versions
+        # Google cloud sql api versions. Only the discovery documents for
+        # these are shipped in the packages; see pkg/prune_site_packages.py.
         self._cloud_resource_manager_api_version = 'v1'
         self._sqladmin_api_version = 'v1'
         self._compute_api_version = 'v1'
@@ -450,6 +530,8 @@ class Google:
         self._verification_error = None
         try:
             self._redirect_url = host_url + 'google/callback'
+            # Defer InstalledAppFlow (heavy import, user action only, cached)
+            from google_auth_oauthlib.flow import InstalledAppFlow
             flow = InstalledAppFlow.from_client_config(
                 client_config=self._client_config, scopes=self._scopes,
                 redirect_uri=self._redirect_url)
@@ -473,9 +555,12 @@ class Google:
             if session['state'] != flask_request.args.get('state', None):
                 self._verification_successful = False,
                 self._verification_error = 'Invalid state parameter'
+            # Defer InstalledAppFlow (heavy import, user action only, cached)
+            from google_auth_oauthlib.flow import InstalledAppFlow
             flow = InstalledAppFlow.from_client_config(
                 client_config=self._client_config, scopes=self._scopes,
                 redirect_uri=self._redirect_url)
+            mount_tls_adapter(flow.oauth2session)
             flow.fetch_token(authorization_response=authorization_response)
             self._credentials = flow.credentials
             self.credentials_json = \
@@ -488,6 +573,10 @@ class Google:
             self._verification_error = er.error
             if self._verification_error == 'access_denied':
                 self._verification_error = 'Access denied.'
+            return self._verification_error
+        except ImportError as er:
+            self._verification_successful = False
+            self._verification_error = str(er)
             return self._verification_error
 
     @staticmethod
@@ -514,7 +603,10 @@ class Google:
             if self._credentials and self._credentials.expired and \
                     self._credentials.refresh_token and \
                     self._credentials.has_scopes(scopes):
-                self._credentials.refresh(Request())
+                # Defer Request (heavy import, user action only, cached)
+                from google.auth.transport.requests import Request
+                from pgadmin.utils.tls_requests import create_session
+                self._credentials.refresh(Request(session=create_session()))
                 return self._credentials
         return self._credentials
 
@@ -525,17 +617,22 @@ class Google:
         """
         projects = []
         error = None
-        credentials = self._get_credentials(self._scopes)
-        service = discovery.build('cloudresourcemanager',
-                                  self._cloud_resource_manager_api_version,
-                                  credentials=credentials)
         try:
+            sdk = _google_sdk()
+        except ImportError as e:
+            return projects, str(e)
+        try:
+            credentials = self._get_credentials(self._scopes)
+            service = sdk.discovery.build(
+                'cloudresourcemanager',
+                self._cloud_resource_manager_api_version,
+                http=_tls_http(credentials))
             req = service.projects().list()
             res = req.execute()
             for project in res.get('projects', []):
                 projects.append({'label': project['projectId'],
                                  'value': project['projectId']})
-        except HttpError as e:
+        except sdk.HttpError as e:
             error = e.reason
         except Exception as e:
             error = str(e)
@@ -548,12 +645,16 @@ class Google:
         :return:
         """
         self._project_id = project
-        credentials = self._get_credentials(self._scopes)
-        service = discovery.build('compute',
-                                  self._compute_api_version,
-                                  credentials=credentials)
+        try:
+            sdk = _google_sdk()
+        except ImportError as e:
+            return self._regions, str(e)
         error = None
         try:
+            credentials = self._get_credentials(self._scopes)
+            service = sdk.discovery.build('compute',
+                                          self._compute_api_version,
+                                          http=_tls_http(credentials))
             req = service.regions().list(project=project)
             res = req.execute()
             for item in res.get('items', []):
@@ -564,7 +665,7 @@ class Google:
                 region_zones = list(
                     map(lambda region: region.split('/')[-1], region_zones))
                 self._availability_zones[region_name] = region_zones
-        except HttpError as e:
+        except sdk.HttpError as e:
             error = e.reason
         except Exception as e:
             error = str(e)
@@ -593,11 +694,15 @@ class Google:
         high_mem = []
         instance_types = {}
         error = None
-        credentials = self._get_credentials(self._scopes)
-        service = discovery.build('sqladmin',
-                                  self._sqladmin_api_version,
-                                  credentials=credentials)
         try:
+            sdk = _google_sdk()
+        except ImportError as e:
+            return instance_types, str(e)
+        try:
+            credentials = self._get_credentials(self._scopes)
+            service = sdk.discovery.build('sqladmin',
+                                          self._sqladmin_api_version,
+                                          http=_tls_http(credentials))
             req = service.tiers().list(project=project)
             res = req.execute()
             for item in res.get('items', []):
@@ -627,7 +732,7 @@ class Google:
             instance_types = {'standard': standard_instances,
                               'highmem': high_mem,
                               'shared': shared_instances}
-        except HttpError as e:
+        except sdk.HttpError as e:
             error = e.reason
         except Exception as e:
             error = str(e)
@@ -641,11 +746,15 @@ class Google:
         pg_database_versions = []
         database_versions = []
         error = None
-        credentials = self._get_credentials(self._scopes)
-        service = discovery.build('sqladmin',
-                                  self._sqladmin_api_version,
-                                  credentials=credentials)
         try:
+            sdk = _google_sdk()
+        except ImportError as e:
+            return database_versions, str(e)
+        try:
+            credentials = self._get_credentials(self._scopes)
+            service = sdk.discovery.build('sqladmin',
+                                          self._sqladmin_api_version,
+                                          http=_tls_http(credentials))
             req = service.flags().list()
             res = req.execute()
             for item in res.get('items', []):
@@ -655,7 +764,7 @@ class Google:
                 label = (version.title().split('_')[0])[0:7] \
                     + 'SQL ' + version.split('_')[1]
                 database_versions.append({'label': label, 'value': version})
-        except HttpError as e:
+        except sdk.HttpError as e:
             error = e.reason
         except Exception as e:
             error = str(e)

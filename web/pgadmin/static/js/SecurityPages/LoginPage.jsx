@@ -1,6 +1,5 @@
 import { Box, Icon } from '@mui/material';
 import { useState } from 'react';
-import LoginImage from '../../img/login.svg?svgr';
 import { InputSelectNonSearch, InputText, MESSAGE_TYPE, NotifierMessage } from '../components/FormComponents';
 import BasePage, { SecurityButton } from './BasePage';
 import gettext from 'sources/gettext';
@@ -26,9 +25,11 @@ export default function LoginPage({userLanguage, langOptions, forgotPassUrl, csr
         left: 0,
         right: 0,
         marginRight: 'auto',
-        marginLeft: 'auto'
+        marginLeft: 'auto',
+        // Above the artwork panel, which is positioned and painted later.
+        zIndex: 2
       }} textCenter />}
-      <BasePage title={gettext('Login')} pageImage={<LoginImage style={{height: '100%', width: '100%'}} />} {...props}>
+      <BasePage title={gettext('Login')} {...props}>
         <form style={{display:'flex', gap:'15px', flexDirection:'column'}} action={loginUrl} method="POST">
           {showLoginForm &&
           <>
@@ -37,22 +38,26 @@ export default function LoginPage({userLanguage, langOptions, forgotPassUrl, csr
               controlProps={{autoComplete: null}} />
             <InputText name="password" value={form.password} onChange={(v)=>onTextChange('password', v)} type="password" placeholder={gettext('Password')}
               controlProps={{autoComplete: null}} />
-            <Box
-              sx={{
-                textAlign: 'right',
-                marginTop: '-10px'
-              }}>
+            {forgotPassUrl &&
+            <Box textAlign="right" marginTop="-10px">
               <a style={{color: 'inherit'}} href={forgotPassUrl}>{gettext('Forgotten your password?')}</a>
-            </Box>
+            </Box>}
             <InputSelectNonSearch name="language" options={langOptions} value={form.language} onChange={(v)=>onTextChange('language', v.target.value)} />
             <SecurityButton name="internal_button" value="Login" disabled={!(form.email && form.password)}>{gettext('Login')}</SecurityButton>
           </>
           }
           {authSources?.includes?.(authSourcesEnum.OAUTH2) &&
           oauth2Config.map((oauth)=>{
+            // Allow the configured icon to specify its own Font Awesome style
+            // (e.g. 'fas fa-key'). Default to the brands style ('fab') when
+            // only an icon name is given, for backward compatibility.
+            const iconStyles = ['fab', 'fas', 'far', 'fal', 'fat', 'fad',
+              'fa-brands', 'fa-solid', 'fa-regular', 'fa-light', 'fa-thin', 'fa-duotone'];
+            const hasStyle = oauth.OAUTH2_ICON?.split(/\s+/).some((c)=>iconStyles.includes(c));
+            const iconClassName = hasStyle ? oauth.OAUTH2_ICON : 'fab '+oauth.OAUTH2_ICON;
             return (
               <SecurityButton key={oauth.OAUTH2_NAME} name="oauth2_button" value={oauth.OAUTH2_NAME} style={{backgroundColor: oauth.OAUTH2_BUTTON_COLOR}}>
-                <Icon className={'fab '+oauth.OAUTH2_ICON} style={{ fontSize: '1.5em', marginRight: '8px' }} />{gettext('Login with %s', oauth.OAUTH2_DISPLAY_NAME)}
+                <Icon className={iconClassName} style={{ fontSize: '1.5em', marginRight: '8px' }} />{gettext('Login with %s', oauth.OAUTH2_DISPLAY_NAME)}
               </SecurityButton>
             );
           })

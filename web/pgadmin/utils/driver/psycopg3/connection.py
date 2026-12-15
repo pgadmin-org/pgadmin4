@@ -13,17 +13,22 @@ It is a wrapper around the actual psycopg3 driver, and connection
 object.
 """
 
+import copy
 import os
+import re
 import secrets
 import datetime
 import asyncio
-import copy
+import json
+import re
 from collections import deque
+from math import isfinite, isnan
+from xml.sax.saxutils import escape as xml_escape, quoteattr as xml_quoteattr
 import psycopg
 from flask import g, current_app
 from flask_babel import gettext
 from flask_security import current_user
-from pgadmin.utils.crypto import decrypt
+from pgadmin.utils.crypto import decrypt, DECRYPT_ERRORS
 from psycopg._encodings import py_codecs as encodings
 
 import config
@@ -36,13 +41,18 @@ from .cursor import DictCursor, AsyncDictCursor, AsyncDictServerCursor
 from .typecast import register_binary_data_typecasters,\
     register_global_typecasters, register_string_typecasters,\
     register_binary_typecasters, register_array_to_string_typecasters,\
-    register_numeric_typecasters, ALL_JSON_TYPES
+    register_numeric_typecasters, PSYCOPG_SUPPORTED_JSON_TYPES
 from .encoding import get_encoding, configure_driver_encodings
+from pgadmin.utils.text_sanitize import sanitize_external_text
 from pgadmin.utils import csv_lib as csv
 from pgadmin.utils.master_password import get_crypt_key
 from io import StringIO
 from pgadmin.utils.locker import ConnectionLocker
 from pgadmin.utils.driver import get_driver
+from pgadmin.utils.pg_oauth2 import OAuthSignInRequired, OAuthTokenError
+from pgadmin.utils.token_auth import connection_credentials
+from pgadmin.utils.auth_method import AUTH_METHOD_PASSWORD, \
+    is_token_auth_method
 
 
 # On Windows, Psycopg is not compatible with the default ProactorEventLoop.
@@ -54,9 +64,235 @@ if os.name == 'nt':
 
 _ = gettext
 
+
+def _settings_changed_message():
+    """The error for a connection whose server settings changed while it
+    was being opened."""
+    return gettext(
+        'The server settings changed while the connection was being '
+        'opened; please connect again.')
+
+
+def _json_default(value):
+    """Fallback serialiser for values that json cannot encode natively
+    (dates, Decimals, intervals, etc.)."""
+    return str(value)
+
+
+# XML 1.0 permits tab, newline, carriage return and nothing else below U+0020,
+# and forbids the surrogate range and U+FFFE/U+FFFF. Those characters cannot
+# even be written as character references, so a parser rejects the whole
+# document: a text column legally holding chr(1) would otherwise produce a
+# file nothing can open.
+_XML_ILLEGAL_CHARS = re.compile(
+    '[^\u0009\u000a\u000d\u0020-\ud7ff\ue000-\ufffd'
+    '\U00010000-\U0010ffff]'
+)
+
+# Substituted for anything XML cannot carry.
+_XML_REPLACEMENT = '\ufffd'
+
+
+def _to_text(value):
+    """Render a value as text for the structured output formats."""
+    if isinstance(value, (memoryview, bytes, bytearray)):
+        # Match the hex form PostgreSQL itself uses for bytea, rather than
+        # letting str() produce something like '<memory at 0x7f...>'.
+        return '\\x' + bytes(value).hex()
+    if isinstance(value, float) and not isfinite(value):
+        return 'NaN' if isnan(value) else \
+            ('Infinity' if value > 0 else '-Infinity')
+    return str(value)
+
+
+def _xml_text(value):
+    """Escape a value for XML, dropping characters XML cannot represent."""
+    return xml_escape(
+        _XML_ILLEGAL_CHARS.sub(_XML_REPLACEMENT, _to_text(value)))
+
+
+def _xml_attr(value):
+    """Quote an attribute value for XML, with the same sanitising."""
+    return xml_quoteattr(_XML_ILLEGAL_CHARS.sub(_XML_REPLACEMENT, str(value)))
+
+
+def _json_safe(value):
+    """Convert a value into something json can encode, and validly.
+
+    NaN and Infinity are not JSON tokens: json.dumps emits them bare by
+    default, which Python itself will read back but most other parsers
+    reject, so they become the strings PostgreSQL uses for them. bytea is
+    rendered in the same hex form as elsewhere. Containers are walked
+    because a float8[] or a json column can hold either case nested.
+    """
+    if isinstance(value, (memoryview, bytes, bytearray)):
+        return _to_text(value)
+    if isinstance(value, float) and not isfinite(value):
+        return _to_text(value)
+    if isinstance(value, dict):
+        return {key: _json_safe(val) for key, val in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [_json_safe(val) for val in value]
+    return value
+
+
+def _generate_json(cur, records, results):
+    """Stream the result set as a JSON array of row objects.
+
+    The first batch of rows (``results``) has already been fetched by the
+    caller; subsequent batches are pulled with ``fetchmany(records)``.
+
+    The 'Replace null values with' preference is deliberately not applied:
+    it exists because CSV has no way to distinguish an empty field from a
+    NULL, whereas JSON has null, and substituting the placeholder string
+    would turn every NULL into ordinary text.
+    """
+    # One chunk per fetched batch rather than per row, as the CSV path does,
+    # so a large export is not streamed as a very long run of tiny pieces.
+    separator = '['
+    while results:
+        batch = []
+        for row in results:
+            batch.append(separator)
+            batch.append(json.dumps(
+                {key: _json_safe(value) for key, value in dict(row).items()},
+                default=_json_default, allow_nan=False))
+            separator = ','
+        yield ''.join(batch)
+        results = cur.fetchmany(records)
+    yield ']'
+
+
+def _generate_xml(cur, records, results, header):
+    """Stream the result set as XML.
+
+    Column names are emitted as escaped ``name`` attributes (rather than
+    element names) so that column names which are not valid XML element
+    names are handled safely. As with JSON, NULLs are reported natively,
+    via null="true", rather than through the CSV placeholder preference.
+    """
+    yield '<?xml version="1.0" encoding="UTF-8"?>\n<data_output>'
+    while results:
+        # As with JSON, one chunk per fetched batch rather than per row.
+        batch = []
+        for row in results:
+            batch.append('<row>')
+            for column in header:
+                value = row.get(column)
+                if value is None:
+                    batch.append(
+                        '<column name={0} null="true"/>'.format(
+                            _xml_attr(column)))
+                else:
+                    batch.append('<column name={0}>{1}</column>'.format(
+                        _xml_attr(column), _xml_text(value)))
+            batch.append('</row>')
+        yield ''.join(batch)
+        results = cur.fetchmany(records)
+    yield '</data_output>'
+
+
+# The xml type's OID.
+PG_XML_TYPE = 142
+
+
+def _generate_single_value(data_format, value, type_code=None):
+    """Render a genuine single-row, single-column result directly, per
+    issue #3205: no array wrapper for JSON, no <row>/<column> wrapper for
+    XML, just the value itself. NULL is reported the same way it is
+    elsewhere: JSON null, or an empty element with null="true".
+
+    A json or jsonb value saved as JSON, or an xml value saved as XML, is
+    already a document in that format (the loaders hand them over as
+    text), so it is written as it is rather than quoted or escaped.
+    """
+    if value is not None and (
+            (data_format == 'json' and
+             type_code in PSYCOPG_SUPPORTED_JSON_TYPES) or
+            (data_format == 'xml' and type_code == PG_XML_TYPE)):
+        return value
+
+    if data_format == 'json':
+        return json.dumps(
+            _json_safe(value), default=_json_default, allow_nan=False)
+
+    if value is None:
+        return ('<?xml version="1.0" encoding="UTF-8"?>\n'
+                '<data_output null="true"/>')
+    return ('<?xml version="1.0" encoding="UTF-8"?>\n'
+            '<data_output>{0}</data_output>'.format(_xml_text(value)))
+
+
 # Register global type caster which will be applicable to all connections.
 register_global_typecasters()
 configure_driver_encodings(encodings)
+
+
+# Statements that leave no result set behind for poll() to report on, and
+# which therefore need the cursor they ran on to become the async cursor.
+# ROLLBACK covers ROLLBACK TO SAVEPOINT as well, and START covers START
+# TRANSACTION, there being no other START in the grammar.
+TRANSACTION_CONTROL_KEYWORDS = frozenset({
+    'abort', 'begin', 'commit', 'end', 'release', 'rollback', 'savepoint',
+    'start'
+})
+
+
+# A leading identifier or keyword, as PostgreSQL's lexer reads one.
+_LEADING_WORD = re.compile(r'[^\W\d][\w$]*')
+
+
+def _skip_leading_comments(query):
+    """
+    Return the given statement with any leading whitespace and SQL comments
+    removed. Both -- line comments and /* */ block comments are skipped,
+    the latter nesting as they do in PostgreSQL.
+
+    Args:
+        query: SQL statement
+    """
+    pos = 0
+    length = len(query)
+
+    while pos < length:
+        if query[pos].isspace():
+            pos += 1
+        elif query.startswith('--', pos):
+            newline = query.find('\n', pos)
+            pos = length if newline == -1 else newline + 1
+        elif query.startswith('/*', pos):
+            depth = 1
+            pos += 2
+            while pos < length and depth:
+                if query.startswith('/*', pos):
+                    depth += 1
+                    pos += 2
+                elif query.startswith('*/', pos):
+                    depth -= 1
+                    pos += 2
+                else:
+                    pos += 1
+        else:
+            break
+
+    return query[pos:]
+
+
+def _is_transaction_control(query):
+    """
+    Report whether the given statement is a transaction-control statement,
+    judged by its leading keyword once any leading comments are skipped.
+
+    Args:
+        query: SQL statement, as passed to execute_void()
+    """
+    # Take the keyword as a whole word, so that a comment or semicolon
+    # written straight after it (COMMIT/* note */; or COMMIT;-- note) does
+    # not become part of it, whilst BEGINNING is still not BEGIN.
+    match = _LEADING_WORD.match(_skip_leading_comments(query))
+
+    return bool(match) and \
+        match.group().lower() in TRANSACTION_CONTROL_KEYWORDS
 
 
 class Connection(BaseConnection):
@@ -157,6 +393,9 @@ class Connection(BaseConnection):
     CURSOR_NOT_FOUND = \
         gettext("Cursor could not be found for the async connection.")
     ARGS_STR = "{0}#{1}"
+    # Set by manager.update() when it takes this connection out of the
+    # manager's map; such a connection is never published again.
+    superseded = False
 
     def __init__(self, manager, conn_id, db, **kwargs):
         assert (manager is not None)
@@ -174,8 +413,12 @@ class Connection(BaseConnection):
         self.auto_reconnect = auto_reconnect
         self.async_ = async_
         self.__async_cursor = None
+        # The throwaway cursor execute_void() last made the async cursor
+        # in place of a server-side one, if any.
+        self.__transaction_control_cursor = None
         self.__async_query_id = None
         self.__async_query_error = None
+        self.__async_bytea_as_hex = False
         self.__backend_pid = None
         self.execution_aborted = False
         self.row_count = 0
@@ -186,6 +429,14 @@ class Connection(BaseConnection):
         self.wasConnected = False
         # This flag indicates the connection reconnecting status.
         self.reconnecting = False
+        # Set when the saved password could not be decrypted and was dropped
+        self.saved_password_discarded = False
+        # Set when the last attempt to open a connection failed because the
+        # user has to sign in to pgAdmin again (see OAuthSignInRequired).
+        self.sign_in_again = False
+        # Set when the last attempt failed because the SSH tunnel could not
+        # be created, as opposed to failing once the tunnel was up.
+        self.tunnel_auth_failed = False
         self.use_binary_placeholder = use_binary_placeholder
         self.array_to_string = array_to_string
         self.qtLiteral = get_driver(config.PG_DEFAULT_DRIVER).qtLiteral
@@ -245,28 +496,151 @@ class Connection(BaseConnection):
         return password, encpass, is_update_password
 
     def _decode_password(self, encpass, manager, password, crypt_key):
+        """
+        Decrypt the saved password.
+
+        Returns a tuple of (is_error, errmsg, password, discarded). 'discarded'
+        is True when the saved password could not be decrypted and was thrown
+        away; the caller must then drop its copy of the ciphertext too.
+        """
         if encpass:
             # Fetch Logged in User Details.
             user = User.query.filter_by(id=current_user.id).first()
 
             if user is None:
-                return True, self.UNAUTHORIZED_REQUEST, password
+                return True, self.UNAUTHORIZED_REQUEST, password, False
 
             try:
                 password = decrypt(encpass, crypt_key)
                 # password is in bytes, for python3 we need it in string
                 if isinstance(password, bytes):
                     password = password.decode()
-            except Exception as e:
-                manager.stop_ssh_tunnel()
-                current_app.logger.exception(e)
-                return True, \
-                    _(
-                        "Failed to decrypt the saved password.\nError: {0}"
-                    ).format(str(e)), password
-        return False, '', password
+            except DECRYPT_ERRORS as e:
+                # The saved password could not be decrypted. This happens
+                # when the stored ciphertext was encrypted with a different
+                # key (e.g. OIDC/OAuth2 logins where the derived encryption
+                # key changed between sessions), leaving un-decodable bytes
+                # (typically a "'utf-8' codec can't decode byte 0x.." error).
+                # Instead of failing every connection attempt permanently,
+                # discard the bad saved password and continue so the user is
+                # prompted for the password again.
+                current_app.logger.warning(
+                    'Ignoring the saved password of the server (#{0}) as it '
+                    'could not be decrypted. The user will be prompted for '
+                    'the password. Error: {1}'.format(
+                        getattr(manager, 'sid', None), str(e)),
+                    exc_info=True
+                )
+                # Clear the cached ciphertext held by this connection and the
+                # manager. This only affects callers that reconnect without
+                # supplying a password (e.g. restoring connections); the main
+                # connect route reloads server.password from the
+                # configuration database through manager.update(), so the
+                # user is still prompted there.
+                self.password = None
+                manager.password = None
+                self.saved_password_discarded = True
+                manager.saved_password_discarded = True
+                return False, '', None, True
+        return False, '', password, False
+
+    def _open_physical_connection(self, password, database, user, open_):
+        """
+        Open one physical connection with the credentials of the server's
+        authentication method.
+
+        The credentials come from the token authentication registry and
+        are obtained before the Kerberos lock is taken, as a token may need
+        a request to the identity provider. Holding the lock, it builds the
+        connection string for database and user with the password to use,
+        and returns open_(connection_string) while the credentials are in
+        scope, with the settings it checked and the manager's settings
+        generation, for _publish_unless_superseded().
+        Raises OAuthTokenError when the token cannot be obtained.
+
+        The token was checked against the manager's method, host and
+        connection parameters as they were before the request, which may
+        take a while. Should a manager.update() have changed them in
+        between, the connection is refused rather than send the token to
+        a destination that was not checked. The manager's settings lock
+        is held from that comparison until the connection string is
+        built, so no update() can come between them.
+        """
+        manager = self.manager
+        checked = (manager.auth_method, manager.host, manager.port,
+                   copy.deepcopy(manager.connection_params),
+                   manager.settings_generation)
+        credentials = connection_credentials(
+            checked[0], checked[3], password, checked[1])
+        with ConnectionLocker(manager.kerberos_conn):
+            with credentials.scope() as conn_password:
+                with manager.settings_lock:
+                    if not self._settings_unchanged(checked):
+                        raise OAuthTokenError(_settings_changed_message())
+                    connection_string = manager.create_connection_string(
+                        database, user, conn_password)
+                return open_(connection_string), checked
+
+    def _settings_unchanged(self, checked):
+        """
+        Whether the manager's settings still match checked, the (method,
+        host, port, connection parameters, generation) a connection attempt
+        started with.
+        The caller holds the manager's settings lock. A token attempt
+        needs all four unchanged, as its token was checked against them;
+        any attempt needs the method unchanged, as its credential is that
+        method's.
+        """
+        manager = self.manager
+        # As in connection_credentials(), any method but password carries
+        # a token.
+        if checked[0] in (None, '', AUTH_METHOD_PASSWORD):
+            return manager.auth_method in (None, '', AUTH_METHOD_PASSWORD)
+        return (manager.auth_method, manager.host, manager.port,
+                manager.connection_params) == checked[:4]
+
+    def _publish_unless_superseded(self, pg_conn, checked, publish,
+                                   is_async=False):
+        """
+        Call publish(), which makes pg_conn this connection's, while no
+        manager.update() has run since checked, the settings pg_conn was
+        opened with, nor superseded this connection, and return None.
+        When one ran while it opened, or superseded it, close
+        pg_conn (an AsyncConnection when is_async) instead and return the
+        message to report: any update(), whatever it changed, released
+        only the connections it found published, so this one would stay
+        open.
+        The check and publish() hold the settings lock, so an update()
+        that comes after them finds the connection published.
+        """
+        with self.manager.settings_lock:
+            if not self.superseded and \
+                    self.manager.settings_generation == checked[4]:
+                publish()
+                return None
+        if is_async:
+            async def _close():
+                await pg_conn.close()
+            asyncio.run(_close())
+        else:
+            pg_conn.close()
+        return _settings_changed_message()
+
+    def _token_error_message(self, exc, action=''):
+        """
+        Record that a token error needs a new sign-in, if it does, log it
+        (without any token) and return the message to report. action,
+        when given, follows "Token authentication failed" in the log.
+        """
+        self.sign_in_again = isinstance(exc, OAuthSignInRequired)
+        current_app.logger.warning(
+            "Token authentication failed%s for server %s: %s",
+            action, self.manager.sid, exc)
+        return str(exc)
 
     def connect(self, **kwargs):
+        self.sign_in_again = False
+        self.tunnel_auth_failed = False
         if self.conn:
             if self.conn.closed:
                 self.conn = None
@@ -281,15 +655,17 @@ class Connection(BaseConnection):
         password, encpass, is_update_password = \
             self._check_user_password(kwargs)
 
-        passfile = kwargs['passfile'] if 'passfile' in kwargs else None
         tunnel_password = kwargs['tunnel_password'] if 'tunnel_password' in \
                                                        kwargs else ''
 
         # Check SSH Tunnel needs to be created
+        tunnel_created_here = False
         if manager.use_ssh_tunnel == 1 and not manager.tunnel_created:
             status, error = manager.create_ssh_tunnel(tunnel_password)
             if not status:
+                self.tunnel_auth_failed = True
                 return False, error
+            tunnel_created_here = True
 
         # Check SSH Tunnel is alive or not.
         if manager.use_ssh_tunnel == 1:
@@ -308,19 +684,41 @@ class Connection(BaseConnection):
         if not crypt_key_present:
             raise CryptKeyMissing()
 
-        is_error, errmsg, password = self._decode_password(
+        self.saved_password_discarded = False
+        is_error, errmsg, password, discarded = self._decode_password(
             encpass, manager, password, crypt_key)
         if is_error:
             return False, errmsg
 
-        # If no password credential is found then connect request might
-        # come from Query tool, ViewData grid, debugger etc tools.
-        # we will check for pgpass file availability from connection manager
-        # if it's present then we will use it
-        if not password and not encpass and not passfile:
-            passfile = manager.get_connection_param_value('passfile')
-            if manager.passexec:
+        if discarded:
+            # Don't let the stale ciphertext skip the passexec fallback, or
+            # be written back to the manager after a successful connection.
+            encpass = None
+
+        # If no password credential is found then connect request might come
+        # from Query tool, ViewData grid, debugger, etc. In that case, fall
+        # back to using the password returned from manager.passexec.
+        # A token method takes no password, so its command is not run.
+        passfile = manager.get_connection_param_value('passfile')
+        if not password and not encpass and manager.passexec and \
+                not is_token_auth_method(manager.auth_method):
+            if not passfile:
                 password = manager.passexec.get()
+            else:
+                current_app.logger.warning(
+                    'Ignoring passexec in favor of the specified passfile '
+                    f'({passfile!r}).'
+                )
+
+        # create_connection_string() automatically picks up the passfile from
+        # connection parameters. Warn if that differs from the passfile kwarg.
+        passfile_kwarg = kwargs.get('passfile', None)
+        if passfile_kwarg and passfile_kwarg != passfile:
+            current_app.logger.warning(
+                'Conflicting passfiles specified through keyword arguments '
+                f'({passfile_kwarg!r}) and connection parameters '
+                f'({passfile!r}); using the latter.'
+            )
 
         try:
             database = self.db
@@ -344,11 +742,7 @@ class Connection(BaseConnection):
                 if ssl_key_file_permission > 600:
                     os.chmod(ssl_key, 0o600)
 
-            with ConnectionLocker(manager.kerberos_conn):
-                # Create the connection string
-                connection_string = manager.create_connection_string(
-                    database, user, password)
-
+            def open_connection(connection_string):
                 if self.async_:
                     autocommit = True
                     if 'auto_commit' in kwargs:
@@ -361,14 +755,32 @@ class Connection(BaseConnection):
                             autocommit=autocommit,
                             prepare_threshold=manager.prepare_threshold
                         )
-                    pg_conn = asyncio.run(connectdbserver())
-                    pg_conn.server_cursor_factory = AsyncDictServerCursor
-                else:
-                    pg_conn = psycopg.Connection.connect(
-                        connection_string,
-                        cursor_factory=DictCursor,
-                        prepare_threshold=manager.prepare_threshold)
 
+                    async_conn = asyncio.run(connectdbserver())
+                    async_conn.server_cursor_factory = AsyncDictServerCursor
+                    return async_conn
+
+                return psycopg.Connection.connect(
+                    connection_string,
+                    cursor_factory=DictCursor,
+                    prepare_threshold=manager.prepare_threshold,
+                )
+
+            try:
+                pg_conn, checked = self._open_physical_connection(
+                    password, database, user, open_connection)
+            except OAuthTokenError as exc:
+                # No connection was attempted, so a tunnel other
+                # connections still use stays up while the user retries.
+                if tunnel_created_here and not manager.has_live_connection():
+                    manager.stop_ssh_tunnel()
+                return False, self._token_error_message(exc)
+
+        except PermissionError as e:
+            # A connection file path that escapes the user's storage
+            # directory (see get_complete_file_path()).
+            manager.stop_ssh_tunnel()
+            return False, str(e)
         except psycopg.Error as e:
             manager.stop_ssh_tunnel()
             if hasattr(e, 'pgerror'):
@@ -386,6 +798,10 @@ class Connection(BaseConnection):
                     msg=msg
                 )
             )
+            if discarded:
+                msg = gettext(
+                    "The saved password could not be decrypted; please enter "
+                    "it again.\n{0}").format(msg)
             return False, msg
 
         # Overwrite connection notice attr to support
@@ -394,8 +810,14 @@ class Connection(BaseConnection):
         pg_conn.add_notify_handler(self.check_notifies)
         pg_conn.add_notice_handler(self.get_notices)
 
-        self.conn = pg_conn
-        self.wasConnected = True
+        def publish():
+            self.conn = pg_conn
+            self.wasConnected = True
+
+        superseded = self._publish_unless_superseded(
+            pg_conn, checked, publish, bool(self.async_))
+        if superseded:
+            return False, superseded
         try:
             status, msg = self._initialize(conn_id, **kwargs)
         except Exception as e:
@@ -408,6 +830,14 @@ class Connection(BaseConnection):
 
         if status and is_update_password:
             manager._update_password(encpass)
+            # Persist the corrected in-memory password to the Flask
+            # session. Driver.managers is only an in-process cache, so
+            # without this a fresh worker process handling a later
+            # request (e.g. opening the Query Tool, in a multi-worker
+            # deployment) would restore the stale pre-fix manager from
+            # the session and lose the corrected password, re-triggering
+            # the password prompt indefinitely. See issue #10128.
+            manager.update_session()
         else:
             if not self.reconnecting and is_update_password:
                 self.wasConnected = False
@@ -447,7 +877,8 @@ class Connection(BaseConnection):
             role = manager.role
 
         if is_set_role:
-            _query = "SELECT rolname from pg_roles WHERE rolname = {0}" \
+            _query = "SELECT rolname from pg_catalog.pg_roles " \
+                     "WHERE rolname = {0}" \
                      "".format(self.qtLiteral(role, self.conn))
             _status, res = self.execute_scalar(_query)
 
@@ -460,7 +891,8 @@ class Connection(BaseConnection):
                 status = role
 
             if status is not None:
-                self.conn.close()
+                if self.conn:
+                    self.conn.close()
                 self.conn = None
                 current_app.logger.error(
                     "Connect to the database server (#{server_id}) for "
@@ -516,9 +948,9 @@ class Connection(BaseConnection):
 
         status, cur = self.__cursor()
 
-        # Note that we use 'UPDATE pg_settings' for setting bytea_output as a
-        # convenience hack for those running on old, unsupported versions of
-        # PostgreSQL 'cos we're nice like that.
+        # Note that we use pg_show_all_settings()/set_config for setting
+        # bytea_output as a convenience hack for those running on old,
+        # unsupported versions of PostgreSQL 'cos we're nice like that.
         status = self._execute(
             cur,
             "SET DateStyle=ISO; "
@@ -530,7 +962,8 @@ class Connection(BaseConnection):
         )
 
         if status is not None:
-            self.conn.close()
+            if self.conn:
+                self.conn.close()
             self.conn = None
 
             return False, status
@@ -543,7 +976,8 @@ class Connection(BaseConnection):
         status = self._execute(cur, "SELECT version()")
 
         if status is not None:
-            self.conn.close()
+            if self.conn:
+                self.conn.close()
             self.conn = None
             self.wasConnected = False
             current_app.logger.error(
@@ -627,12 +1061,12 @@ WHERE db.datname = current_database()""")
             CASE WHEN roles.rolsuper THEN true
             ELSE roles.rolcreatedb END as can_create_db,
             CASE WHEN 'pg_signal_backend'=ANY(ARRAY(WITH RECURSIVE cte AS (
-            SELECT pg_roles.oid,pg_roles.rolname FROM pg_roles
+            SELECT pg_roles.oid,pg_roles.rolname FROM pg_catalog.pg_roles
                 WHERE pg_roles.oid = roles.oid
             UNION ALL
             SELECT m.roleid,pgr.rolname FROM cte cte_1
-                JOIN pg_auth_members m ON m.member = cte_1.oid
-                JOIN pg_roles pgr ON pgr.oid = m.roleid)
+                JOIN pg_catalog.pg_auth_members m ON m.member = cte_1.oid
+                JOIN pg_catalog.pg_roles pgr ON pgr.oid = m.roleid)
             SELECT rolname  FROM cte)) THEN True
             ELSE False END as can_signal_backend
         FROM
@@ -682,10 +1116,17 @@ WHERE db.datname = current_database()""")
         if manager.post_connection_sql and manager.post_connection_sql != '':
             status = self._execute(cur, manager.post_connection_sql)
             if status is not None:
-                errmsg = gettext(("Failed to execute the post connection SQL "
-                                  "with below error message:\n{msg}").format(
-                    msg=status))
-                current_app.logger.error(errmsg)
+                # Log the raw PG-returned text so the server log stays
+                # human-readable. HTML-escape only the value that crosses
+                # into the JSON response, where downstream consumers may
+                # render it as HTML.
+                current_app.logger.error(
+                    "Failed to execute the post connection SQL "
+                    "with below error message:\n%s", status)
+                errmsg = gettext(
+                    "Failed to execute the post connection SQL "
+                    "with below error message:\n{msg}").format(
+                    msg=sanitize_external_text(status))
         return errmsg
 
     def __cursor(self, server_cursor=False, scrollable=False):
@@ -809,7 +1250,7 @@ WHERE db.datname = current_database()""")
                 25,
                 'Psycopg3 Cursor: {0}'.format(str(e)))
 
-    def __internal_blocking_execute(self, cur, query, params):
+    def __internal_blocking_execute(self, cur, query, params, prepare=None):
         """
         This function executes the query using cursor's execute function,
         but in case of asynchronous connection we need to wait for the
@@ -820,10 +1261,60 @@ WHERE db.datname = current_database()""")
             cur: Cursor object
             query: SQL query to run.
             params: Extra parameters
+            prepare: force the query through PostgreSQL's PREPARE step
+                (extended query protocol) when True. Unlike the simple
+                query protocol, the server rejects more than one SQL
+                statement in a single Parse message, so this is used by
+                callers that must guarantee a single statement is
+                executed regardless of how a client-side SQL lexer
+                would have classified the text.
         """
 
         query = query.encode(self.python_encoding)
-        cur.execute(query, params)
+        try:
+            cur.execute(query, params, prepare=prepare)
+        except psycopg.Error as pe:
+            self._close_if_disconnected(pe)
+            raise
+
+    def _close_if_disconnected(self, err):
+        """
+        Close the connection when err shows the transport to the server
+        failed but libpq has not marked the connection as bad.
+
+        Some socket errors (for example EADDRNOTAVAIL after a network
+        change) leave libpq reporting the connection as open whilst it is
+        still waiting for the result of the failed query, so every later
+        query fails with "another command is already in progress" and
+        connected() never notices. Closing it lets the callers' existing
+        reconnect handling take over.
+
+        Errors the server reported carry a SQLSTATE and are left alone,
+        whatever their text says: libpq reports a socket failure without
+        one.
+        """
+        if not self.conn or self.conn.closed or \
+                getattr(err, 'sqlstate', None) or \
+                not self.is_disconnected(err):
+            return
+
+        current_app.logger.warning(
+            "Closing the connection to the database server (#{server_id}) "
+            "for the connection - '{conn_id}' after a transport "
+            "error.".format(
+                server_id=self.manager.sid,
+                conn_id=self.conn_id
+            )
+        )
+        try:
+            if self.async_ == 1:
+                self._close_async()
+            else:
+                self.conn.close()
+        except Exception as e:
+            current_app.logger.warning(
+                'Failed to close the connection after a transport '
+                'error: {0}'.format(str(e)))
 
     def execute_on_server_as_csv(self, records=2000):
         """
@@ -899,7 +1390,8 @@ WHERE db.datname = current_database()""")
             return results
 
         def gen(conn_obj, trans_obj, quote='strings', quote_char="'",
-                field_separator=',', replace_nulls_with=None):
+                field_separator=',', replace_nulls_with=None,
+                data_format='csv'):
 
             try:
                 cur.scroll(0, mode='absolute')
@@ -908,50 +1400,60 @@ WHERE db.datname = current_database()""")
             # Make sure numeric values will be fetched without quoting
             register_numeric_typecasters(cur)
             results = cur.fetchmany(records)
-            if not results:
-                yield gettext('The query executed did not return any data.')
-                return
 
             header = []
-            json_columns = []
+            type_codes = []
 
             for c in cur.ordered_description():
                 # This is to handle the case in which column name is non-ascii
-                column_name = c.to_dict()['name']
-                header.append(column_name)
-                if c.to_dict()['type_code'] in ALL_JSON_TYPES:
-                    json_columns.append(column_name)
+                column = c.to_dict()
+                header.append(column['name'])
+                type_codes.append(column['type_code'])
 
-            res_io = StringIO()
+            if not results:
+                # An empty result must still come back in the requested
+                # format: JSON/XML consumers expect a (empty) document of
+                # that type, not the CSV-era plain-text message under an
+                # application/json or application/xml content type.
+                if data_format == 'json':
+                    yield '[]'
+                elif data_format == 'xml':
+                    yield ('<?xml version="1.0" encoding="UTF-8"?>\n'
+                           '<data_output/>')
+                else:
+                    yield gettext(
+                        'The query executed did not return any data.')
+                return
 
-            if quote == 'strings':
-                quote = csv.QUOTE_NONNUMERIC
-            elif quote == 'all':
-                quote = csv.QUOTE_ALL
+            if data_format in ('json', 'xml') and len(header) == 1 and \
+                    len(results) == 1:
+                # A genuine single-row, single-column result is written as
+                # the bare value, without the usual array/row wrapper, per
+                # #3205. Confirm there really is only one row before
+                # committing to that shape: a batch boundary can make the
+                # first fetchmany() return exactly one row even though more
+                # follow.
+                more = cur.fetchmany(records)
+                if not more:
+                    yield _generate_single_value(
+                        data_format, results[0].get(header[0]),
+                        type_codes[0])
+                    return
+                results = results + more
+
+            if data_format == 'json':
+                yield from _generate_json(cur, records, results)
+            elif data_format == 'xml':
+                yield from _generate_xml(cur, records, results, header)
             else:
-                quote = csv.QUOTE_NONE
-
-            csv_writer = csv.DictWriter(
-                res_io, fieldnames=header, delimiter=field_separator,
-                quoting=quote,
-                quotechar=quote_char,
-                replace_nulls_with=replace_nulls_with
-            )
-
-            csv_writer.writeheader()
-            # Replace the null values with given string if configured.
-            if replace_nulls_with is not None:
-                results = handle_null_values(results, replace_nulls_with)
-            csv_writer.writerows(results)
-
-            yield res_io.getvalue()
-
-            while True:
-                results = cur.fetchmany(records)
-
-                if not results:
-                    break
                 res_io = StringIO()
+
+                if quote == 'strings':
+                    quote = csv.QUOTE_NONNUMERIC
+                elif quote == 'all':
+                    quote = csv.QUOTE_ALL
+                else:
+                    quote = csv.QUOTE_NONE
 
                 csv_writer = csv.DictWriter(
                     res_io, fieldnames=header, delimiter=field_separator,
@@ -960,11 +1462,34 @@ WHERE db.datname = current_database()""")
                     replace_nulls_with=replace_nulls_with
                 )
 
+                csv_writer.writeheader()
                 # Replace the null values with given string if configured.
                 if replace_nulls_with is not None:
                     results = handle_null_values(results, replace_nulls_with)
                 csv_writer.writerows(results)
+
                 yield res_io.getvalue()
+
+                while True:
+                    results = cur.fetchmany(records)
+
+                    if not results:
+                        break
+                    res_io = StringIO()
+
+                    csv_writer = csv.DictWriter(
+                        res_io, fieldnames=header, delimiter=field_separator,
+                        quoting=quote,
+                        quotechar=quote_char,
+                        replace_nulls_with=replace_nulls_with
+                    )
+
+                    # Replace the null values with given string if configured.
+                    if replace_nulls_with is not None:
+                        results = handle_null_values(results,
+                                                     replace_nulls_with)
+                    csv_writer.writerows(results)
+                    yield res_io.getvalue()
 
             try:
                 # try to reset the cursor scroll back to where it was,
@@ -1058,7 +1583,7 @@ WHERE db.datname = current_database()""")
                 print("EXception==", str(e))
 
     def execute_async(self, query, params=None, formatted_exception_msg=True,
-                      server_cursor=False):
+                      server_cursor=False, bytea_as_hex=False):
         """
         This function executes the given query asynchronously and returns
         result.
@@ -1068,6 +1593,9 @@ WHERE db.datname = current_database()""")
             params: extra parameters to the function
             formatted_exception_msg: if True then function return the
             formatted exception message
+            server_cursor: if True then use a server side cursor
+            bytea_as_hex: if True, and the connection uses the binary
+            placeholder, return bytea values as hex text instead
         """
         self.__async_cursor = None
         self.__async_query_error = None
@@ -1077,6 +1605,14 @@ WHERE db.datname = current_database()""")
 
         if not status:
             return False, str(cur)
+
+        if self.use_binary_placeholder:
+            # Apply the bytea display mode to this cursor, which may predate
+            # the call, and to the connection, so that rows read back later
+            # on it (e.g. after saving changes) are shown the same way.
+            register_binary_typecasters(self.conn, bytea_as_hex)
+            register_binary_typecasters(cur, bytea_as_hex)
+            self.__async_bytea_as_hex = bytea_as_hex
         query_id = str(secrets.choice(range(1, 9999999)))
 
         encoding = self.python_encoding
@@ -1145,6 +1681,64 @@ WHERE db.datname = current_database()""")
 
         if not status:
             return False, str(cur)
+
+        # A throwaway cursor this call creates and must close itself, as
+        # opposed to one whose ownership passes to self.__async_cursor.
+        throwaway = None
+
+        # The cursor cached for the connection lasts only for the request
+        # that created it, so when the toolbar's COMMIT or ROLLBACK arrives
+        # in a request of its own, cur is a fresh plain cursor even though
+        # the async cursor is still the server-side cursor of the query
+        # before it. A transaction-control statement must displace that
+        # cursor too, for the reason given below, and likewise the cursor
+        # an earlier one put in its place, or a ROLLBACK after a COMMIT
+        # would be reported as the COMMIT. #8991
+        if isinstance(cur, AsyncDictServerCursor) or (
+                _is_transaction_control(query) and (
+                    isinstance(self.__async_cursor, AsyncDictServerCursor) or
+                    (self.__async_cursor is not None and
+                     self.__async_cursor is
+                     self.__transaction_control_cursor))):
+            # A named/server-side cursor's execute() always runs the query
+            # as `DECLARE ... CURSOR FOR <query>`, which cannot express a
+            # transaction-control statement such as BEGIN/COMMIT/ROLLBACK.
+            # Run this one statement through a throwaway plain cursor
+            # instead, leaving the cursor cached for the connection in
+            # place for the next query to reuse. The connection's
+            # cursor_factory is AsyncDictCursor, so the throwaway carries
+            # ordered_description(), get_rowcount() and the rest of the
+            # API poll() calls.
+            cur = self.conn.cursor()
+
+            if _is_transaction_control(query):
+                # For a transaction-control statement the throwaway also
+                # has to become the async cursor, because poll() and
+                # status_message() report on that rather than on whatever
+                # this call used: the cached server-side cursor still
+                # describes the previous query and reports itself open, so
+                # a following poll() would read straight past its "not cur
+                # or cur.closed" guard and put that query's column metadata
+                # and row count back over the "no result set" the
+                # statement leaves behind.
+                #
+                # Anything else keeps the cached cursor as the async
+                # cursor. A statement such as the SELECT pg_cancel_backend()
+                # issued by cancel_transaction() has no business detaching
+                # the cursor a result set is still being paged or
+                # downloaded from.
+                #
+                # Ownership of the throwaway passes to the async cursor
+                # here, so it must not be closed below: the following
+                # poll() reads from it, and release_async_cursor() or the
+                # next query replaces it.
+                self.__async_cursor = cur
+                self.__transaction_control_cursor = cur
+                self.column_info = None
+                self.row_count = 0
+            else:
+                throwaway = cur
+
         query_id = str(secrets.choice(range(1, 9999999)))
 
         current_app.logger.log(
@@ -1191,6 +1785,9 @@ WHERE db.datname = current_database()""")
             )
             return False, errmsg
 
+        if throwaway is not None:
+            throwaway.close_cursor()
+
         return True, None
 
     def __attempt_execution_reconnect(self, fn, *args, **kwargs):
@@ -1225,7 +1822,7 @@ WHERE db.datname = current_database()""")
         )
 
     def execute_2darray(self, query, params=None,
-                        formatted_exception_msg=False):
+                        formatted_exception_msg=False, prepare=None):
         status, cur = self.__cursor()
         self.row_count = 0
 
@@ -1249,14 +1846,16 @@ WHERE db.datname = current_database()""")
             )
         )
         try:
-            self.__internal_blocking_execute(cur, query, params)
+            self.__internal_blocking_execute(
+                cur, query, params, prepare=prepare
+            )
         except psycopg.Error as pe:
             cur.close_cursor()
             if not self.connected() and self.auto_reconnect and \
                     not self.reconnecting:
                 return self.__attempt_execution_reconnect(
                     self.execute_2darray, query, params,
-                    formatted_exception_msg
+                    formatted_exception_msg, prepare
                 )
             errmsg = self._formatted_exception_msg(pe, formatted_exception_msg)
             current_app.logger.error(
@@ -1351,6 +1950,70 @@ WHERE db.datname = current_database()""")
 
         return True, {'columns': columns, 'rows': rows}
 
+    def describe_result_columns(self, query):
+        """
+        Describe the columns a query's result would have without running
+        it. The query is sent to the server in a Parse message on the
+        unnamed prepared statement, so it is only parsed, analysed and
+        rewritten, and a Describe message then fetches the name, type OID
+        and type modifier of each result column.
+
+        This is only done on an idle synchronous connection that is not in
+        a transaction block, since a query that fails to parse would abort
+        an open transaction.
+
+        Args:
+            query: SQL query to describe.
+
+        Returns:
+            (True, [{'name', 'type_oid', 'typmod'}, ...]) on success, or
+            (False, error message) otherwise.
+        """
+        not_idle = gettext(
+            'The connection is not idle, so the query cannot be described.')
+        if self.async_ or not self.connected():
+            return False, not_idle
+
+        current_app.logger.log(
+            25,
+            "Describe by {pga_user} on "
+            "{db_user}@{db_host}/{db_name} #{server_id} - "
+            "{conn_id}:\n{query}".format(
+                pga_user=current_user.email,
+                db_user=self.conn.info.user,
+                db_host=self.conn.info.host,
+                db_name=self.conn.info.dbname,
+                server_id=self.manager.sid,
+                conn_id=self.conn_id,
+                query=query
+            )
+        )
+
+        ok = psycopg.pq.ExecStatus.COMMAND_OK
+        with self.conn.lock:
+            # Checked under the lock, so that no other request can open a
+            # transaction between the check and the Parse.
+            if self.conn.info.transaction_status != \
+                    psycopg.pq.TransactionStatus.IDLE:
+                return False, not_idle
+            pgconn = self.conn.pgconn
+            try:
+                res = pgconn.prepare(
+                    b'', query.encode(self.python_encoding))
+                if res.status == ok:
+                    res = pgconn.describe_prepared(b'')
+            except (psycopg.Error, UnicodeEncodeError) as e:
+                return False, str(e)
+            if res.status != ok:
+                return False, (res.error_message or b'').decode(
+                    self.python_encoding, 'replace').strip()
+
+            return True, [{
+                'name': res.fname(i).decode(self.python_encoding),
+                'type_oid': res.ftype(i),
+                'typmod': res.fmod(i)
+            } for i in range(res.nfields)]
+
     def async_fetchmany_2darray(self, records=2000,
                                 from_rownum=0, to_rownum=0,
                                 formatted_exception_msg=False):
@@ -1431,7 +2094,18 @@ WHERE db.datname = current_database()""")
             if not crypt_key_present:
                 return False, crypt_key, password
 
-            password = decrypt(password, crypt_key).decode()
+            try:
+                password = decrypt(password, crypt_key).decode()
+            except DECRYPT_ERRORS as e:
+                current_app.logger.warning(
+                    'Ignoring the saved password of the server (#{0}) as it '
+                    'could not be decrypted. Error: {1}'.format(
+                        getattr(manager, 'sid', None), str(e)),
+                    exc_info=True
+                )
+                # Recoverable: report success so reset() goes on and tries to
+                # connect without the password (e.g. through a passfile).
+                return True, '', None
         return True, '', password
 
     def reset(self):
@@ -1440,18 +2114,20 @@ WHERE db.datname = current_database()""")
         pg_conn = None
         manager = self.manager
 
-        is_return, return_value, password = self._decrypt_password(manager)
-        if is_return:
+        decrypted, return_value, password = self._decrypt_password(manager)
+        if not decrypted:
             return False, return_value
 
         try:
-            with ConnectionLocker(manager.kerberos_conn):
-                # Create the connection string
-                connection_string = manager.create_connection_string(
-                    self.db, manager.user, password)
-
-                pg_conn = psycopg.connect(connection_string,
-                                          cursor_factory=DictCursor)
+            pg_conn, checked = self._open_physical_connection(
+                password, self.db, manager.user,
+                lambda connection_string: psycopg.connect(
+                    connection_string, cursor_factory=DictCursor))
+        except PermissionError as e:
+            return False, str(e)
+        except OAuthTokenError as exc:
+            return False, self._token_error_message(
+                exc, ' while resetting the connection')
         except psycopg.Error as e:
             if hasattr(e, 'pgerror'):
                 msg = e.pgerror
@@ -1467,13 +2143,20 @@ WHERE db.datname = current_database()""")
                     """
 Failed to reset the connection to the server due to following error:
 {0}"""
-                ).Format(msg)
+                ).format(msg)
             )
             return False, msg
 
         pg_conn.notices = deque([], self.ASYNC_NOTICE_MAXLENGTH)
-        self.conn = pg_conn
-        self.__backend_pid = pg_conn.info.backend_pid
+
+        def publish():
+            self.conn = pg_conn
+            self.__backend_pid = pg_conn.info.backend_pid
+
+        superseded = self._publish_unless_superseded(
+            pg_conn, checked, publish)
+        if superseded:
+            return False, superseded
 
         return True, None
 
@@ -1486,18 +2169,70 @@ Failed to reset the connection to the server due to following error:
         return self.__async_query_error
 
     def ping(self):
-        return self.execute_scalar('SELECT 1')
+        """
+        Check if the connection is actually alive by executing a lightweight
+        query.  Unlike connected(), which only inspects local state, this
+        sends traffic to the server and will detect stale / half-open TCP
+        connections that were silently dropped by firewalls or the OS while
+        pgAdmin was idle.
+
+        Returns True if alive, False otherwise.
+        """
+        if not self.connected():
+            return False
+
+        try:
+            # Check the transaction status before executing the ping
+            # query.  If a query is already in progress (ACTIVE) or we
+            # are inside a transaction block (INTRANS / INERROR), running
+            # SELECT 1 would fail or disrupt the ongoing operation.  In
+            # those states the connection is evidently alive, so just
+            # return True.
+            #   0 = IDLE     — safe to send a query
+            #   1 = ACTIVE   — command in progress, connection is alive
+            #   2 = INTRANS  — in transaction block, connection is alive
+            #   3 = INERROR  — in failed transaction, connection is alive
+            if self.conn.info.transaction_status != 0:
+                return True
+
+            cur = self.conn.cursor()
+            cur.execute("SELECT 1")
+            cur.close()
+            return True
+        except Exception:
+            try:
+                self.conn.close()
+            except Exception:
+                pass
+            self.conn = None
+            return False
 
     def _release(self):
-        if self.wasConnected:
-            if self.conn:
-                if self.async_ == 0:
-                    self.conn.close()
-                elif self.async_ == 1:
-                    self._close_async()
-                self.conn = None
-            self.password = None
-            self.wasConnected = False
+        # The cursor of the last asynchronous query holds every row it
+        # fetched, so drop it with the connection; otherwise a Connection
+        # object that outlives its release keeps the whole result set in
+        # memory.
+        cur = self.__async_cursor
+        self.__async_cursor = None
+
+        try:
+            if self.wasConnected:
+                if self.conn:
+                    if self.async_ == 0:
+                        self.conn.close()
+                    elif self.async_ == 1:
+                        self._close_async()
+                    self.conn = None
+                self.password = None
+                self.wasConnected = False
+        finally:
+            if cur is not None and not cur.closed:
+                try:
+                    cur.close_cursor()
+                except Exception as e:
+                    current_app.logger.warning(
+                        'Failed to close the cursor of a released '
+                        'connection: {0}'.format(str(e)))
 
     def _close_async(self):
         async def _close_conn(conn):
@@ -1590,6 +2325,11 @@ Failed to reset the connection to the server due to following error:
         return self.row_count
 
     @property
+    def async_bytea_as_hex(self):
+        """Whether the last async query returned bytea values as hex."""
+        return self.__async_bytea_as_hex
+
+    @property
     def total_rows(self):
         if self.__async_cursor is None:
             return 0
@@ -1620,28 +2360,67 @@ Failed to reset the connection to the server due to following error:
         status = True
         msg = ''
 
+        # A token method cancels with libpq's cancel request, which carries
+        # only the backend's cancel key: no token is requested or sent to
+        # cancel a query, even by a manager whose settings are stale and
+        # being released (see Driver.connection_manager()). This holds
+        # whichever connection cancels it: running pg_cancel_backend() on
+        # this one could reconnect it, which requests a token.
+        if self.manager.auth_method not in (None, '', AUTH_METHOD_PASSWORD):
+            if cancel_conn.conn is None or cancel_conn.conn.closed:
+                return False, gettext(
+                    "Not connected to the database server.")
+            try:
+                cancel_conn.conn.cancel()
+            except psycopg.Error as e:
+                return False, str(e)
+            cancel_conn.execution_aborted = True
+            return True, ''
+
         # if backend pid is same then create a new connection
         # to cancel the query and release it.
         if cancel_conn.__backend_pid == self.__backend_pid:
             password = getattr(self.manager, 'password', None)
             if password:
+                # Decrypting the password needs the logged-in user's key.
+                # Logging out a session whose user is not authenticated,
+                # such as a locked account, still releases its connections.
+                if not current_user.is_authenticated:
+                    return False, self.UNAUTHORIZED_REQUEST
+
                 # Fetch Logged in User Details.
                 user = User.query.filter_by(id=current_user.id).first()
                 if user is None:
                     return False, self.UNAUTHORIZED_REQUEST
 
-                crypt_key_present, crypt_key = get_crypt_key()
-                if not crypt_key_present:
-                    return False, crypt_key
-                password = decrypt(password, crypt_key).decode()
+                if getattr(self.manager, 'pga_user', None) not in (
+                        None, getattr(current_user, 'fs_uniquifier', None)):
+                    # The saved password is encrypted with the key of the
+                    # pgAdmin user the connection belongs to, which is not
+                    # available when another user's request is cleaning up
+                    # idle sessions, so connect without it rather than
+                    # decrypt it with the wrong key.
+                    password = None
+                else:
+                    crypt_key_present, crypt_key = get_crypt_key()
+                    if not crypt_key_present:
+                        return False, crypt_key
+                    try:
+                        password = decrypt(password, crypt_key).decode()
+                    except DECRYPT_ERRORS as e:
+                        current_app.logger.warning(
+                            'Ignoring the saved password of the server '
+                            '(#{0}) as it could not be decrypted. '
+                            'Error: {1}'.format(self.manager.sid, str(e)),
+                            exc_info=True
+                        )
+                        password = None
 
             try:
-                with ConnectionLocker(self.manager.kerberos_conn):
-                    connection_string = self.manager.create_connection_string(
-                        self.db, self.manager.user, password)
-
-                    pg_conn = psycopg.connect(connection_string,
-                                              cursor_factory=DictCursor)
+                pg_conn, _ = self._open_physical_connection(
+                    password, self.db, self.manager.user,
+                    lambda connection_string: psycopg.connect(
+                        connection_string, cursor_factory=DictCursor))
 
                 # Get the cursor and run the query
                 cur = pg_conn.cursor()
@@ -1650,6 +2429,13 @@ Failed to reset the connection to the server due to following error:
                 # Close the connection
                 pg_conn.close()
 
+            except PermissionError as e:
+                status = False
+                msg = str(e)
+            except OAuthTokenError as exc:
+                status = False
+                msg = self._token_error_message(
+                    exc, ' while cancelling the query')
             except psycopg.Error as e:
                 status = False
                 if hasattr(e, 'pgerror'):
@@ -1915,6 +2701,25 @@ Failed to reset the connection to the server due to following error:
             else:
                 return query
 
+    @staticmethod
+    def _restore_cursor_position(cur, pos):
+        """
+        Move the cursor back to pos, the index of the next row to fetch.
+        :param cur: cursor object
+        :param pos: position to restore
+        """
+        try:
+            cur.scroll(pos, mode='absolute')
+        except IndexError:
+            # A client-side cursor that has read every row sits one past
+            # the last row, which psycopg will not scroll to, so move to
+            # the last row and read it to leave the cursor exhausted again.
+            # Server-side cursors never raise here.
+            if pos < 1:
+                raise
+            cur.scroll(pos - 1, mode='absolute')
+            cur.fetchone()
+
     def download_binary_data(self, cur, params):
         """
         This function will return the binary data for the given query.
@@ -1938,7 +2743,7 @@ Failed to reset the connection to the server due to following error:
                 row = cur.fetchone()
             finally:
                 # Always restore the cursor position
-                cur.scroll(saved_pos, mode='absolute')
+                self._restore_cursor_position(cur, saved_pos)
 
             if row is None or col_pos >= len(row):
                 return internal_server_error(
@@ -1953,4 +2758,4 @@ Failed to reset the connection to the server due to following error:
         finally:
             # Always restore the original typecasters
             # (works on connection or cursor)
-            register_binary_typecasters(cur)
+            register_binary_typecasters(cur, self.__async_bytea_as_hex)

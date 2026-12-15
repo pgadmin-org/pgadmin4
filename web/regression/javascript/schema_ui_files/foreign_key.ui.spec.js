@@ -11,6 +11,8 @@
 import { SCHEMA_STATE_ACTIONS } from '../../../pgadmin/static/js/SchemaView';
 import BaseUISchema from '../../../pgadmin/static/js/SchemaView/base_schema.ui';
 import _ from 'lodash';
+import { screen } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import * as nodeAjax from '../../../pgadmin/browser/static/js/node_ajax';
 import { getNodeForeignKeySchema } from '../../../pgadmin/browser/server_groups/servers/databases/schemas/tables/constraints/foreign_key/static/js/foreign_key.ui';
 import TableSchema from '../../../pgadmin/browser/server_groups/servers/databases/schemas/tables/static/js/table.ui';
@@ -45,10 +47,13 @@ describe('ForeignKeySchema', ()=>{
   beforeAll(()=>{
     jest.spyOn(nodeAjax, 'getNodeAjaxOptions').mockReturnValue(Promise.resolve([]));
     jest.spyOn(nodeAjax, 'getNodeListByName').mockReturnValue(Promise.resolve([]));
-    schemaObj = getNodeForeignKeySchema({}, {}, {Nodes: {table: {}}});
   });
 
   beforeEach(()=>{
+    // A fresh schema per test, as each dialog gets in the product; the
+    // properties view mutates its fields (helpMessage), which would otherwise
+    // leak into the grid cells rendered by later tests.
+    schemaObj = getNodeForeignKeySchema({}, {}, {Nodes: {table: {}}});
     genericBeforeEach();
   });
 
@@ -176,6 +181,143 @@ describe('ForeignKeySchema', ()=>{
 
   });
 
+  it.each([false, true])('table column addition preserves mappings and header (initialized: %s)', (initialized)=>{
+    schemaObj.top = new TableSchema({}, null);
+    let state = {oid: 140391, columns: [
+      {local_column: 'id', references: 180191, referenced: 'rid'},
+      {local_column: 'other', references: 180191, referenced: 'other_id'},
+    ]};
+    let original = _.cloneDeep(state);
+    if(initialized) {
+      schemaObj.fkHeaderSchema.state = {
+        initData: {references: 180191, _disable_references: false},
+        data: {references: 190191},
+      };
+    }
+    let headerState = _.cloneDeep(schemaObj.fkHeaderSchema.state);
+
+    expect(getFieldDepChange(schemaObj, 'columns')(state, ['columns'], null, {
+      type: SCHEMA_STATE_ACTIONS.ADD_ROW,
+      path: ['columns'],
+    })).toEqual({columns: original.columns});
+    expect(state).toEqual(original);
+    expect(schemaObj.fkHeaderSchema.state).toEqual(headerState);
+  });
+
+  it.each([false, true])('mapping addition captures the reference and locks the header (in table: %s)', (inTable)=>{
+    if(inTable) {
+      schemaObj.top = new TableSchema({}, null);
+    }
+    schemaObj.fkHeaderSchema.state = {
+      initData: {references: null, _disable_references: false},
+      data: {references: 180191},
+    };
+    let state = {columns: [{local_column: 'id', referenced: 'rid'}]};
+    let path = inTable ? ['foreign_key', 0, 'columns'] : ['columns'];
+
+    expect(getFieldDepChange(schemaObj, 'columns')(state, path, null, {
+      type: SCHEMA_STATE_ACTIONS.ADD_ROW,
+      path,
+    })).toEqual({columns: state.columns});
+    expect(schemaObj.fkHeaderSchema.origData).toEqual({
+      references: 180191, _disable_references: true,
+    });
+  });
+
+  it('a foreign key that is not enforced cannot be validated', ()=>{
+    let field = _.find(schemaObj.fields, (f)=>f.id=='convalidated');
+
+    expect(field.depChange({conenforced: false, convalidated: true})).toEqual({
+      convalidated: false,
+    });
+    expect(field.depChange({conenforced: true})).toBeUndefined();
+    expect(field.readonly({conenforced: false})).toBe(true);
+    expect(field.readonly({conenforced: true})).toBe(false);
+  });
+
+  it('enforcing an existing foreign key again restores its validation', ()=>{
+    let field = _.find(schemaObj.fields, (f)=>f.id=='convalidated');
+
+    schemaObj.state = {initData: {oid: 1234, conenforced: true, convalidated: true}};
+    expect(field.depChange({oid: 1234, conenforced: true, convalidated: false}, ['conenforced']))
+      .toEqual({convalidated: true});
+    expect(field.readonly({oid: 1234, conenforced: true})).toBe(true);
+
+    schemaObj.state = {initData: {oid: 1234, conenforced: true, convalidated: false}};
+    expect(field.depChange({oid: 1234, conenforced: true, convalidated: false}, ['conenforced']))
+      .toEqual({convalidated: false});
+    expect(field.readonly({oid: 1234, conenforced: true})).toBe(false);
+  });
+
+  it('validating an existing NOT VALID foreign key is not undone', ()=>{
+    let field = _.find(schemaObj.fields, (f)=>f.id=='convalidated');
+
+    schemaObj.state = {initData: {oid: 1234, conenforced: true, convalidated: false}};
+    // SchemaView calls depChange when Validated? itself changes.
+    expect(field.depChange({oid: 1234, conenforced: true, convalidated: true}, ['convalidated']))
+      .toBeUndefined();
+    expect(field.readonly({oid: 1234, conenforced: true, convalidated: true})).toBe(false);
+  });
+
+  it('Validated? stays on when switched on in the edit dialog', async ()=>{
+    await getEditView(schemaObj, ()=>Promise.resolve({
+      oid: 1234, name: 'fk', conenforced: true, convalidated: false, columns: [],
+    }));
+    const user = userEvent.setup();
+    await user.click(screen.getByRole('tab', {name: 'Definition'}));
+
+    // The switch has no accessible name, so find it through its label.
+    const getSwitch = ()=>document.getElementById(
+      screen.getByText('Validated?').closest('label').htmlFor
+    );
+    expect(getSwitch().checked).toBe(false);
+    await user.click(getSwitch());
+    expect(getSwitch().checked).toBe(true);
+  });
+
+  it('validating a foreign key in the table dialog is not undone', ()=>{
+    let field = _.find(schemaObj.fields, (f)=>f.id=='convalidated');
+    schemaObj.top = new TableSchema({}, null);
+    schemaObj.top.state = {initData: {
+      foreign_key: [{cid: 'c1', oid: 1234, conenforced: true, convalidated: false}],
+    }};
+    let state = {cid: 'c1', oid: 1234, conenforced: true, convalidated: true};
+
+    // Validated? itself changed: leave it alone.
+    expect(field.depChange(state, ['foreign_key', 0, 'convalidated'])).toBeUndefined();
+    // Enforced? changed: restore the original validation.
+    expect(field.depChange({...state, convalidated: true}, ['foreign_key', 0, 'conenforced']))
+      .toEqual({convalidated: false});
+  });
+
+  it('enforcing a foreign key that was not enforced validates it', ()=>{
+    let field = _.find(schemaObj.fields, (f)=>f.id=='convalidated');
+
+    schemaObj.state = {initData: {oid: 1234, conenforced: false, convalidated: false}};
+    expect(field.depChange({oid: 1234, conenforced: true, convalidated: false}, ['conenforced']))
+      .toEqual({convalidated: true});
+    expect(field.readonly({oid: 1234, conenforced: true})).toBe(true);
+  });
+
+  it('a foreign key using PERIOD only allows NO ACTION', ()=>{
+    for(const id of ['confupdtype', 'confdeltype']) {
+      let field = _.find(schemaObj.fields, (f)=>f.id==id);
+      expect(field.depChange({conperiod: true})).toEqual({[id]: 'a'});
+      expect(field.depChange({conperiod: false})).toBeUndefined();
+      expect(field.readonly({conperiod: true})).toBe(true);
+      expect(field.readonly({conperiod: false})).toBeFalsy();
+    }
+  });
+
+  it('table column addition is a no-op for a removed foreign key', ()=>{
+    schemaObj.top = new TableSchema({}, null);
+    expect(getFieldDepChange(schemaObj, 'columns')(undefined, ['columns'], null, {
+      type: SCHEMA_STATE_ACTIONS.ADD_ROW,
+      path: ['columns'],
+    })).toBeUndefined();
+    expect(schemaObj.fkHeaderSchema.state).toBeNull();
+  });
+
   it('columns formatter', ()=>{
     let formatter = _.find(schemaObj.fields, (f)=>f.id=='columns').cell().controlProps.formatter;
     expect(formatter.fromRaw([{
@@ -196,6 +338,13 @@ describe('ForeignKeySchema', ()=>{
     expect(setError).toHaveBeenCalledWith('coveringindex', 'Please specify covering index name.');
 
     state.coveringindex = 'asdas';
+    expect(schemaObj.validate(state, setError)).toBe(false);
+
+    state.conperiod = true;
+    expect(schemaObj.validate(state, setError)).toBe(true);
+    expect(setError).toHaveBeenCalledWith('columns', 'A foreign key using PERIOD needs at least two columns.');
+
+    state.columns = ['id', 'valid_at'];
     expect(schemaObj.validate(state, setError)).toBe(false);
   });
 });

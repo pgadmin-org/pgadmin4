@@ -8,6 +8,7 @@
 ##########################################################################
 """Implements Backup Utility"""
 
+import os
 import json
 import copy
 import functools
@@ -18,7 +19,9 @@ from flask_babel import gettext
 from pgadmin.user_login_check import pga_login_required
 from pgadmin.misc.bgprocess.processes import BatchProcess, IProcessDesc
 from pgadmin.utils import PgAdminModule, does_utility_exist, get_server, \
-    filename_with_file_manager_path
+    filename_with_file_manager_path, utility_conninfo, \
+    utility_connection_params, database_conninfo, client_files_isolated, \
+    open_utility_file_or_error
 from pgadmin.utils.ajax import make_json_response, bad_request, unauthorized
 
 from config import PG_DEFAULT_DRIVER
@@ -130,8 +133,7 @@ class BackupMessage(IProcessDesc):
             driver = get_driver(PG_DEFAULT_DRIVER)
             manager = driver.connection_manager(self.sid)
 
-            host = manager.local_bind_host if manager.use_ssh_tunnel \
-                else s.host
+            host = s.host
             port = manager.local_bind_port if manager.use_ssh_tunnel \
                 else s.port
 
@@ -221,8 +223,8 @@ def _get_args_params_values(data, conn, backup_obj_type, backup_file, server,
     from pgadmin.utils.driver import get_driver
     driver = get_driver(PG_DEFAULT_DRIVER)
 
-    host, port = (manager.local_bind_host, manager.local_bind_port) \
-        if manager.use_ssh_tunnel else (server.host, server.port)
+    host = server.host
+    port = manager.local_bind_port if manager.use_ssh_tunnel else server.port
 
     args = ['--file', backup_file]
 
@@ -257,8 +259,23 @@ def _get_args_params_values(data, conn, backup_obj_type, backup_file, server,
             args.append(val)
 
     if backup_obj_type != 'objects':
-        args.append('--database')
-        args.append(server.maintenance_db)
+        # Never pass the maintenance database name directly: pg_dumpall
+        # expands a --database value containing "=" into a connection
+        # string, whose keywords (passfile, sslcert, service, servicefile,
+        # host...) would override the connection settings pgAdmin sets, or
+        # select a service. See database_conninfo().
+        args.extend(['--database', database_conninfo(server.maintenance_db)])
+        if client_files_isolated():
+            # pg_dumpall's --database conninfo does not reach the pg_dump
+            # processes it starts, but its --dbname keywords do, so pass
+            # the client files this way too.
+            args.extend(['--dbname', utility_conninfo(
+                None, utility_connection_params(manager, server))])
+    else:
+        # Never pass the user-supplied database name directly: see
+        # database_conninfo() for why it is wrapped in a connection string.
+        args.extend(['--dbname', utility_conninfo(
+            data['database'], utility_connection_params(manager, server))])
 
     if backup_obj_type == 'globals':
         args.append('--globals-only')
@@ -294,6 +311,14 @@ def _get_args_params_values(data, conn, backup_obj_type, backup_file, server,
               data.get('only_tablespaces', None))
     set_param('only_roles', '--roles-only',
               data.get('only_roles', None))
+    # pg_dump rejects --statistics-only alongside --data-only or
+    # --schema-only, so suppress it the same way --schema-only is suppressed
+    # above. The dialog disables the switches, but a request can still arrive
+    # with both set.
+    set_param('only_statistics', '--statistics-only',
+              manager.version >= 180000 and
+              not data.get('only_data', None) and
+              not data.get('only_schema', None))
 
     # Sections
     set_param('pre_data', '--section=pre-data')
@@ -317,6 +342,17 @@ def _get_args_params_values(data, conn, backup_obj_type, backup_file, server,
     set_param('dns_table_access_method', '--no-table-access-method',
               manager.version >= 150000)
     set_param('dns_no_role_passwords', '--no-role-passwords')
+    set_param('no_policies', '--no-policies', manager.version >= 180000)
+    # Each of these conflicts with the matching --*-only option.
+    set_param('no_data', '--no-data',
+              manager.version >= 180000 and
+              not data.get('only_data', None))
+    set_param('no_schema', '--no-schema',
+              manager.version >= 180000 and
+              not data.get('only_schema', None))
+    set_param('no_statistics', '--no-statistics',
+              manager.version >= 180000 and
+              not data.get('only_statistics', None))
 
     # Query Options
     set_param('use_insert_commands', '--inserts')
@@ -353,6 +389,15 @@ def _get_args_params_values(data, conn, backup_obj_type, backup_file, server,
     set_param('verbose', '--verbose')
     set_param('dqoute', '--quote-all-identifiers')
     set_param('use_set_session_auth', '--use-set-session-authorization')
+    # pg_dump rejects --statistics alongside --data-only, --schema-only or
+    # --no-statistics. Statistics are not dumped by default, so dropping
+    # --statistics gives the result the other option asked for.
+    set_param('statistics', '--statistics',
+              manager.version >= 180000 and
+              not data.get('only_data', None) and
+              not data.get('only_schema', None) and
+              not data.get('no_statistics', None))
+    set_param('sequence_data', '--sequence-data', manager.version >= 180000)
     set_value('exclude_schema', '--exclude-schema')
     set_value('extra_float_digits', '--extra-float-digits', None,
               manager.version >= 120000)
@@ -420,13 +465,26 @@ def create_backup_objects_job(sid):
     data = json.loads(request.data)
     backup_obj_type = data.get('type', 'objects')
 
+    # A target database is mandatory for an object backup. Reject an
+    # empty/missing value up front: otherwise the empty name would make libpq
+    # fall back to a database named after the login role, silently backing
+    # up the wrong database instead of failing safely. Server and globals
+    # backups connect to the maintenance database instead, so they need no
+    # database here.
+    if backup_obj_type == 'objects' and not data.get('database'):
+        return bad_request(
+            errormsg=gettext("Database parameter is required."))
+
     try:
         backup_file = filename_with_file_manager_path(
             data['file'], (data.get('format', '') != 'directory'))
     except PermissionError as e:
-        return unauthorized(errormsg=str(e))
+        return unauthorized(errormsg=e.strerror or str(e))
     except Exception as e:
-        return bad_request(errormsg=str(e))
+        # str(e) would include the user's absolute storage path (e.g. the
+        # OSError from a symlinked parent directory); strerror is the reason
+        # without the path, matching open_utility_file_or_error().
+        return bad_request(errormsg=getattr(e, 'strerror', None) or str(e))
 
     # Fetch the server details like hostname, port, roles etc
     server = get_server(sid)
@@ -466,12 +524,27 @@ def create_backup_objects_job(sid):
     escaped_args = [
         escape_dquotes_process_arg(arg) for arg in args
     ]
+
+    # In server mode, open the target ourselves without following a leaf
+    # symbolic link and hand the utility /dev/fd/N, so it cannot be tricked
+    # into writing elsewhere between the path check and its own open. A
+    # directory (directory format) cannot be handed over that way; only the
+    # directory itself is checked, so a symbolic link planted inside it by
+    # someone who can write to the storage directory is still followed.
+    utility_file, fd, error = open_utility_file_or_error(
+        backup_file, for_write=True,
+        is_directory=data.get('format', '') == 'directory')
+    if error:
+        return error
+
+    # The file is the value of the --file option.
+    launch_args = list(escaped_args)
+    if fd is not None:
+        launch_args[escaped_args.index('--file') + 1] = utility_file
     try:
         bfile = data['file'].encode('utf-8') \
             if hasattr(data['file'], 'encode') else data['file']
         if backup_obj_type == 'objects':
-            args.append(data['database'])
-            escaped_args.append(data['database'])
             p = BatchProcess(
                 desc=BackupMessage(
                     BACKUP.OBJECT, server.id, bfile,
@@ -492,7 +565,8 @@ def create_backup_objects_job(sid):
             )
 
         p.set_env_variables(server)
-        p.start()
+        p.start(args=launch_args,
+                pass_fds=(fd,) if fd is not None else ())
         jid = p.id
     except Exception as e:
         current_app.logger.exception(e)
@@ -501,6 +575,9 @@ def create_backup_objects_job(sid):
             success=0,
             errormsg=str(e)
         )
+    finally:
+        if fd is not None:
+            os.close(fd)
 
     # Return response
     return make_json_response(
@@ -511,6 +588,7 @@ def create_backup_objects_job(sid):
 @blueprint.route(
     '/utility_exists/<int:sid>/<backup_obj_type>', endpoint='utility_exists'
 )
+@permissions_required(AllPermissionTypes.tools_backup)
 @pga_login_required
 def check_utility_exists(sid, backup_obj_type):
     """
@@ -553,6 +631,7 @@ def check_utility_exists(sid, backup_obj_type):
 @blueprint.route(
     '/objects/<int:sid>/<int:did>/<int:scid>', endpoint='schema_objects'
 )
+@permissions_required(AllPermissionTypes.tools_backup)
 @pga_login_required
 def objects(sid, did, scid=None):
     """

@@ -8,11 +8,12 @@
 ##########################################################################
 
 """A blueprint module implementing the sqleditor frame."""
+import codecs
 import os
 import pickle
 import re
 import secrets
-from urllib.parse import unquote
+from urllib.parse import quote as url_quote, unquote
 from threading import Lock
 from io import BytesIO
 import threading
@@ -22,6 +23,7 @@ import json
 
 from sqlalchemy import or_
 
+import config
 from config import PG_DEFAULT_DRIVER, ALLOW_SAVE_PASSWORD
 from werkzeug.user_agent import UserAgent
 from flask import Response, url_for, render_template, session, current_app, \
@@ -29,7 +31,7 @@ from flask import Response, url_for, render_template, session, current_app, \
 from flask import request
 from flask_babel import gettext
 from pgadmin.tools.sqleditor.utils.query_tool_connection_check \
-    import query_tool_connection_check
+    import query_tool_connection_check, connect_as_transaction_user
 from pgadmin.user_login_check import pga_login_required
 from flask_security import current_user, permissions_required
 from pgadmin.misc.file_manager import Filemanager
@@ -42,10 +44,16 @@ from pgadmin.tools.sqleditor.utils.start_running_query import StartRunningQuery
 from pgadmin.tools.sqleditor.utils.update_session_grid_transaction import \
     update_session_grid_transaction
 from pgadmin.utils import PgAdminModule
-from pgadmin.utils import get_storage_directory
+from pgadmin.utils import get_storage_directory, str_to_bool
 from pgadmin.utils.ajax import make_json_response, bad_request, \
     success_return, internal_server_error, service_unavailable, gone
-from pgadmin.utils.driver import get_driver
+from pgadmin.utils.driver import get_driver, new_conn_id, \
+    release_conn_by_id
+from pgadmin.utils.driver.abstract import BaseDriver
+from pgadmin.utils.crypto import encrypt
+from pgadmin.utils.master_password import get_crypt_key
+from pgadmin.utils.auth_method import is_token_auth_method
+from pgadmin.utils.token_auth import sign_in_again_response
 from pgadmin.utils.exception import ConnectionLost, SSHTunnelConnectionLost, \
     CryptKeyMissing, ObjectGone
 from pgadmin.browser.utils import underscore_escape
@@ -53,7 +61,7 @@ from pgadmin.utils.menu import MenuItem
 from pgadmin.utils.csrf import pgCSRFProtect
 from pgadmin.utils.sqlautocomplete.autocomplete import SQLAutoComplete
 from pgadmin.tools.sqleditor.utils.query_tool_preferences import \
-    register_query_tool_preferences
+    register_query_tool_preferences, get_display_bytea_as_hex
 from pgadmin.tools.sqleditor.utils.filter_dialog import FilterDialog
 from pgadmin.tools.sqleditor.utils.query_history import QueryHistory
 from pgadmin.tools.sqleditor.utils.macros import get_macros, \
@@ -80,8 +88,47 @@ from pgadmin.utils.driver.psycopg3.typecast import \
 MODULE_NAME = 'sqleditor'
 TRANSACTION_STATUS_CHECK_FAILED = gettext("Transaction status check failed.")
 _NODES_SQL = 'nodes.sql'
+# Rows fetched per batch when saving results to a file. Every fetch runs in a
+# fresh asyncio event loop, and on Windows each new loop opens a loopback TCP
+# socket pair, so ten-row batches meant tens of thousands of short-lived
+# sockets for a large result; that is the likely cause of downloads stalling
+# part-way through on Windows (#9915).
+DOWNLOAD_BATCH_SIZE = 2000
 sqleditor_close_session_lock = Lock()
+# Query Tool connection ids. A prefix keeps a newly chosen id from matching
+# a numeric id that another tool still generates, or a numeric entry left in
+# the connection manager. The suffix is a UUID4 in hex, so two Query Tool
+# connections cannot pick the same id either. Transaction ids stay numeric.
+_CONN_ID_PREFIX = 'qt_'
+_CONN_ID_AC_PREFIX = 'qtac_'
+# SQLAutoComplete objects, keyed by _auto_complete_key(). Each one holds a
+# live connection belonging to the session that created it, so the key must
+# include the session as well as the client-chosen transaction id; otherwise
+# another session using the same id would be given someone else's connection.
 auto_complete_objects = dict()
+
+
+def _auto_complete_key(trans_id):
+    """
+    Return the key for the current session's SQLAutoComplete object for the
+    given transaction id. Connection managers are held per session (see
+    connection_manager() in the driver), so the cache is scoped the same way.
+    """
+    return session.sid, int(trans_id)
+
+
+def _release_session_auto_complete(session_id):
+    """
+    Drop every SQLAutoComplete object belonging to the given session. Called
+    by the driver when it releases the connections of a session that has
+    expired without logging out, as their connections are no longer usable.
+    """
+    for key in [k for k in list(auto_complete_objects)
+                if k[0] == session_id]:
+        auto_complete_objects.pop(key, None)
+
+
+BaseDriver.register_session_gc_callback(_release_session_auto_complete)
 
 
 class SqlEditorModule(PgAdminModule):
@@ -191,6 +238,7 @@ def index():
     methods=["PUT", "POST"],
     endpoint="initialize_viewdata"
 )
+@permissions_required(AllPermissionTypes.tools_query_tool)
 @pga_login_required
 def initialize_viewdata(trans_id, cmd_type, obj_type, sgid, sid, did, obj_id):
     """
@@ -233,13 +281,22 @@ def initialize_viewdata(trans_id, cmd_type, obj_type, sgid, sid, did, obj_id):
             status=410, success=0,
             errormsg=gettext("Could not find the required server.")
         )
+    if server.shared and server.user_id != current_user.id:
+        # A non-owner connects with their own method and password, as in
+        # _init_sqleditor(). Import here to avoid circular dependency.
+        from pgadmin.browser.server_groups.servers import ServerModule
+        shared_server = ServerModule.get_shared_server(server, sgid)
+        if shared_server is not None:
+            server = ServerModule.get_shared_server_properties(
+                server, shared_server)
     if kwargs.get('password', None) is None:
         kwargs['encpass'] = server.password
     else:
         kwargs['encpass'] = None
 
-    # Create asynchronous connection using random connection id.
-    conn_id = str(secrets.choice(range(1, 9999999)))
+    # Create the asynchronous connection with an id that cannot collide
+    # with a numeric id already held by the connection manager.
+    conn_id = new_conn_id(_CONN_ID_PREFIX)
     try:
         manager = get_driver(PG_DEFAULT_DRIVER).connection_manager(sid)
         # default_conn is same connection which is created when user connect to
@@ -255,7 +312,11 @@ def initialize_viewdata(trans_id, cmd_type, obj_type, sgid, sid, did, obj_id):
             conn,**kwargs)
         if not status:
             current_app.logger.error(msg)
-            if is_ask_password:
+            if conn.sign_in_again is True:
+                return sign_in_again_response(server, msg)
+            # A token method has no database password to ask for.
+            if is_ask_password and not is_token_auth_method(
+                    server.auth_method):
                 return make_json_response(
                     success=0,
                     status=428,
@@ -264,6 +325,9 @@ def initialize_viewdata(trans_id, cmd_type, obj_type, sgid, sid, did, obj_id):
                         "username": user or server.username,
                         "errmsg": msg,
                         "prompt_password": True,
+                        "save_password": bool(
+                            _get_save_password_target(
+                                server).save_password),
                         "allow_save_password": True
                         if ALLOW_SAVE_PASSWORD and
                         session.get('allow_save_password', None)
@@ -283,11 +347,15 @@ def initialize_viewdata(trans_id, cmd_type, obj_type, sgid, sid, did, obj_id):
     status, msg = default_conn.connect()
     if not status:
         current_app.logger.error(msg)
+        if default_conn.sign_in_again is True:
+            return sign_in_again_response(server, msg)
         return internal_server_error(errormsg=str(msg))
 
     status, msg = conn.connect()
     if not status:
         current_app.logger.error(msg)
+        if conn.sign_in_again is True:
+            return sign_in_again_response(server, msg)
         return internal_server_error(errormsg=str(msg))
     try:
         # if object type is partition then it is nothing but a table.
@@ -319,7 +387,15 @@ def initialize_viewdata(trans_id, cmd_type, obj_type, sgid, sid, did, obj_id):
     if str(trans_id) in sql_grid_data:
         old_trans_obj = pickle.loads(
             sql_grid_data[str(trans_id)]['command_obj'])
-        if old_trans_obj.did == did and old_trans_obj.obj_id == obj_id:
+        # Only restore the filter/sorting when the previously stored object is
+        # a filter-capable (View/Edit Data) command. The same trans_id may
+        # have been used by a non-filter command such as the Query Tool, or by
+        # an incompatible object persisted by an older version - neither
+        # carries the _row_filter/_data_sorting attributes, and blindly
+        # accessing them raises an AttributeError that prevents the tool (and,
+        # in desktop mode, the application) from loading.
+        if isinstance(old_trans_obj, SQLFilter) and \
+                old_trans_obj.did == did and old_trans_obj.obj_id == obj_id:
             command_obj.set_filter(old_trans_obj._row_filter)
             command_obj.set_data_sorting(
                 dict(data_sorting=old_trans_obj._data_sorting), True)
@@ -357,6 +433,8 @@ def panel(trans_id):
     Args:
         trans_id: unique transaction id
     """
+
+    from pgadmin.llm.utils import is_llm_enabled
 
     params = None
     if request.args:
@@ -402,6 +480,7 @@ def panel(trans_id):
             params['user'] = underscore_escape(s.username)
         if 'role' not in params and s.role:
             params['role'] = underscore_escape(s.role)
+        params['llm_enabled'] = is_llm_enabled()
         params['layout'] = get_setting('SQLEditor/Layout')
         params['macros'] = get_user_macros()
         params['is_desktop_mode'] = current_app.PGADMIN_RUNTIME
@@ -425,6 +504,11 @@ def panel(trans_id):
             "sqleditor/index.html",
             title=None,
             params=json.dumps(params))
+
+
+# Execute options that can be changed from the Query Tool toolbar, and which
+# are kept on the transaction object.
+EXECUTE_OPTIONS = ('auto_commit', 'auto_rollback', 'server_cursor')
 
 
 @blueprint.route(
@@ -471,6 +555,13 @@ def initialize_sqleditor(trans_id, sgid, sid, did=None):
         'role': data['role'] if 'role' in data else None,
         'password': data['password'] if 'password' in data else None
     }
+    # The execute options currently chosen on the toolbar, sent when the
+    # transaction is re-created, so they are kept rather than reset to the
+    # preferences. Anything other than a boolean falls back to the
+    # preference in _init_sqleditor.
+    for option in EXECUTE_OPTIONS:
+        if isinstance(data.get(option), bool):
+            kwargs[option] = data[option]
 
     is_error, errmsg, conn_id, version = _init_sqleditor(
         trans_id, connect, sgid, sid, did, data['dbname'], **kwargs)
@@ -511,14 +602,31 @@ def _connect(conn, **kwargs):
     return status, msg, is_ask_password, user, role, password
 
 
-def _init_sqleditor(trans_id, connect, sgid, sid, did, dbname=None, **kwargs):
-    # Create asynchronous connection using random connection id.
-    conn_id = kwargs['conn_id'] if 'conn_id' in kwargs else str(
-        secrets.choice(range(1, 9999999)))
-    if 'conn_id' in kwargs:
-        kwargs.pop('conn_id')
+def _has_custom_credentials(manager, **kwargs):
+    """
+    Check whether the connection is being made with credentials that differ
+    from the server's own user, role and stored password.
+    :param manager: Server connection manager.
+    :param kwargs: user, role and password data from user.
+    :return: True if custom credentials were supplied.
+    """
+    user = kwargs.get('user')
+    role = kwargs.get('role')
+    return bool(kwargs.get('password') or
+                (user and user != manager.user) or
+                (role and role != manager.role))
 
-    conn_id_ac = str(secrets.choice(range(1, 9999999)))
+
+def _init_sqleditor(trans_id, connect, sgid, sid, did, dbname=None, **kwargs):
+    # Reuse a connection id the caller already opened, so this session
+    # keeps that connection. Otherwise mint one that cannot collide with
+    # a numeric id.
+    if 'conn_id' in kwargs:
+        conn_id = kwargs.pop('conn_id')
+    else:
+        conn_id = new_conn_id(_CONN_ID_PREFIX)
+
+    conn_id_ac = new_conn_id(_CONN_ID_AC_PREFIX)
     server = get_server(sid)
     if server is None:
         return True, internal_server_error(
@@ -572,7 +680,11 @@ def _init_sqleditor(trans_id, connect, sgid, sid, did, dbname=None, **kwargs):
                 conn, **kwargs)
             if not status:
                 current_app.logger.error(msg)
-                if is_ask_password:
+                if conn.sign_in_again is True:
+                    return True, sign_in_again_response(server, msg), '', ''
+                # A token method has no database password to ask for.
+                if is_ask_password and not is_token_auth_method(
+                        server.auth_method):
                     return True, make_json_response(
                         success=0,
                         status=428,
@@ -581,6 +693,9 @@ def _init_sqleditor(trans_id, connect, sgid, sid, did, dbname=None, **kwargs):
                             "username": user or server.username,
                             "errmsg": msg,
                             "prompt_password": True,
+                            "save_password": bool(
+                                _get_save_password_target(
+                                    server).save_password),
                             "allow_save_password": True
                             if ALLOW_SAVE_PASSWORD and
                             session.get('allow_save_password', None)
@@ -591,7 +706,13 @@ def _init_sqleditor(trans_id, connect, sgid, sid, did, dbname=None, **kwargs):
                     return True, internal_server_error(
                         errormsg=str(msg)), '', ''
 
-            if pref.preference('autocomplete_on_key_press').get():
+            # The autocomplete connection is normally opened lazily on the
+            # first request, but that can only use the server's own user,
+            # role and stored password. If the user supplied different
+            # credentials, open it now whilst they are still available,
+            # otherwise autocomplete would run as the wrong user, or fail.
+            if pref.preference('autocomplete_on_key_press').get() or \
+                    _has_custom_credentials(manager, **kwargs):
                 conn_ac = manager.connection(conn_id=conn_id_ac,
                                              auto_reconnect=False,
                                              use_binary_placeholder=True,
@@ -601,6 +722,18 @@ def _init_sqleditor(trans_id, connect, sgid, sid, did, dbname=None, **kwargs):
                                                 else {"did": did}))
                 status, msg, is_ask_password, user, _, _ = _connect(
                     conn_ac, **kwargs)
+                # Each physical connection gets its own token, so this one
+                # can need a new sign-in although the first did not.
+                if not status and conn_ac.sign_in_again is True:
+                    current_app.logger.error(msg)
+                    # No session is stored for close_sqleditor_session()
+                    # to release these connections, so release them here.
+                    # By id alone: a did would drop the database's info,
+                    # which other connections use, and would release
+                    # nothing for a database opened by name.
+                    manager.release(conn_id=conn_id)
+                    manager.release(conn_id=conn_id_ac)
+                    return True, sign_in_again_response(server, msg), '', ''
 
     except (ConnectionLost, SSHTunnelConnectionLost) as e:
         current_app.logger.error(e)
@@ -621,6 +754,11 @@ def _init_sqleditor(trans_id, connect, sgid, sid, did, dbname=None, **kwargs):
 
     # Set the value of database name, that will be used later
     command_obj.dbname = dbname if dbname else None
+    # Remember the login (never the password) chosen for this connection, so
+    # a lost autocomplete connection is reopened as the same user and role
+    # rather than the server's defaults.
+    command_obj.conn_user = kwargs.get('user')
+    command_obj.conn_role = kwargs.get('role')
     # Use pickle to store the command object which will be used
     # later by the sql grid module.
     sql_grid_data[str(trans_id)] = {
@@ -639,6 +777,7 @@ def _init_sqleditor(trans_id, connect, sgid, sid, did, dbname=None, **kwargs):
     '<int:sgid>/<int:sid>/<int:did>',
     methods=["POST"], endpoint='update_sqleditor_connection'
 )
+@pga_login_required
 def update_sqleditor_connection(trans_id, sgid, sid, did):
     # Remove transaction Id.
     with sqleditor_close_session_lock:
@@ -669,9 +808,13 @@ def update_sqleditor_connection(trans_id, sgid, sid, did):
             'user': data['user'],
             'role': data['role'] if 'role' in data else None,
             'password': data['password'] if 'password' in data else None,
-            'auto_commit': getattr(trans_obj, 'auto_commit', None),
-            'auto_rollback': getattr(trans_obj, 'auto_rollback', None),
         }
+        # Keep the execute options from the old transaction, but only
+        # booleans, as initialize_sqleditor() does; anything else falls
+        # back to the preferences.
+        for option in EXECUTE_OPTIONS:
+            value = getattr(trans_obj, option, None)
+            kwargs[option] = value if isinstance(value, bool) else None
 
         is_error, errmsg, conn_id, version = _init_sqleditor(
             new_trans_id, connect, sgid, sid, did, data['database_name'],
@@ -710,6 +853,7 @@ def update_sqleditor_connection(trans_id, sgid, sid, did):
 
 
 @blueprint.route('/close/<int:trans_id>', methods=["DELETE"], endpoint='close')
+@pga_login_required
 def close(trans_id):
     """
     This method is used to close the asynchronous connection
@@ -720,9 +864,8 @@ def close(trans_id):
         trans_id: unique transaction id
     """
     with sqleditor_close_session_lock:
-        # delete the SQLAutoComplete object
-        if trans_id in auto_complete_objects:
-            del auto_complete_objects[trans_id]
+        # delete this session's SQLAutoComplete object
+        auto_complete_objects.pop(_auto_complete_key(trans_id), None)
 
         if 'gridData' not in session:
             return make_json_response(data={'status': True})
@@ -750,6 +893,7 @@ def close(trans_id):
     '/filter/validate/<int:sid>/<int:did>/<int:obj_id>',
     methods=["PUT", "POST"], endpoint='filter_validate'
 )
+@permissions_required(AllPermissionTypes.tools_query_tool)
 @pga_login_required
 def validate_filter(sid, did, obj_id):
     """
@@ -789,40 +933,32 @@ def close_sqleditor_session(trans_id):
     :param trans_id: Transaction id
     :return:
     """
-    if 'gridData' in session and str(trans_id) in session['gridData']:
-        cmd_obj_str = session['gridData'][str(trans_id)]['command_obj']
-        # Use pickle.loads function to get the command object
-        cmd_obj = pickle.loads(cmd_obj_str)
+    # Drop this session's autocomplete object, which holds the autocomplete
+    # connection about to be released.
+    auto_complete_objects.pop(_auto_complete_key(trans_id), None)
 
-        # if connection id is None then no need to release the connection
-        if cmd_obj.conn_id is not None:
-            manager = get_driver(
-                PG_DEFAULT_DRIVER).connection_manager(cmd_obj.sid)
-            if manager is not None:
-                conn = manager.connection(
-                    did=cmd_obj.did, conn_id=cmd_obj.conn_id)
+    if 'gridData' not in session or str(trans_id) not in session['gridData']:
+        return
 
-                # Release the connection
-                if conn.connected():
-                    conn.cancel_transaction(cmd_obj.conn_id, cmd_obj.did)
-                    manager.release(did=cmd_obj.did, conn_id=cmd_obj.conn_id)
-                    # Check if all the connections of the adhoc server is
-                    # closed then delete the server from the pgadmin database.
-                    check_and_delete_adhoc_server(cmd_obj.sid)
+    cmd_obj_str = session['gridData'][str(trans_id)]['command_obj']
+    # Use pickle.loads function to get the command object
+    cmd_obj = pickle.loads(cmd_obj_str)
 
-        # Close the auto complete connection
-        if hasattr(cmd_obj, 'conn_id_ac') and cmd_obj.conn_id_ac is not None:
-            manager = get_driver(
-                PG_DEFAULT_DRIVER).connection_manager(cmd_obj.sid)
-            if manager is not None:
-                conn = manager.connection(
-                    did=cmd_obj.did, conn_id=cmd_obj.conn_id_ac)
+    manager = get_driver(PG_DEFAULT_DRIVER).connection_manager(cmd_obj.sid)
+    if manager is None:
+        return
 
-                # Release the connection
-                if conn.connected():
-                    conn.cancel_transaction(cmd_obj.conn_id_ac, cmd_obj.did)
-                    manager.release(did=cmd_obj.did,
-                                    conn_id=cmd_obj.conn_id_ac)
+    # if connection id is None then no need to release the connection
+    release_conn_by_id(manager, cmd_obj.conn_id, cmd_obj.did)
+    # A command stored by an older version, or a View/Edit Data command,
+    # has no autocomplete connection id.
+    if hasattr(cmd_obj, 'conn_id_ac'):
+        release_conn_by_id(manager, cmd_obj.conn_id_ac, cmd_obj.did)
+
+    # Check if all the connections of the adhoc server are closed, then
+    # delete the server. Done after both releases, so a disconnected
+    # entry that was just removed is not still counted as open.
+    check_and_delete_adhoc_server(cmd_obj.sid)
 
 
 def check_transaction_status(trans_id, auto_comp=False):
@@ -879,7 +1015,19 @@ def check_transaction_status(trans_id, auto_comp=False):
         return False, internal_server_error(errormsg=str(e)), None, None, None
 
     if connect and conn and not conn.connected():
-        conn.connect()
+        status, msg = connect_as_transaction_user(conn, trans_obj)
+
+        if not status:
+            current_app.logger.error(msg)
+            # Autocomplete has no other reconnect, so report the failure
+            # rather than carrying on with the dead connection. Other
+            # callers that pass connect=1 (view_data_start and save) go
+            # on to query_tool_connection_check(), which reconnects again
+            # and can ask for a password (HTTP 428) that the failure here
+            # would otherwise pre-empt, so leave the failure to it.
+            if auto_comp:
+                return False, internal_server_error(errormsg=msg), \
+                    None, None, None
 
     return True, None, conn, trans_obj, session_obj
 
@@ -888,6 +1036,7 @@ def check_transaction_status(trans_id, auto_comp=False):
     '/view_data/start/<int:trans_id>',
     methods=["GET"], endpoint='view_data_start'
 )
+@permissions_required(AllPermissionTypes.tools_query_tool)
 @pga_login_required
 def start_view_data(trans_id):
     """
@@ -974,6 +1123,7 @@ def start_view_data(trans_id):
 
         can_edit = trans_obj.can_edit()
         can_filter = trans_obj.can_filter()
+        can_insert = can_edit and trans_obj.can_insert()
 
         # Store the primary keys to the session object
         session_obj['primary_keys'] = primary_keys
@@ -990,7 +1140,8 @@ def start_view_data(trans_id):
         # Execute sql asynchronously
         status, result = conn.execute_async(
             sql,
-            server_cursor=trans_obj.server_cursor)
+            server_cursor=trans_obj.server_cursor,
+            bytea_as_hex=get_display_bytea_as_hex())
 
     else:
         status = False
@@ -998,6 +1149,7 @@ def start_view_data(trans_id):
         filter_applied = False
         can_edit = False
         can_filter = False
+        can_insert = False
         sql = None
 
     return make_json_response(
@@ -1005,7 +1157,8 @@ def start_view_data(trans_id):
             'status': status, 'result': result,
             'filter_applied': filter_applied,
             'limit': limit, 'can_edit': can_edit,
-            'can_filter': can_filter, 'sql': sql,
+            'can_filter': can_filter, 'can_insert': can_insert,
+            'sql': sql,
         }
     )
 
@@ -1014,6 +1167,7 @@ def start_view_data(trans_id):
     '/query_tool/start/<int:trans_id>',
     methods=["PUT", "POST"], endpoint='query_tool_start'
 )
+@permissions_required(AllPermissionTypes.tools_query_tool)
 @pga_login_required
 def start_query_tool(trans_id):
     """
@@ -1053,6 +1207,7 @@ def extract_sql_from_network_parameters(request_data, request_arguments,
 
 
 @blueprint.route('/poll/<int:trans_id>', methods=["GET"], endpoint='poll')
+@permissions_required(AllPermissionTypes.tools_query_tool)
 @pga_login_required
 def poll(trans_id):
     """
@@ -1137,7 +1292,8 @@ def poll(trans_id):
                 'transaction_status': transaction_status,
                 'explain_query_length':
                 get_explain_query_length(conn._Connection__async_cursor._query)
-                if conn._Connection__async_cursor else 0
+                if conn._Connection__async_cursor and
+                conn._Connection__async_cursor._query else 0
             }
             return internal_server_error(result, query_len_data)
         elif status == ASYNC_OK:
@@ -1313,6 +1469,7 @@ def poll(trans_id):
     '/fetch_window/<int:trans_id>/<int:from_rownum>/<int:to_rownum>',
     methods=["GET"], endpoint='fetch_window'
 )
+@permissions_required(AllPermissionTypes.tools_query_tool)
 @pga_login_required
 def fetch_window(trans_id, from_rownum=0, to_rownum=0):
     result = None
@@ -1382,6 +1539,7 @@ def fetch_window(trans_id, from_rownum=0, to_rownum=0):
     '/fetch_all_from_start/<int:trans_id>/<int:limit>', methods=["GET"],
     endpoint='fetch_all_from_start'
 )
+@permissions_required(AllPermissionTypes.tools_query_tool)
 @pga_login_required
 def fetch_all_from_start(trans_id, limit=-1):
     """
@@ -1504,7 +1662,7 @@ def _check_and_connect(trans_obj):
 
     # Connect to the Server if not connected.
     if not conn.connected():
-        status, msg = conn.connect()
+        status, msg = connect_as_transaction_user(conn, trans_obj)
         if not status:
             return True, msg, conn
     return False, '', conn
@@ -1513,6 +1671,7 @@ def _check_and_connect(trans_obj):
 @blueprint.route(
     '/save/<int:trans_id>', methods=["PUT", "POST"], endpoint='save'
 )
+@permissions_required(AllPermissionTypes.tools_query_tool)
 @pga_login_required
 def save(trans_id):
     """
@@ -1561,6 +1720,13 @@ def save(trans_id):
             # when password is not saved for the server
             if response is not None:
                 return response
+            # The reconnect failed (e.g. the user the connection was
+            # changed to cannot log in), so report it; there is no
+            # transaction object to carry on with.
+            if not status:
+                return make_json_response(
+                    data={'status': False, 'result': error_msg}
+                )
 
         is_error, _, conn = _check_and_connect(trans_obj)
         if is_error:
@@ -2047,6 +2213,7 @@ def set_server_cursor(trans_id):
     '/autocomplete/<int:trans_id>',
     methods=["PUT", "POST"], endpoint='autocomplete'
 )
+@permissions_required(AllPermissionTypes.tools_query_tool)
 @pga_login_required
 def auto_complete(trans_id):
     """
@@ -2067,6 +2234,15 @@ def auto_complete(trans_id):
         full_sql = data[0]
         text_before_cursor = data[1]
 
+    # Working out the suggestions means parsing both texts in full, which
+    # takes longer the longer they are (and longer still on some crafted
+    # input), so offer no suggestions for very long text rather than let
+    # one request hold up the server.
+    max_len = config.AUTOCOMPLETE_MAX_QUERY_LENGTH
+    if max_len and (len(full_sql) > max_len or
+                    len(text_before_cursor) > max_len):
+        return make_json_response(data={'status': True, 'result': {}})
+
     connect = 'connect' in request.args and request.args['connect'] == '1'
 
     is_error, errmsg = check_and_upgrade_to_qt(trans_id, connect)
@@ -2079,6 +2255,9 @@ def auto_complete(trans_id):
     status, error_msg, conn, trans_obj, session_obj = \
         check_transaction_status(trans_id, auto_comp=True)
 
+    if isinstance(error_msg, Response):
+        return error_msg
+
     if error_msg == ERROR_MSG_TRANS_ID_NOT_FOUND:
         return make_json_response(success=0, errormsg=error_msg,
                                   info='DATAGRID_TRANSACTION_REQUIRED',
@@ -2088,14 +2267,18 @@ def auto_complete(trans_id):
             trans_obj is not None and session_obj is not None:
 
         with sqleditor_close_session_lock:
-            if trans_id not in auto_complete_objects:
+            ac_key = _auto_complete_key(trans_id)
+            auto_complete_obj = auto_complete_objects.get(ac_key)
+            # Only reuse the cached object if it was built on the very
+            # connection that this session's transaction uses now.
+            if auto_complete_obj is None or auto_complete_obj.conn is not conn:
                 # Create object of SQLAutoComplete class and pass
                 # connection object
-                auto_complete_objects[trans_id] = \
+                auto_complete_obj = \
                     SQLAutoComplete(sid=trans_obj.sid, did=trans_obj.did,
                                     conn=conn)
+                auto_complete_objects[ac_key] = auto_complete_obj
 
-            auto_complete_obj = auto_complete_objects[trans_id]
             # # Get the auto completion suggestions.
             res = auto_complete_obj.get_completions(full_sql,
                                                     text_before_cursor)
@@ -2111,6 +2294,7 @@ def auto_complete(trans_id):
     methods=["POST"],
     endpoint='query_tool_download'
 )
+@permissions_required(AllPermissionTypes.tools_query_tool)
 @pga_login_required
 def start_query_download_tool(trans_id):
     (status, error_msg, sync_conn, trans_obj,
@@ -2150,11 +2334,15 @@ def start_query_download_tool(trans_id):
             if trans_obj.server_cursor:
                 sync_conn.release_async_cursor()
                 sync_conn.execute_void("BEGIN;")
-            # Re-execute the query to ensure the latest data is included
-            sync_conn.execute_async(sql, server_cursor=trans_obj.server_cursor)
+            # Re-execute the query to ensure the latest data is included,
+            # showing bytea the way it was when the query was run.
+            sync_conn.execute_async(
+                sql, server_cursor=trans_obj.server_cursor,
+                bytea_as_hex=sync_conn.async_bytea_as_hex)
         # This returns generator of records.
         status, gen, conn_obj = \
-            sync_conn.execute_on_server_as_csv(records=10)
+            sync_conn.execute_on_server_as_csv(
+                records=DOWNLOAD_BATCH_SIZE)
 
         if trans_obj.server_cursor and query_commited:
             sync_conn.execute_void("COMMIT;")
@@ -2166,35 +2354,121 @@ def start_query_download_tool(trans_id):
                 }
             )
 
+        # Output format: csv (default), json or xml.
+        data_format = (data.get('format') or 'csv').lower()
+        if data_format not in ('csv', 'json', 'xml'):
+            data_format = 'csv'
+
+        # Encoding and BOM apply to the CSV/text output only; the structured
+        # formats are always emitted as UTF-8.
+        if data_format == 'csv':
+            output_encoding = blueprint.csv_output_encoding.get() or 'utf-8'
+            add_bom = blueprint.csv_add_bom.get()
+        else:
+            output_encoding = 'utf-8'
+            add_bom = False
+        # Validate the (free-text, user-configurable) encoding up front so
+        # an invalid codec returns a clean 400 here, rather than raising a
+        # LookupError mid-stream after the 200 Response has been returned.
+        # Carry on with the codec's canonical name rather than the raw text:
+        # lookup() accepts aliases ('u8'), case and stray whitespace, and
+        # the BOM decisions and the charset header below need the real name.
+        try:
+            output_encoding = codecs.lookup(output_encoding).name
+        except LookupError:
+            return make_json_response(
+                status=400,
+                success=0,
+                errormsg=gettext(
+                    "Unknown output encoding '{0}'."
+                ).format(output_encoding)
+            )
+
+        is_utf = output_encoding.startswith('utf')
+        # The 'utf-16' and 'utf-32' codecs (without an explicit endianness
+        # suffix) and 'utf-8-sig' emit their own BOM, so we must not
+        # hand-prepend one too; doing so would produce two BOMs and corrupt
+        # the output. The explicit-endian forms (utf-16-le/-be,
+        # utf-32-le/-be) and utf-8 do not self-emit a BOM, so for those we
+        # keep writing it ourselves.
+        codec_self_emits_bom = output_encoding in (
+            'utf-16', 'utf-32', 'utf-8-sig')
+
+        str_gen = gen(conn_obj,
+                      trans_obj,
+                      quote=blueprint.csv_quoting.get(),
+                      quote_char=blueprint.csv_quote_char.get(),
+                      field_separator=blueprint.csv_field_separator.get(),
+                      replace_nulls_with=blueprint.replace_nulls_with.get(),
+                      data_format=data_format)
+
+        # Encode incrementally rather than a chunk at a time. The codecs
+        # that emit their own BOM do so on every encode() call, so encoding
+        # each chunk on its own would put a BOM at the head of every chunk
+        # rather than once at the head of the file; an incremental encoder
+        # emits it once and then keeps going.
+        encoder = codecs.getincrementalencoder(output_encoding)(
+            errors='replace')
+
+        def encoded_gen(text_gen):
+            is_first_chunk = True
+            for chunk in text_gen:
+                if is_first_chunk:
+                    is_first_chunk = False
+                    # Only hand-prepend a BOM when the codec does not emit
+                    # one itself, otherwise we'd end up with two BOMs.
+                    if add_bom and is_utf and not codec_self_emits_bom:
+                        chunk = '\ufeff' + chunk
+                yield encoder.encode(chunk)
+
+            trailing = encoder.encode('', True)
+            if trailing:
+                yield trailing
+
+        if data_format == 'json':
+            base_mimetype = 'application/json'
+        elif data_format == 'xml':
+            base_mimetype = 'application/xml'
+        elif blueprint.csv_field_separator.get() == ',':
+            base_mimetype = 'text/csv'
+        else:
+            base_mimetype = 'text/plain'
+
         r = Response(
-            gen(conn_obj,
-                trans_obj,
-                quote=blueprint.csv_quoting.get(),
-                quote_char=blueprint.csv_quote_char.get(),
-                field_separator=blueprint.csv_field_separator.get(),
-                replace_nulls_with=blueprint.replace_nulls_with.get()),
-            mimetype='text/csv' if
-            blueprint.csv_field_separator.get() == ','
-            else 'text/plain'
+            encoded_gen(str_gen),
+            mimetype='{0}; charset={1}'.format(base_mimetype, output_encoding)
         )
 
         import time
-        extn = 'csv' if blueprint.csv_field_separator.get() == ',' else 'txt'
+        if data_format == 'csv':
+            extn = 'csv' if blueprint.csv_field_separator.get() == ',' \
+                else 'txt'
+        else:
+            extn = data_format
         filename = data['filename'] if data.get('filename', '') != "" else \
             '{0}.{1}'.format(int(time.time()), extn)
 
-        # We will try to encode report file name with latin-1
-        # If it fails then we will fallback to default ascii file name
-        # werkzeug only supports latin-1 encoding supported values
+        # Werkzeug will only put latin-1 in a header, so a name it cannot
+        # encode needs an ASCII stand-in. RFC 6266 lets us send the real name
+        # alongside it as filename*, so rather than losing the name entirely
+        # we offer both and let the client prefer the latter. The fallback
+        # follows the chosen format rather than always claiming to be a CSV.
+        ascii_filename = filename
         try:
-            tmp_file_name = filename
-            tmp_file_name.encode('latin-1', 'strict')
+            filename.encode('latin-1', 'strict')
         except UnicodeEncodeError:
-            filename = "download.csv"
+            ascii_filename = 'download.{0}'.format(extn)
 
-        r.headers[
-            "Content-Disposition"
-        ] = "attachment;filename={0}".format(filename)
+        # RFC 6266 requires the quoted form for anything with a space or a
+        # separator character in it, which a user supplied name can easily
+        # have.
+        disposition = 'attachment; filename="{0}"'.format(
+            ascii_filename.replace('\\', '\\\\').replace('"', '\\"'))
+        if ascii_filename != filename:
+            disposition += "; filename*=UTF-8''{0}".format(
+                url_quote(filename, safe=''))
+
+        r.headers["Content-Disposition"] = disposition
 
         return r
     except (ConnectionLost, SSHTunnelConnectionLost):
@@ -2210,6 +2484,7 @@ def start_query_download_tool(trans_id):
     '/download_binary_data/<int:trans_id>',
     methods=["POST"], endpoint='download_binary_data'
 )
+@permissions_required(AllPermissionTypes.tools_query_tool)
 @pga_login_required
 def download_binary_data(trans_id):
     """
@@ -2379,6 +2654,8 @@ def _check_server_connection_status(sgid, sid=None):
             }
         )
 
+    except (ConnectionLost, SSHTunnelConnectionLost, CryptKeyMissing):
+        raise
     except Exception as e:
         current_app.logger.exception(e)
         return make_json_response(
@@ -2420,9 +2697,18 @@ def get_new_connection_data(sgid=None, sid=None):
             manager = driver.connection_manager(server.id)
             conn = manager.connection()
             connected = conn.connected()
-            server_group_data[server.servers.name].append({
+            group_name = server.servergroup.name
+            # The group the Object Explorer lists the server under, which
+            # for a shared server is the owner's, not the one in this
+            # user's overlay.
+            group_id = server.servergroup_id
+            # A user who does not own a shared server is shown their own
+            # view of it, never the owner's credentials.
+            server = driver._manager_source(server)
+            server_group_data[group_name].append({
                 'label': server.name,
                 "value": server.id,
+                'sgid': group_id,
                 'image': server_icon_and_background(connected, manager,
                                                     server),
                 'fgcolor': server.fgcolor,
@@ -2445,6 +2731,8 @@ def get_new_connection_data(sgid=None, sid=None):
             }
         )
 
+    except (ConnectionLost, SSHTunnelConnectionLost, CryptKeyMissing):
+        raise
     except Exception as e:
         current_app.logger.exception(e)
         return make_json_response(
@@ -2519,6 +2807,8 @@ def get_new_connection_database(sgid, sid=None):
                     }
                 }
             )
+    except (ConnectionLost, SSHTunnelConnectionLost, CryptKeyMissing):
+        raise
     except Exception as e:
         current_app.logger.exception(e)
         return make_json_response(
@@ -2585,6 +2875,8 @@ def get_new_connection_user(sgid, sid=None):
                     }
                 }
             )
+    except (ConnectionLost, SSHTunnelConnectionLost, CryptKeyMissing):
+        raise
     except Exception as e:
         current_app.logger.exception(e)
         return make_json_response(
@@ -2649,6 +2941,8 @@ def get_new_connection_role(sgid, sid=None):
                     }
                 }
             )
+    except (ConnectionLost, SSHTunnelConnectionLost, CryptKeyMissing):
+        raise
     except Exception as e:
         current_app.logger.exception(e)
         return make_json_response(
@@ -2676,11 +2970,33 @@ def connect_server(sid):
             status=410, success=0,
             errormsg=gettext("Could not find the required server.")
         )
+
+    # When the Query Tool switches to a connection made as a different user
+    # or role, connecting the server itself would prompt for the server's
+    # own user's password, which that user may not know, so leave the
+    # server as it is.
+    if not _connects_as_server_user(server):
+        return make_json_response(
+            success=1,
+            info=gettext("Server connection not required."),
+            data={}
+        )
+
     driver = get_driver(PG_DEFAULT_DRIVER)
     manager = driver.connection_manager(sid)
 
     conn = manager.connection()
     if conn.connected():
+        # The server's primary connection is already established.  However,
+        # individual tools (Query Tool, View/Edit Data, etc.) open their own
+        # connections and, when the password is not saved, rely on the
+        # password cached on the server manager.  If that cached password is
+        # missing (e.g. it was never persisted, or the tab was restored from
+        # a workspace) the tool prompts for the password.  Make sure the
+        # password the user just entered at that prompt is cached here so the
+        # tool's connection can use it, instead of being discarded and
+        # re-prompted in a loop.
+        _cache_manager_password_from_request(manager, server)
         return make_json_response(
             success=1,
             info=gettext("Server connected."),
@@ -2693,10 +3009,196 @@ def connect_server(sid):
     )
 
 
+def _connects_as_server_user(server):
+    """
+    Return whether the user and role supplied with the current request (if
+    any) are the ones the server itself connects with.  A request that does
+    not supply a user is treated as connecting as the server's own user, so
+    callers that do not pass one behave as they always have.
+
+    An empty role matches, since a connection opened without a role falls
+    back to the server's configured role.
+    """
+    data = request.form
+    if not data and request.data:
+        try:
+            data = json.loads(request.data)
+        except ValueError:
+            data = {}
+    if not hasattr(data, 'get') or 'user' not in data:
+        return True
+
+    if server.shared and server.user_id != current_user.id:
+        # Import here to avoid circular dependency
+        from pgadmin.browser.server_groups.servers import ServerModule
+        shared_server = ServerModule.get_shared_server(
+            server, server.servergroup_id)
+        server = ServerModule.get_shared_server_properties(
+            server, shared_server)
+
+    user = data.get('user') or None
+    role = data.get('role') or None
+    return user == (server.username or None) and \
+        role in (None, server.role or None)
+
+
+def _cache_manager_password_from_request(manager, server=None):
+    """
+    Cache the password supplied with the current request (from a tool's
+    password prompt) onto the server manager, so that connections opened by
+    tools such as the Query Tool can reuse it without prompting again.
+
+    This is a no-op when no password is supplied or when the encryption key
+    is unavailable.  When a password is supplied it overwrites any cached
+    password, so a freshly entered credential (e.g. a regenerated, short-lived
+    cloud auth token) takes effect immediately.
+
+    When "Save Password" is requested and allowed, the freshly entered
+    password is also persisted to the server record (overwriting any stale
+    stored ciphertext).  Without this, a rotated/regenerated password entered
+    at the prompt would work for the current session only and the tool would
+    keep re-using the stale saved password and re-prompt on the next
+    connection.
+
+    This is best-effort: any failure (including malformed request data) is
+    logged and swallowed so it never turns the caller's "Server connected"
+    response into a 500 error.
+    """
+    try:
+        if request.form:
+            data = request.form
+        elif request.data:
+            data = json.loads(request.data)
+        else:
+            return
+
+        password = data.get('password', None)
+        if not password:
+            return
+
+        crypt_key_present, crypt_key = get_crypt_key()
+        if not crypt_key_present:
+            return
+
+        # This request never actually uses `password` to open a connection
+        # (the manager's primary connection was already established
+        # beforehand), so it must be validated against the server before
+        # caching it on the manager or persisting it -- otherwise a typo at
+        # the prompt would silently replace a working password, for the
+        # current session as well as in durable storage.
+        if not _password_is_valid(manager, password):
+            return
+
+        enc_password = encrypt(password, crypt_key)
+        manager._update_password(enc_password)
+        manager.update_session()
+
+        if server is None or not ALLOW_SAVE_PASSWORD:
+            return
+
+        save_password_provided = 'save_password' in data
+        save_password = str_to_bool(data.get('save_password', False))
+
+        # Persist the freshly entered password if the user asked to save
+        # it, so the stale stored ciphertext is replaced. An explicit
+        # false instead clears any previously saved credential -- mirrors
+        # the same "Save Password" opt-out handling in
+        # browser.server_groups.servers.ServerNode.connect -- so
+        # unchecking the box here doesn't leave a stale saved password.
+        # The session flag is false when the encryption key only lasts for
+        # this session (e.g. server mode with OAuth2/Kerberos/webserver auth
+        # and no master password); a password saved then couldn't be
+        # decrypted at the next login.
+        if save_password and session.get('allow_save_password', False):
+            _persist_saved_password(server, enc_password)
+        elif save_password_provided and not save_password:
+            _clear_saved_password(server)
+    except Exception as e:
+        current_app.logger.exception(e)
+
+
+def _password_is_valid(manager, password):
+    """
+    Verify that `password` (plaintext) actually authenticates against the
+    server, using a standalone connection that is closed immediately
+    afterwards -- it is never registered with the manager.
+    """
+    import psycopg
+    try:
+        conn_string = manager.create_connection_string(
+            manager.db, manager.user, password)
+        test_conn = psycopg.Connection.connect(
+            conn_string, connect_timeout=10)
+        test_conn.close()
+        return True
+    except psycopg.Error as e:
+        current_app.logger.info(
+            'Not persisting the re-entered password: it failed '
+            f'validation against the server.\nError: {e}'
+        )
+        return False
+
+
+def _get_save_password_target(server):
+    """
+    Return the record ("save_password"/"password" live on the owned Server
+    row, or on the current user's SharedServer row for a shared server they
+    don't own).
+    """
+    from pgadmin.browser.server_groups.servers import (
+        ServerModule, _is_non_owner)
+
+    if _is_non_owner(server):
+        shared_server = ServerModule.get_shared_server(
+            server, server.servergroup_id)
+        if shared_server is not None:
+            return shared_server
+    return server
+
+
+def _persist_saved_password(server, enc_password):
+    """
+    Persist the encrypted password to the server record (owned or shared),
+    replacing any stale stored ciphertext.
+    """
+    from pgadmin.model import db
+
+    target = _get_save_password_target(server)
+    setattr(target, 'save_password', 1)
+    setattr(target, 'password', enc_password)
+    try:
+        db.session.commit()
+    except Exception:
+        db.session.rollback()
+        raise
+
+
+def _clear_saved_password(server):
+    """
+    Clear a previously saved password on the owned or shared server record,
+    so an explicit "Save Password" opt-out doesn't leave a stale saved
+    credential behind.
+    """
+    from pgadmin.model import db
+
+    target = _get_save_password_target(server)
+    if not target.save_password:
+        return
+
+    setattr(target, 'save_password', 0)
+    setattr(target, 'password', None)
+    try:
+        db.session.commit()
+    except Exception:
+        db.session.rollback()
+        raise
+
+
 @blueprint.route(
     '/filter_dialog/<int:trans_id>',
     methods=["PUT"], endpoint='set_filter_data'
 )
+@permissions_required(AllPermissionTypes.tools_query_tool)
 @pga_login_required
 def set_filter_data(trans_id):
     """
@@ -2844,6 +3346,8 @@ def user_macros(json_resp=True):
     endpoint='nlq_chat_stream'
 )
 @pgCSRFProtect.exempt
+@permissions_required(AllPermissionTypes.tools_query_tool,
+                      AllPermissionTypes.tools_ai)
 @pga_login_required
 def nlq_chat_stream(trans_id):
     """
@@ -3061,12 +3565,82 @@ def _nlq_sse_event(data: dict) -> bytes:
     return f"{padding}data: {json_data}\n\n".encode('utf-8')
 
 
+# The top-level keys the EXPLAIN analysis prompt asks the model for.
+EXPLAIN_ANALYSIS_KEYS = frozenset(
+    ('summary', 'bottlenecks', 'recommendations')
+)
+
+
+def _parse_explain_analysis(response_text):
+    """
+    Extract the JSON object from an EXPLAIN analysis LLM response.
+
+    Models are asked to return a bare JSON object, but some wrap it in a
+    ```json fence, add text before or after it, or prefix it with a
+    <think> block. Try the fenced block, then the whole response, then
+    each {...} object in the text.
+
+    Only an object with at least one of the keys the prompt asks for is
+    accepted, so an unrelated object, such as a plan node quoted in prose,
+    is not taken for the analysis.
+
+    Args:
+        response_text: The raw text returned by the LLM.
+
+    Returns:
+        The parsed dict, or None if no analysis object could be parsed.
+    """
+    # Drop any reasoning block that local reasoning models put in the
+    # response content. A block that is never closed (the model stopped
+    # whilst still reasoning) is dropped to the end of the text.
+    text = re.sub(
+        r'<think>.*?</think>', '', response_text or '', flags=re.DOTALL
+    )
+    text = re.sub(r'<think>.*', '', text, flags=re.DOTALL).strip()
+    candidates = []
+
+    fence_match = re.search(r'```(?:json)?\s*\n?(.*?)\n?```', text, re.DOTALL)
+    if fence_match:
+        candidates.append(fence_match.group(1).strip())
+
+    candidates.append(text)
+
+    for candidate in candidates:
+        try:
+            result = json.loads(candidate)
+        except (json.JSONDecodeError, TypeError):
+            continue
+        if isinstance(result, dict) and \
+                EXPLAIN_ANALYSIS_KEYS.intersection(result):
+            return result
+
+    # Otherwise decode each {...} object in the text on its own, so an
+    # unrelated object before the analysis, such as a plan node quoted in
+    # prose, does not hide it.
+    decoder = json.JSONDecoder()
+    start = text.find('{')
+    while start != -1:
+        try:
+            result, end = decoder.raw_decode(text, start)
+        except json.JSONDecodeError:
+            start = text.find('{', start + 1)
+            continue
+        if isinstance(result, dict) and \
+                EXPLAIN_ANALYSIS_KEYS.intersection(result):
+            return result
+        start = text.find('{', end)
+
+    return None
+
+
 @blueprint.route(
     '/explain/analyze/<int:trans_id>/stream',
     methods=["POST"],
     endpoint='explain_analyze_stream'
 )
 @pgCSRFProtect.exempt
+@permissions_required(AllPermissionTypes.tools_query_tool,
+                      AllPermissionTypes.tools_ai)
 @pga_login_required
 def explain_analyze_stream(trans_id):
     """
@@ -3093,7 +3667,7 @@ def explain_analyze_stream(trans_id):
     from flask import stream_with_context
     from pgadmin.llm.utils import is_llm_enabled
     from pgadmin.llm.client import get_llm_client
-    from pgadmin.llm.models import Message
+    from pgadmin.llm.models import Message, StopReason
     from pgadmin.llm.prompts.explain import EXPLAIN_ANALYSIS_PROMPT
 
     # Check if LLM is configured
@@ -3136,10 +3710,12 @@ def explain_analyze_stream(trans_id):
                 'message': gettext('Analyzing query plan...')
             })
 
-            # Format the plan for the LLM
-            plan_json = json.dumps(plan_data, indent=2) if isinstance(
-                plan_data, (dict, list)
-            ) else str(plan_data)
+            # Format the plan for the LLM. Use compact JSON: indentation
+            # adds nothing for the model but, for deeply nested plans,
+            # can take up much of a local model's context window.
+            plan_json = json.dumps(
+                plan_data, separators=(',', ':')
+            ) if isinstance(plan_data, (dict, list)) else str(plan_data)
 
             # Build the user message with plan and SQL
             user_message = f"""Please analyze this PostgreSQL EXPLAIN plan:
@@ -3162,32 +3738,33 @@ optimization recommendations."""
                 messages=[Message.user(user_message)],
                 system_prompt=EXPLAIN_ANALYSIS_PROMPT
             )
-            response_text = response.content
+            response_text = response.content or ''
+            result = _parse_explain_analysis(response_text)
 
-            # Parse the response
-            bottlenecks = []
-            recommendations = []
-            summary = ''
+            if result is None and \
+                    response.stop_reason == StopReason.MAX_TOKENS:
+                # The model hit its output limit part-way through the
+                # JSON. Report it rather than showing the cut-off text.
+                yield _nlq_sse_event({
+                    'type': 'error',
+                    'message': gettext(
+                        'The AI response was cut off because it reached '
+                        'the model\'s token limit, so the analysis could '
+                        'not be read. Try a model with a larger context '
+                        'window or output limit, or analyze a smaller '
+                        'query.'
+                    )
+                })
+                return
 
-            # Try to extract JSON from the response
-            json_text = response_text.strip()
-
-            # Look for ```json ... ``` blocks
-            json_match = re.search(
-                r'```json\s*\n?(.*?)\n?```',
-                json_text,
-                re.DOTALL
-            )
-            if json_match:
-                json_text = json_match.group(1).strip()
-
-            try:
-                result = json.loads(json_text)
-                bottlenecks = result.get('bottlenecks', [])
-                recommendations = result.get('recommendations', [])
-                summary = result.get('summary', '')
-            except (json.JSONDecodeError, TypeError):
+            if result is not None:
+                bottlenecks = result.get('bottlenecks') or []
+                recommendations = result.get('recommendations') or []
+                summary = result.get('summary') or ''
+            else:
                 # If parsing fails, use the raw response as summary
+                bottlenecks = []
+                recommendations = []
                 summary = response_text.strip()
 
             # Send the final result

@@ -18,6 +18,7 @@ import Loader from 'sources/components/Loader';
 import Layout, { LayoutDocker } from '../../../../../static/js/helpers/Layout';
 import EventBus from '../../../../../static/js/helpers/EventBus';
 import getApiInstance, { callFetch } from '../../../../../static/js/api_instance';
+import { registerPageHideHandler } from '../../../../../static/js/utils';
 
 import { PANELS, DEBUGGER_EVENTS, MENUS } from '../DebuggerConstants';
 import { retrieveNodeName } from '../../../../sqleditor/static/js/show_view_data';
@@ -168,7 +169,7 @@ export default function DebuggerComponent({ pgAdmin, selectedNodeInfo, panelId, 
            + 'On clicking the ok button, debugger panel will be closed.');
         }
 
-        pgAdmin.Browser.notifier.alert(header_msg, err_msg, () => {
+        pgAdmin.Browser.notifier.alertText(header_msg, err_msg, () => {
           if (panelId) {
             panelDocker.close(panelId, true);
           }
@@ -224,7 +225,7 @@ export default function DebuggerComponent({ pgAdmin, selectedNodeInfo, panelId, 
           // If status is Busy then poll the result by recursive call to the poll function
           messages(transId);
         } else if (res.data.data.status === 'NotConnected') {
-          pgAdmin.Browser.notifier.alert(
+          pgAdmin.Browser.notifier.alertText(
             gettext('Not connected to the server or the connection to the server has been closed.'),
             res.data.result
           );
@@ -378,11 +379,21 @@ export default function DebuggerComponent({ pgAdmin, selectedNodeInfo, panelId, 
         .then(()=>{/* Success */})
         .catch((err)=>console.error(err));
     };
-    window.addEventListener('unload', closeConn);
-
-    return ()=>{
-      window.removeEventListener('unload', closeConn);
+    /* A page restored from the back/forward cache cannot be reloaded like the
+    other tools, because closeConn has already removed the debugging session
+    that the server needs to render it. Ask for the debugger to be restarted. */
+    const onRestore = ()=>{
+      pgAdmin.Browser.notifier.alertText(
+        gettext('Debugger Error'),
+        gettext('The debugging session was closed when this page was left. Please start the debugger again.'),
+        ()=>{
+          if (panelId) {
+            panelDocker.close(panelId, true);
+          }
+        }
+      );
     };
+    return registerPageHideHandler(closeConn, onRestore);
   }, []);
 
   const triggerClearBreakpoint = () => {
@@ -563,7 +574,7 @@ export default function DebuggerComponent({ pgAdmin, selectedNodeInfo, panelId, 
     //Set the notification message to inform the user that execution is
     // completed with error.
     if (!params.directDebugger.is_user_aborted_debugging) {
-      pgAdmin.Browser.notifier.error(res.data.info, 3000);
+      pgAdmin.Browser.notifier.errorText(res.data.info, 3000);
     }
 
     // Update the message tab of the debugger
@@ -683,7 +694,7 @@ export default function DebuggerComponent({ pgAdmin, selectedNodeInfo, panelId, 
               // Update the message tab of the debugger
               updateMessages(res.data.data.status_message);
             } else if (res.data.status === 'NotConnected') {
-              pgAdmin.Browser.notifier.alert(
+              pgAdmin.Browser.notifier.alertText(
                 gettext('Debugger poll end execution error'),
                 res.data.result
               );
@@ -876,7 +887,7 @@ export default function DebuggerComponent({ pgAdmin, selectedNodeInfo, panelId, 
       try {
         updateBreakpoint(transId);
       } catch (err) {
-        pgAdmin.Browser.notifier.alert(gettext('Error in update'), err);
+        pgAdmin.Browser.notifier.alertText(gettext('Error in update'), err?.message ?? String(err));
       }
 
     }
@@ -1029,7 +1040,7 @@ export default function DebuggerComponent({ pgAdmin, selectedNodeInfo, panelId, 
           if (res.data.data.result) {
             pgAdmin.Browser.notifier.success(res.data.data.info, 3000);
           } else {
-            pgAdmin.Browser.notifier.error(res.data.data.info, 3000);
+            pgAdmin.Browser.notifier.errorText(res.data.data.info, 3000);
           }
         }
       })

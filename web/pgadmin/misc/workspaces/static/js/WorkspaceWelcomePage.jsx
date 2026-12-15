@@ -12,19 +12,26 @@ import gettext from 'sources/gettext';
 import PropTypes from 'prop-types';
 import { Box } from '@mui/material';
 import AdHocConnection from './AdHocConnection';
-import WelcomeBG from '../img/welcome_background.svg?svgr';
+import contoursDark from '../../../../static/img/contours/wide-dark.svg';
+import contoursLight from '../../../../static/img/contours/wide-light.svg';
 import { QueryToolIcon } from '../../../../static/js/components/ExternalIcon';
 import TerminalRoundedIcon from '@mui/icons-material/TerminalRounded';
-import { renderToStaticMarkup } from 'react-dom/server';
 import { WORKSPACES } from '../../../../browser/static/js/constants';
 
-const welcomeBackgroundString = encodeURIComponent(renderToStaticMarkup(<WelcomeBG />));
-const welcomeBackgroundURI = `url("data:image/svg+xml,${welcomeBackgroundString}")`;
+// Contour-line artwork for each theme; high contrast deliberately has none.
+const contourArt = {
+  dark: {color: '#0a1b2e', image: contoursDark},
+  light: {color: null, image: contoursLight},
+};
 
 const Root = styled('div')(({theme}) => ({
   height: '100%',
   display: 'flex',
-  backgroundColor: theme.otherVars.emptySpaceBg,
+  backgroundColor: contourArt[theme.name]?.color ?? theme.otherVars.emptySpaceBg,
+  backgroundImage: contourArt[theme.name] ? `url(${contourArt[theme.name].image})` : 'none',
+  backgroundSize: 'cover',
+  backgroundPosition: 'center',
+  backgroundRepeat: 'no-repeat',
   '& .WorkspaceWelcomePage-content': {
     position: 'relative',
     overflow: 'hidden',
@@ -73,18 +80,6 @@ const Root = styled('div')(({theme}) => ({
   }
 }));
 
-const BackgroundSVG = styled('div')(() => ({
-  position: 'absolute',
-  top: 0,
-  bottom: 0,
-  margin: 'auto',
-  right: 0,
-  background: welcomeBackgroundURI,
-  width: '100%',
-  backgroundRepeat: 'no-repeat',
-  backgroundPosition: 'center'
-}));
-
 export default function WorkspaceWelcomePage({ mode }) {
   let welcomeIcon = <QueryToolIcon style={{height: '1.5rem'}} />;
   let welcomeTitle = gettext('Welcome to the Query Tool Workspace!');
@@ -100,7 +95,6 @@ export default function WorkspaceWelcomePage({ mode }) {
 
   return (
     <Root>
-      <BackgroundSVG />
       <Box className='WorkspaceWelcomePage-content'>
         <Box className='LeftContainer'>
           <div className='ToolIcon'>{welcomeIcon}</div>

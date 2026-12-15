@@ -20,7 +20,7 @@ from pgadmin import tools
 class TestExplainPlanTemplates(BaseTestGenerator):
     scenarios = [
         (
-            'When rendering Postgres 10 template, '
+            'When rendering the default template, '
             'when summary is present,'
             'it returns the explain plan with summary',
             dict(
@@ -40,11 +40,11 @@ class TestExplainPlanTemplates(BaseTestGenerator):
             )
         ),
         (
-            'When rendering Postgres 12 template, '
+            'When rendering the default template, '
             'when settings is present,'
             'it returns the explain plan with settings',
             dict(
-                template_path='sqleditor/sql/12_plus/explain_plan.sql',
+                template_path='sqleditor/sql/default/explain_plan.sql',
                 input_parameters=dict(
                     sql='SELECT * FROM places',
                     format='json',
@@ -62,11 +62,11 @@ class TestExplainPlanTemplates(BaseTestGenerator):
             )
         ),
         (
-            'When rendering Postgres 13 template, '
+            'When rendering the default template, '
             'when wal is present,'
             'it returns the explain plan with wal',
             dict(
-                template_path='sqleditor/sql/13_plus/explain_plan.sql',
+                template_path='sqleditor/sql/default/explain_plan.sql',
                 input_parameters=dict(
                     sql='SELECT * FROM places',
                     format='json',
@@ -83,13 +83,45 @@ class TestExplainPlanTemplates(BaseTestGenerator):
                                       'SELECT * FROM places'
             )
         ),
+        (
+            'PostgreSQL 19 enables I/O for Explain Analyze',
+            dict(
+                template_path='sqleditor/sql/#190000#/explain_plan.sql',
+                input_parameters=dict(sql='SELECT 1', format='json',
+                                      analyze=True, io=True),
+                expected_return_value='EXPLAIN '
+                                      '(FORMAT JSON, ANALYZE true, IO true) '
+                                      'SELECT 1'
+            )
+        ),
+        (
+            'PostgreSQL 19 omits I/O for plain Explain',
+            dict(
+                template_path='sqleditor/sql/#190000#/explain_plan.sql',
+                input_parameters=dict(sql='SELECT 1', format='json',
+                                      analyze=False, io=True),
+                expected_return_value='EXPLAIN '
+                                      '(FORMAT JSON, ANALYZE false) SELECT 1'
+            )
+        ),
+        (
+            'PostgreSQL 18 ignores I/O',
+            dict(
+                template_path='sqleditor/sql/#180000#/explain_plan.sql',
+                input_parameters=dict(sql='SELECT 1', format='json',
+                                      analyze=True, io=True),
+                expected_return_value='EXPLAIN '
+                                      '(FORMAT JSON, ANALYZE true) SELECT 1'
+            )
+        ),
     ]
 
     def setUp(self):
-        self.loader = VersionedTemplateLoader(FakeApp())
+        self.app = FakeApp()
+        self.app.jinja_env.loader = VersionedTemplateLoader(self.app)
 
     def runTest(self):
-        with FakeApp().app_context():
+        with self.app.app_context():
             result = render_template(self.template_path,
                                      **self.input_parameters)
             self.assertEqual(

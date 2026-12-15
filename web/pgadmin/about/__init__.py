@@ -18,8 +18,6 @@ from pgadmin.utils.menu import MenuItem
 from pgadmin.utils.constants import MIMETYPE_APP_JS
 from pgadmin.utils.ajax import make_json_response
 import config
-from pgadmin.model import User
-from user_agents import parse
 import platform
 import re
 import sys
@@ -61,7 +59,7 @@ def index():
     info = {}
     # Get OS , NW.js, Browser details
     browser, os_details, electron_version = detect_browser(request)
-    admin = is_admin(current_user.email)
+    admin = current_user.has_role('Administrator')
 
     if electron_version:
         info['electron'] = electron_version
@@ -114,11 +112,6 @@ def index():
     )
 
 
-def is_admin(load_user):
-    user = User.query.filter_by(email=load_user).first()
-    return user.has_role("Administrator")
-
-
 def detect_browser(request):
     """This function returns the browser and os details"""
     electron_version = None
@@ -133,7 +126,7 @@ def detect_browser(request):
     except Exception as _:
         os_details = ''
 
-    os_details += parse(platform.platform()).ua_string
+    os_details += platform.platform()
 
     if 'Electron' in agent:
         electron_version = re.findall('Electron/([\\d.]+\\d+)', agent)[0]

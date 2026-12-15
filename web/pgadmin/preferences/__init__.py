@@ -185,6 +185,7 @@ def preferences_s():
 
 
 @blueprint.route("/get_all_cli", methods=["GET"], endpoint='get_all_cli')
+@pga_login_required
 def get_all_cli():
     """Fetch all preferences for caching."""
     # Load Preferences
@@ -288,7 +289,7 @@ def save():
                 config.COOKIE_DEFAULT_DOMAIN != 'localhost':
             domain['domain'] = config.COOKIE_DEFAULT_DOMAIN
 
-        setattr(session, 'PGADMIN_LANGUAGE', language)
+        session['PGADMIN_LANGUAGE'] = language
         response.set_cookie("PGADMIN_LANGUAGE", value=language,
                             path=config.SESSION_COOKIE_PATH,
                             secure=config.SESSION_COOKIE_SECURE,
@@ -313,13 +314,9 @@ def save_pref(data):
     if data['value'] in ['true','false']:
         data['value'] = True if data['value'] == 'true' else False
 
-    res, _ = Preferences.save_cli(
+    return Preferences.save_cli(
         data['mid'], data['category_id'], data['id'], data['user_id'],
         data['value'])
-
-    if not res:
-        return False
-    return True
 
 
 @blueprint.route("/update", methods=["PUT"], endpoint="update_pref")

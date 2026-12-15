@@ -23,7 +23,7 @@ from pgadmin.utils.ajax import make_json_response, internal_server_error, \
 from pgadmin.browser.server_groups.servers.databases.schemas.utils \
     import DataTypeReader, parse_rule_definition, check_pgstattuple
 from pgadmin.browser.server_groups.servers.utils import parse_priv_from_db, \
-    parse_priv_to_db
+    parse_priv_to_db, parse_seclabels_from_db
 from pgadmin.browser.utils import PGChildNodeView
 from pgadmin.utils.compile_template_name import compile_template_path
 from pgadmin.utils.driver import get_driver
@@ -46,6 +46,7 @@ from pgadmin.browser.server_groups.servers.databases.schemas. \
     tables.row_security_policies import \
     utils as row_security_policies_utils
 from pgadmin.utils.preferences import Preferences
+from pgadmin.utils.exception import ExecuteError
 from pgadmin.browser.server_groups.servers.databases.schemas.utils \
     import VacuumSettings
 from pgadmin.tools.schema_diff.node_registry import SchemaDiffRegistry
@@ -165,12 +166,19 @@ class BaseTableView(PGChildNodeView, BasePartitionTable, VacuumSettings):
 
         return wrap
 
-    def _formatter(self, did, scid, tid, data, with_serial_cols=False):
+    def _formatter(self, did, scid, tid, data, with_serial_cols=True):
         """
         Args:
             data: dict of query result
             scid: schema oid
             tid: table oid
+            with_serial_cols: when True (default), reverse-engineer
+                ``integer + nextval('<table>_<col>_seq')`` columns back
+                to their ``serial`` / ``smallserial`` / ``bigserial``
+                declaration so emitted DDL round-trips on a clean
+                target. Pass ``False`` only for low-level introspection
+                callers that handle the sequence themselves.
+                Issue #9896.
 
         Returns:
             It will return formatted output of query result
@@ -178,12 +186,8 @@ class BaseTableView(PGChildNodeView, BasePartitionTable, VacuumSettings):
         """
         # Need to format security labels according to client js collection
         if 'seclabels' in data and data['seclabels'] is not None:
-            seclabels = []
-            for seclbls in data['seclabels']:
-                k, v = seclbls.split('=')
-                seclabels.append({'provider': k, 'label': v})
-
-            data['seclabels'] = seclabels
+            data['seclabels'] = parse_seclabels_from_db(
+                data['seclabels'])
 
         # We need to parse & convert ACL coming from database to json format
         sql = render_template("/".join([self.table_template_path,
@@ -488,7 +492,7 @@ class BaseTableView(PGChildNodeView, BasePartitionTable, VacuumSettings):
 
         return condition
 
-    def fetch_tables(self, sid, did, scid, tid=None, with_serial_cols=False):
+    def fetch_tables(self, sid, did, scid, tid=None, with_serial_cols=True):
         """
         This function will fetch the list of all the tables
         and will be used by schema diff.
@@ -672,6 +676,16 @@ class BaseTableView(PGChildNodeView, BasePartitionTable, VacuumSettings):
                     c['cltype'], c['hasSqrBracket'] = \
                         column_utils.type_formatter(c['cltype'])
 
+    @staticmethod
+    def _unlogged_unsupported(data, server_version):
+        """
+        PostgreSQL 18 and later reject UNLOGGED on a partitioned table,
+        both in CREATE TABLE and in ALTER TABLE ... SET UNLOGGED/LOGGED,
+        whereas a leaf partition may still be unlogged.
+        """
+        return server_version >= 180000 and \
+            bool(data.get('is_partitioned', False))
+
     def _get_resql_for_table(self, did, scid, tid, data, json_resp, main_sql,
                              add_not_exists_clause=False):
         """
@@ -683,6 +697,11 @@ class BaseTableView(PGChildNodeView, BasePartitionTable, VacuumSettings):
 
         # Format column list
         self._format_column_list(data)
+
+        # The create template emits the custom vacuum settings only when
+        # this flags that at least one of them has a value.
+        self.update_vacuum_settings('vacuum_table', data)
+        self.update_vacuum_settings('vacuum_toast', data)
 
         if json_resp:
             sql_header = "-- Table: {0}.{1}\n\n-- ".format(
@@ -710,6 +729,9 @@ class BaseTableView(PGChildNodeView, BasePartitionTable, VacuumSettings):
                     data['revoke_all'].append(
                         driver.qtIdent(None, acl['grantee'])
                         if acl['grantee'] != 'PUBLIC' else 'PUBLIC')
+
+        if self._unlogged_unsupported(data, self.manager.version):
+            data['relpersistence'] = False
 
         # if table is partitions then
         if 'relispartition' in data and data['relispartition']:
@@ -888,7 +910,7 @@ class BaseTableView(PGChildNodeView, BasePartitionTable, VacuumSettings):
             rules_sql += render_template("/".join(
                 [self.rules_template_path, self._CREATE_SQL]),
                 data=res_data, display_comments=display_comments,
-                add_replace_clause=True
+                add_replace_clause=True, conn=self.conn
             )
 
             # Add into main sql
@@ -922,6 +944,9 @@ class BaseTableView(PGChildNodeView, BasePartitionTable, VacuumSettings):
                 part_data['name'] = row['name']
                 part_data['partition_value'] = row['partition_value']
                 part_data['is_partitioned'] = row['is_partitioned']
+                part_data['relpersistence'] = \
+                    row['relpersistence'] and not self._unlogged_unsupported(
+                        row, self.manager.version)
                 part_data['partition_scheme'] = row['partition_scheme']
                 part_data['description'] = row['description']
                 part_data['relowner'] = row['relowner']
@@ -1236,48 +1261,341 @@ class BaseTableView(PGChildNodeView, BasePartitionTable, VacuumSettings):
         # and not newly added tables in the list from client
         # so we will filter new tables here
         if 'coll_inherits' in data:
-            p_len = len(old_data['coll_inherits'])
-            c_len = len(data['coll_inherits'])
-            # If table(s) added
-            if c_len > p_len:
-                data['coll_inherits_added'] = list(
-                    set(data['coll_inherits']) -
-                    set(old_data['coll_inherits'])
-                )
-            # If table(s)removed
-            elif c_len < p_len:
-                data['coll_inherits_removed'] = list(
-                    set(old_data['coll_inherits']) -
-                    set(data['coll_inherits'])
-                )
-            # Safe side verification,In case it happens..
-            # If user removes and adds same number of table
-            # eg removed one table and added one new table
-            elif c_len == p_len:
-                data['coll_inherits_added'] = list(
-                    set(data['coll_inherits']) -
-                    set(old_data['coll_inherits'])
-                )
-                data['coll_inherits_removed'] = list(
-                    set(old_data['coll_inherits']) -
-                    set(data['coll_inherits'])
-                )
+            # Keep the order of the lists, as the parents are inherited
+            # in that order. A table can be added and another removed in
+            # the same change.
+            data['coll_inherits_added'] = [
+                t for t in data['coll_inherits']
+                if t not in old_data['coll_inherits']]
+            data['coll_inherits_removed'] = [
+                t for t in old_data['coll_inherits']
+                if t not in data['coll_inherits']]
 
-    def _check_for_column_delete(self, columns, data, column_sql):
+    def _get_inherit_changes(self, tid, data):
+        """
+        Return what the table needs alongside INHERIT and NO INHERIT for the
+        parents added to and removed from 'Inherited from':
+        - inherit_columns, inherit_checks: the columns (or their NOT NULL)
+          and CHECK constraints of the added parents that the table does
+          not have yet, as INHERIT fails unless it has them.
+        - uninherit_checks, uninherit_not_nulls: the CHECK constraints and
+          NOT NULL markings the table only has from the removed parents,
+          which NO INHERIT keeps on it.
+        """
+        changes = {'inherit_columns': [], 'inherit_checks': [],
+                   'uninherit_checks': [], 'uninherit_not_nulls': []}
+
+        def _fetch(template, **kwargs):
+            sql = render_template(
+                "/".join([self.table_template_path, template]),
+                tid=tid, conn=self.conn, **kwargs)
+            status, res = self.conn.execute_dict(sql)
+            if not status:
+                raise ExecuteError(res)
+            return res['rows']
+
+        if data.get('coll_inherits_added'):
+            changes['inherit_columns'] = _fetch(
+                'get_inherit_prerequisite_columns.sql',
+                parents=data['coll_inherits_added'])
+            changes['inherit_checks'] = _fetch(
+                'get_inherit_prerequisite_checks.sql',
+                parents=data['coll_inherits_added'])
+
+        if data.get('coll_inherits_removed'):
+            for key, template in [
+                    ('uninherit_checks', 'get_uninherit_checks.sql'),
+                    ('uninherit_not_nulls', 'get_uninherit_not_nulls.sql')]:
+                changes[key] = _fetch(
+                    template, removed=data['coll_inherits_removed'],
+                    remaining=data.get('coll_inherits', []))
+
+        return changes
+
+    def _get_removed_parent_ids(self, scid, data):
+        """
+        Return the OIDs of the parents removed from 'Inherited from'.
+        """
+        if not data.get('coll_inherits_removed'):
+            return set()
+
+        sql = render_template("/".join([self.table_template_path,
+                                        'get_inherits.sql']),
+                              show_system_objects=False, scid=scid)
+        status, rset = self.conn.execute_2darray(sql)
+        if not status:
+            raise ExecuteError(rset)
+
+        return {row['oid'] for row in rset['rows']
+                if row['inherits'] in data['coll_inherits_removed']}
+
+    def _check_for_column_delete(self, columns, data, column_sql,
+                                 removed_parent_ids=frozenset()):
         # If column(s) is/are deleted
         if 'deleted' in columns:
             for c in columns['deleted']:
                 c['schema'] = data['schema']
                 c['table'] = data['name']
-                # Sql for drop column
-                if c.get('inheritedfrom', None) is None:
+                # Sql for drop column. NO INHERIT keeps a removed parent's
+                # columns as ordinary ones, which the table dialog keeps, so
+                # one of them is only deleted when the user deletes it. The
+                # deleted row comes from the original data, which still has
+                # it as inherited.
+                if c.get('inheritedfrom', None) is None or \
+                        c.get('inheritedid', None) in removed_parent_ids:
                     column_sql += render_template("/".join(
                         [self.column_template_path, self._DELETE_SQL]),
                         data=c, conn=self.conn).strip('\n') + \
                         self.double_newline
         return column_sql
 
-    def _check_for_column_update(self, columns, data, column_sql, tid):
+    @staticmethod
+    def _normalise_serial_column(data, old_col_data):
+        """
+        Reconcile a column that has been reprojected as SERIAL/SMALLSERIAL/
+        BIGSERIAL with the raw catalogue properties of its old self, so that
+        update.sql renders only the genuine changes.
+
+        Schema Diff compares tables fetched with with_serial_cols=True, so a
+        column declared as SERIAL reaches us carrying the pseudo-type as its
+        cltype and an emptied default, whilst its old properties are read
+        straight from the catalogue and carry the underlying integer type
+        along with the real nextval() default. Left alone, that asymmetry
+        made any serial column with a genuine difference (a comment, a NOT
+        NULL, a privilege) also render an invalid
+        `ALTER COLUMN ... TYPE bigserial`, a spurious DROP DEFAULT, and a
+        set of sequence options that only an identity column accepts
+        (#10236).
+
+        The pseudo-type is shorthand for a declaration rather than a type
+        ALTER COLUMN can be given, so compare and alter the underlying
+        integer type instead. Three cases follow, distinguished by whether
+        each side is genuinely SERIAL (owns the sequence its own nextval()
+        default points at):
+
+        * Both sides are SERIAL: the only differences are things like a
+          comment or NOT NULL, so drop the default the reprojection
+          emptied (it is not a request to drop the real one) and leave the
+          owned sequence to be compared as the object it is in its own
+          right.
+        * The column is becoming SERIAL: the sequence behind it does not
+          exist on the other side yet, so it must be created, and its
+          owner column given back its real ``nextval()`` default, before
+          `ALTER COLUMN ... SET DEFAULT` can reference it at all.
+        * The column is leaving SERIAL: PostgreSQL refuses to drop a
+          sequence that a column's default still references, so the
+          now-unused sequence must be dropped only once that default is
+          gone (#10292).
+
+        :param data: The changed column, modified in place
+        :param old_col_data: Properties of the column as it stands now
+        """
+        cltype = data.get('cltype')
+        becomes_serial = cltype in column_utils.UNDERLYING_SERIAL_TYPES
+        was_serial = column_utils.is_serial_column(old_col_data)
+
+        # A column can only be "leaving SERIAL" when this update actually
+        # says something about its type at all. This function also runs
+        # for the ordinary (non-diff) column PUT, where a partial update
+        # that never mentions cltype (e.g. changing only a comment or a
+        # privilege on an already-SERIAL column) carries no 'cltype' key
+        # whatsoever, and is not a request to change the type, however
+        # SERIAL the column already is; unlike Schema Diff's columns,
+        # which always carry the full properties and so always have one.
+        # Nor is a change of type alone (e.g. widening integer to bigint
+        # in the table dialog, which sends no 'defval'): the column only
+        # stops being SERIAL once its nextval() default is replaced or
+        # dropped, and until then PostgreSQL would refuse to drop the
+        # sequence that default still references.
+        leaving_serial = was_serial and not becomes_serial \
+            and 'cltype' in data and 'defval' in data \
+            and data['defval'] != old_col_data.get('defval')
+
+        if not becomes_serial and not leaving_serial:
+            return
+
+        serial_defval = None
+        if becomes_serial:
+            data['cltype'] = column_utils.UNDERLYING_SERIAL_TYPES[cltype]
+            if data.get('typname') == cltype:
+                data['typname'] = data['cltype']
+            serial_defval = data.pop('serial_defval', None)
+
+        if becomes_serial and was_serial:
+            # The reprojection emptied the nextval() default on both
+            # sides; that is not a request to drop it.
+            data.pop('defval', None)
+        elif becomes_serial and not was_serial:
+            # Genuinely becoming SERIAL: recreate the sequence the
+            # reprojection's own default was emptied from, and restore
+            # that default so it can be set once the sequence exists.
+            data['defval'] = serial_defval or ''
+            seq_name = column_utils.parse_nextval_sequence(serial_defval)
+            if seq_name:
+                data['serial_seq_create'] = {
+                    'name': seq_name,
+                    # A bare CREATE SEQUENCE is always bigint, so give it
+                    # the source sequence's own type, which its MINVALUE
+                    # and MAXVALUE below are bounded by. That is usually
+                    # the column's own integer type, as PostgreSQL gives
+                    # a SERIAL/SMALLSERIAL, but not always: an integer
+                    # column can own a bigint sequence (e.g. one restored
+                    # from before PostgreSQL 10), and a widened SERIAL can
+                    # keep its integer one. Fall back to the column's type
+                    # when the source sequence's is unknown (e.g. the
+                    # table dialog, which never sends it).
+                    'data_type': data.get('seqtypname') or data['cltype'],
+                    'increment': data.get('seqincrement'),
+                    'start': data.get('seqstart'),
+                    'minimum': data.get('seqmin'),
+                    'maximum': data.get('seqmax'),
+                    'cache': data.get('seqcache'),
+                    'cycled': data.get('seqcycle'),
+                }
+        elif leaving_serial:
+            # Genuinely leaving SERIAL: the generic default handling
+            # below already drops the (empty, non-serial) default, so
+            # queue the now-unused sequence to be dropped afterwards.
+            seq_name = column_utils.parse_nextval_sequence(
+                old_col_data.get('defval'))
+            if seq_name:
+                data['serial_seq_drop'] = seq_name
+
+        # Sequence options ride along with a column because it owns a
+        # sequence, but ALTER COLUMN only accepts them for identity
+        # columns; the sequence itself is compared as a separate object.
+        for key in ('seqincrement', 'seqstart', 'seqmin', 'seqmax',
+                    'seqcache', 'seqcycle', 'seqtypname'):
+            data.pop(key, None)
+
+    @staticmethod
+    def _notvalid_notnull_changed(data, old_data):
+        """
+        Report whether a changed column's NOT VALID NOT NULL constraint
+        (PostgreSQL 18+) has to be added, which only Schema Diff asks for.
+        Keep in step with the test in columns/sql/16_plus/update.sql.
+
+        A difference only in NO INHERIT is left to ALTER CONSTRAINT, which
+        the column update SQL emits, so it is ignored here.
+
+        :param data: New column properties
+        :param old_data: Column properties as they stand
+        :return: True when the constraint has to be added
+        """
+        def condef(props):
+            return (props.get('notnull_notvalid_condef') or '').replace(
+                ' NO INHERIT NOT VALID', ' NOT VALID')
+
+        return 'notnull_notvalid_condef' in data and \
+            bool(data.get('notnull_notvalid_conname')) and (
+                data.get('notnull_notvalid_conname') !=
+                old_data.get('notnull_notvalid_conname') or
+                condef(data) != condef(old_data))
+
+    @staticmethod
+    def _drops_pk_column_notnull(data, old_data):
+        """
+        Report whether a changed column's NOT NULL is dropped whilst the
+        column is in the table's primary key, which PostgreSQL refuses
+        until the primary key has been dropped.
+
+        :param data: New column properties
+        :param old_data: Column properties as they stand
+        :return: True when the NOT NULL has to be dropped after the
+                 constraint changes
+        """
+        indkey = old_data.get('indkey')
+        return data.get('attnotnull') is False and \
+            bool(old_data.get('attnotnull')) and indkey is not None and \
+            str(old_data.get('attnum')) in str(indkey).split(' ') and \
+            not BaseTableView._notvalid_notnull_changed(data, old_data)
+
+    @staticmethod
+    def _generated_column_change(data, old_data, server_version):
+        """
+        Report how a generated column's expression, or whether it is
+        stored or virtual (PostgreSQL 18+), is to be changed. Schema Diff
+        is the only caller to change either.
+
+        PostgreSQL 17 added ALTER COLUMN ... SET EXPRESSION AS, but nothing
+        changes the kind, so a column whose kind changes, or whose
+        expression changes before 17, is dropped and added again.
+
+        :param data: New column properties
+        :param old_data: Column properties as they stand
+        :param server_version: Server version number
+        :return: 'recreate', 'set_expression', or None when neither changes
+        """
+        if old_data.get('colconstype') != 'g' or \
+                data.get('colconstype', 'g') != 'g':
+            return None
+
+        if data.get('attgenerated') and old_data.get('attgenerated') and \
+                data['attgenerated'] != old_data['attgenerated']:
+            return 'recreate'
+
+        if data.get('genexpr') and \
+                data['genexpr'] != old_data.get('genexpr'):
+            return 'set_expression' if server_version >= 170000 \
+                else 'recreate'
+
+        return None
+
+    def _recreate_generated_column(self, data, old_data):
+        """
+        Return the SQL that drops a generated column and adds it again with
+        its new properties, for a change _generated_column_change() finds
+        PostgreSQL cannot make in place.
+
+        :param data: New column properties, which Schema Diff passes in full
+        :param old_data: Column properties as they stand
+        :return: SQL
+        """
+        column = dict(data)
+        for key in ('name', 'cltype', 'attlen', 'attprecision',
+                    'hasSqrBracket', 'collspcname', 'attnotnull',
+                    'colconstype', 'genexpr', 'attgenerated'):
+            if key not in column:
+                column[key] = old_data.get(key)
+
+        # The column comes back with no privileges, so all of the new
+        # ones are granted, whatever the diff of them is.
+        acl = column.get('attacl')
+        if isinstance(acl, dict):
+            column['attacl'] = acl.get('added', acl.get('changed', []))
+        elif acl:
+            column['attacl'] = parse_priv_to_db(acl, ['a', 'r', 'w', 'x'])
+
+        return render_template(
+            "/".join([self.column_template_path,
+                      'recreate_generated.sql']),
+            data=column, o_data=old_data, conn=self.conn
+        ).strip('\n') + self.double_newline + render_template(
+            "/".join([self.column_template_path, self._DELETE_SQL]),
+            data=dict(old_data, schema=data['schema'], table=data['table']),
+            conn=self.conn
+        ).strip('\n') + self.double_newline + render_template(
+            "/".join([self.column_template_path, self._CREATE_SQL]),
+            data=column, conn=self.conn
+        ).strip('\n') + self.double_newline
+
+    def _check_for_column_update(self, columns, data, column_sql, tid,
+                                 notvalid_notnull=None, pk_notnull=None,
+                                 generated_sql=None):
+        """
+        Add the SQL for changed columns.
+
+        A change to a generated column's expression can refer to a column
+        that is being added, so where generated_sql is a list, the SQL for
+        it is appended there instead, for get_sql() to add after the new
+        columns.
+
+        NOT VALID NOT NULL constraints are left out of it, and each column
+        that needs one is appended to notvalid_notnull as a (new, old) pair
+        of properties, for get_sql() to add after the constraint changes.
+        Likewise a primary key column's DROP NOT NULL is left out, and the
+        column appended to pk_notnull.
+        """
         # Here we will be needing previous properties of column
         # so that we can compare & update it
         if 'changed' in columns:
@@ -1311,13 +1629,52 @@ class BaseTableView(PGChildNodeView, BasePartitionTable, VacuumSettings):
                     DataTypeReader.parse_type_name(
                         old_col_data['cltype'])
 
+                self._normalise_serial_column(c, old_col_data)
+                column_utils.add_identity_sequence_state(
+                    self.conn, c, old_col_data,
+                    template_path=self.column_template_path)
+
                 # Sql for alter column
                 if c.get('inheritedfrom', None) is None and \
                         c.get('inheritedfromtable', None) is None:
+                    generated_change = self._generated_column_change(
+                        c, old_col_data, self.manager.version)
+                    if generated_change == 'recreate':
+                        sql = self._recreate_generated_column(
+                            c, old_col_data)
+                        if generated_sql is None:
+                            column_sql += sql
+                        else:
+                            generated_sql.append(sql)
+                        continue
+
+                    col_data = c
+                    if pk_notnull is not None and \
+                            self._drops_pk_column_notnull(c, old_col_data):
+                        pk_notnull.append((c, old_col_data))
+                        col_data = {k: v for k, v in c.items()
+                                    if k != 'attnotnull'}
+
                     column_sql += render_template("/".join(
                         [self.column_template_path, self._UPDATE_SQL]),
-                        data=c, o_data=old_col_data, conn=self.conn
+                        data=col_data, o_data=old_col_data, conn=self.conn,
+                        defer_notvalid_notnull=notvalid_notnull is not None
                     ).strip('\n') + self.double_newline
+
+                    if generated_change == 'set_expression':
+                        sql = render_template("/".join(
+                            [self.column_template_path,
+                             'set_generated_expression.sql']),
+                            data=c, o_data=old_col_data, conn=self.conn
+                        ).strip('\n') + self.double_newline
+                        if generated_sql is None:
+                            column_sql += sql
+                        else:
+                            generated_sql.append(sql)
+
+                    if notvalid_notnull is not None and \
+                            self._notvalid_notnull_changed(c, old_col_data):
+                        notvalid_notnull.append((c, old_col_data))
         return column_sql
 
     def _check_for_column_add(self, columns, data, column_sql):
@@ -1426,6 +1783,8 @@ class BaseTableView(PGChildNodeView, BasePartitionTable, VacuumSettings):
         partitions_sql = ''
         if 'is_partitioned' in data and data['is_partitioned']:
             data['relkind'] = 'p'
+            if self._unlogged_unsupported(data, self.manager.version):
+                data['relpersistence'] = False
             # create partition scheme
             data['partition_scheme'] = self.get_partition_scheme(data)
             partitions_sql = self.get_partitions_sql(data)
@@ -1488,12 +1847,22 @@ class BaseTableView(PGChildNodeView, BasePartitionTable, VacuumSettings):
             # Update the vacuum toast table settings.
             self.update_vacuum_settings('vacuum_toast', old_data, data)
 
+            if self._unlogged_unsupported(old_data, self.manager.version):
+                data.pop('relpersistence', None)
+
             sql = render_template(
                 "/".join([self.table_template_path, self._UPDATE_SQL]),
-                o_data=old_data, data=data, conn=self.conn
+                o_data=old_data, data=data, conn=self.conn,
+                **self._get_inherit_changes(tid, data)
             )
             # Removes training new lines
             sql = sql.strip('\n') + self.double_newline
+
+            # Changed columns' NOT VALID NOT NULL constraints, added after
+            # the constraint changes below, and primary key columns whose
+            # NOT NULL is dropped after them
+            notvalid_notnull = []
+            pk_notnull = []
 
             # Parse/Format columns & create sql
             if 'columns' in data:
@@ -1504,16 +1873,22 @@ class BaseTableView(PGChildNodeView, BasePartitionTable, VacuumSettings):
                 column_sql = '\n'
 
                 # If column(s) is/are deleted
-                column_sql = self._check_for_column_delete(columns, data,
-                                                           column_sql)
+                column_sql = self._check_for_column_delete(
+                    columns, data, column_sql,
+                    self._get_removed_parent_ids(scid, data))
 
                 # If column(s) is/are changed
-                column_sql = self._check_for_column_update(columns, data,
-                                                           column_sql, tid)
+                generated_sql = []
+                column_sql = self._check_for_column_update(
+                    columns, data, column_sql, tid, notvalid_notnull,
+                    pk_notnull, generated_sql)
 
                 # If column(s) is/are added
                 column_sql = self._check_for_column_add(columns, data,
                                                         column_sql)
+
+                # A new generated expression may use the added columns
+                column_sql += ''.join(generated_sql)
 
                 # Combine all the SQL together
                 sql += column_sql.strip('\n')
@@ -1533,6 +1908,21 @@ class BaseTableView(PGChildNodeView, BasePartitionTable, VacuumSettings):
 
             sql = self._check_for_constraints(index_constraint_sql, data, did,
                                               tid, sql)
+
+            # The primary key has gone by now, so the NOT NULL can go too
+            for c, old_col_data in pk_notnull:
+                sql += '\n\n' + render_template("/".join(
+                    [self.column_template_path, self._UPDATE_SQL]),
+                    data={'schema': c['schema'], 'table': c['table'],
+                          'attnotnull': False},
+                    o_data=dict(old_col_data,
+                                name=c.get('name') or old_col_data['name']),
+                    conn=self.conn).strip('\n')
+
+            if notvalid_notnull:
+                sql += '\n' + render_template("/".join(
+                    [self.column_template_path, 'notvalid_notnull.sql']),
+                    columns=notvalid_notnull, conn=self.conn)
         else:
             error, _ = BaseTableView._check_for_create_sql(data)
             if error:
@@ -1629,7 +2019,16 @@ class BaseTableView(PGChildNodeView, BasePartitionTable, VacuumSettings):
                 res['rows'][0]['is_sub_partitioned'] = is_partitioned
                 icon = self.get_partition_icon_css_class(res['rows'][0])
             else:
-                icon = self.get_icon_css_class(res['rows'][0])
+                # res holds the properties from before the update, which
+                # may have added or removed parents, so use the table's
+                # current inheritance for its icon.
+                sql = render_template(
+                    "/".join([self.table_template_path, self._NODES_SQL]),
+                    scid=rest['rows'][0]['scid'], tid=tid)
+                status, node_res = self.conn.execute_2darray(sql)
+                if not status:
+                    return internal_server_error(errormsg=node_res)
+                icon = self.get_icon_css_class(node_res['rows'][0])
 
             other_node_info = {}
             if 'description' in data:
@@ -2185,28 +2584,12 @@ class BaseTableView(PGChildNodeView, BasePartitionTable, VacuumSettings):
                     res['toast_autovacuum_enabled']]
             # Enable custom autovaccum only if one of the options is set
             # or autovacuum is set
-            res['autovacuum_custom'] = any([
-                res['autovacuum_vacuum_threshold'],
-                res['autovacuum_vacuum_scale_factor'],
-                res['autovacuum_analyze_threshold'],
-                res['autovacuum_analyze_scale_factor'],
-                res['autovacuum_vacuum_cost_delay'],
-                res['autovacuum_vacuum_cost_limit'],
-                res['autovacuum_freeze_min_age'],
-                res['autovacuum_freeze_max_age'],
-                res['autovacuum_freeze_table_age']]) or \
+            res['autovacuum_custom'] = \
+                self.has_custom_vacuum_settings(res, 'table') or \
                 res['autovacuum_enabled'] in ('t', 'f')
 
-            res['toast_autovacuum'] = any([
-                res['toast_autovacuum_vacuum_threshold'],
-                res['toast_autovacuum_vacuum_scale_factor'],
-                res['toast_autovacuum_analyze_threshold'],
-                res['toast_autovacuum_analyze_scale_factor'],
-                res['toast_autovacuum_vacuum_cost_delay'],
-                res['toast_autovacuum_vacuum_cost_limit'],
-                res['toast_autovacuum_freeze_min_age'],
-                res['toast_autovacuum_freeze_max_age'],
-                res['toast_autovacuum_freeze_table_age']]) or \
+            res['toast_autovacuum'] = \
+                self.has_custom_vacuum_settings(res, 'toast') or \
                 res['toast_autovacuum_enabled'] in ('t', 'f')
 
     def get_access_methods(self):

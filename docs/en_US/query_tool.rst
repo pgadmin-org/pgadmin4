@@ -35,8 +35,9 @@ The Query Tool features two panels:
   to view the queries that have been executed in the session, a *Scratch Pad*
   which can be used to hold text snippets during editing, and an *AI Assistant*
   tab for generating SQL from natural language (when AI is configured). If the Scratch Pad is
-  closed, it can be re-opened (or additional ones opened) by right-clicking in
-  the SQL Editor and other panels and adding a new panel.
+  closed, it can be re-opened by right-clicking on any panel tab and selecting
+  *Add Panel*. Each Query Tool has a single Scratch Pad, so *Add Panel* only lists
+  it while it is closed.
 * The lower panel displays the *Data Output* panel. The tabbed panel displays
   the result set returned by a query, information about a query's execution plan,
   server messages related to the query's execution and any asynchronous
@@ -54,6 +55,13 @@ In the classic UI, users must connect to a database server and navigate to the
 database node before using the Query Tool. However, with the introduction of the
 Workspace layout and Welcome page, users can seamlessly connect to any ad-hoc
 server, even if it is not registered in the Object Explorer.
+
+.. note::
+    Connecting to a server that is not registered in the Object Explorer
+    requires the *Manage Server* permission (see :ref:`user_management`). In
+    server mode, a user without it must select an *Existing Server*, and the
+    *Server Name*, *Host name/address*, *Port* and *Service* fields cannot
+    be changed.
 
 .. image:: images/query_tool_workspace.png
     :alt: Query tool workspace
@@ -243,7 +251,9 @@ iteratively. For example, you can ask for a query and then follow up with
 
 **Note:** The AI Assistant uses database schema inspection tools to understand
 your database structure. It supports SELECT, INSERT, UPDATE, DELETE, and DDL
-statements. All generated queries should be reviewed before execution.
+statements. All generated queries should be reviewed before execution. See
+:ref:`ai_data_handling` for details of the information that is transmitted to
+your configured LLM provider.
 
 The Data Output Panel
 *********************

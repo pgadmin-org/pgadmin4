@@ -26,6 +26,8 @@ import Select, { components as RSComponents } from 'react-select';
 import CreatableSelect from 'react-select/creatable';
 import PropTypes from 'prop-types';
 import HTMLReactParse from 'html-react-parser';
+import DOMPurify from 'dompurify';
+import { SafeMessage } from './SafeMessage';
 
 import { DateTimePicker, DatePicker, TimePicker} from '@mui/x-date-pickers';
 import * as DateFns from 'date-fns';
@@ -72,6 +74,14 @@ const Root = styled('div')(({theme}) => ({
     backgroundColor: theme.otherVars.noteBg,
     padding: theme.spacing(1),
     border: `1px solid ${theme.otherVars.borderColor}`
+  },
+  // A raw note reads as part of the form, so it takes the form's background
+  // rather than the theme's paper colour.
+  '& .Form-noteRaw': {
+    backgroundColor: 'transparent',
+  },
+  '& .Form-noteRoot a, & .Form-noteRaw a': {
+    color: theme.otherVars.hyperlinkColor,
   },
   '& .Form-plainstring': {
     padding: theme.spacing(0.5),
@@ -120,6 +130,23 @@ const StyledGrid = styled(Grid)(({theme}) => ({
   },
 }));
 
+/*
+ * Render the HTML in help messages and notes. DOMPurify drops the target
+ * attribute, so a link would otherwise navigate the pgAdmin page itself
+ * away (which, in the desktop app, prompts to quit). Open links in a new
+ * window instead.
+ */
+function parseHelpHTML(html) {
+  return HTMLReactParse(DOMPurify.sanitize(html || ''), {
+    replace: (node) => {
+      if (node.type === 'tag' && node.name === 'a' && node.attribs?.href) {
+        node.attribs.target = '_blank';
+        node.attribs.rel = 'noopener noreferrer';
+      }
+    },
+  });
+}
+
 /* Wrapper on any form component to add label, error indicator and help message */
 export function FormInput({ children, error, className, label, helpMessage, required, testcid, lid, withContainer=true, labelGridBasis=3, controlGridBasis=9, labelTooltip='', errorMessage='' }) {
 
@@ -138,7 +165,7 @@ export function FormInput({ children, error, className, label, helpMessage, requ
           <FormControl error={Boolean(error)} fullWidth>
             {React.cloneElement(children, { cid, helpid })}
           </FormControl>
-          <FormHelperText id={helpid} variant="outlined">{HTMLReactParse(helpMessage || '')}</FormHelperText>
+          <FormHelperText id={helpid} variant="outlined">{parseHelpHTML(helpMessage)}</FormHelperText>
         </StyledGrid>
       </>)
     );
@@ -162,8 +189,8 @@ export function FormInput({ children, error, className, label, helpMessage, requ
         <FormControl error={Boolean(error)} fullWidth>
           {React.cloneElement(children, { cid, helpid })}
         </FormControl>
-        <FormHelperText id={helpid} variant="outlined">{HTMLReactParse(helpMessage || '')}</FormHelperText>
-        {errorMessage && <FormHelperText variant="outlined" error= {true} style={{ wordBreak: 'break-word', overflowWrap: 'anywhere' }}>{HTMLReactParse(errorMessage)}</FormHelperText> }
+        <FormHelperText id={helpid} variant="outlined">{parseHelpHTML(helpMessage)}</FormHelperText>
+        {errorMessage && <FormHelperText variant="outlined" error={true} style={{ wordBreak: 'break-word', overflowWrap: 'anywhere' }}><SafeMessage text={errorMessage} /></FormHelperText> }
       </Grid>
     </StyledGrid>
   );
@@ -184,10 +211,57 @@ FormInput.propTypes = {
   errorMessage: PropTypes.string
 };
 
+// Upper bound on the editor values remembered whilst waiting for them to come
+// back through the 'value' prop, so the list cannot grow without limit if the
+// parent does not pass them back.
+const MAX_PENDING_SQL_VALUES = 50;
+
 export function InputSQL({ value, options={}, onChange, className, controlProps, inputRef, ...props }) {
 
   const editor = useRef();
   const { autocompleteProvider, autocompleteOnKeyPress } = options;
+
+  // Values the editor has reported through onChange that the parent has not
+  // yet passed back as 'value'. SchemaView updates the value it hands to a
+  // field a render or two after the change, so when two keys are pressed
+  // almost together it can pass back the value from the first key whilst the
+  // editor already holds the second. Applying that older value replaces the
+  // whole document and moves the cursor to the start (#10357), so a value
+  // matching an entry in this list is treated as stale, and the editor's
+  // latest content is kept instead.
+  //
+  // Values come back in the order the editor reported them, although some
+  // may be skipped when several changes are handled in one render. The
+  // earliest match is used because an edit and its undo can report the same
+  // text twice (#10551): with [A, B, A] pending, matching the last A would
+  // drop B as well, and B coming back next would then replace the document.
+  // If values were skipped, matching early only leaves entries in the list
+  // that later changes clear, whilst the editor still shows its own content.
+  const pendingValues = useRef([]);
+  const currValue = value || '';
+  const pendingIdx = pendingValues.current.indexOf(currValue);
+  const editorValue = pendingIdx >= 0 ?
+    pendingValues.current[pendingValues.current.length - 1] : currValue;
+
+  useEffect(() => {
+    const pending = pendingValues.current;
+    const idx = pending.indexOf(currValue);
+    if (idx >= 0) {
+      // Everything up to this value has now come back from the parent.
+      pending.splice(0, idx + 1);
+    } else {
+      // A value the editor never produced (a reset, for example) replaces
+      // the editor content, so nothing is pending any more.
+      pending.length = 0;
+    }
+  }, [currValue]);
+
+  const onEditorChange = useCallback((changedValue, ...args) => {
+    const pending = pendingValues.current;
+    pending.push(changedValue);
+    if (pending.length > MAX_PENDING_SQL_VALUES) pending.shift();
+    onChange?.(changedValue, ...args);
+  }, [onChange]);
 
   return (
     <Root style={{height: '100%'}}>
@@ -199,12 +273,12 @@ export function InputSQL({ value, options={}, onChange, className, controlProps,
             editor.current.registerAutocomplete(autocompleteProvider);
           }
         }}
-        value={value || ''}
+        value={editorValue}
         options={{
           ..._.omit(options, ['autocompleteProvider', 'autocompleteOnKeyPress']),
         }}
         className={'Form-sql ' + className}
-        onChange={onChange}
+        onChange={onEditorChange}
         autocomplete={true}
         autocompleteOnKeyPress={autocompleteOnKeyPress}
         {...controlProps}
@@ -305,7 +379,8 @@ export function InputDateTimePicker({ value, onChange, readonly, controlProps, e
     format: format.replace('xxx', timeZoneString),
     label: '',
     variant: 'inline',
-    ampm: controlProps.ampm ? controlProps.ampm : undefined,
+    // DatePicker has no clock and passes unknown props through to the DOM.
+    ampm: controlProps?.pickerType === 'Date' ? undefined : controlProps.ampm,
     disablePast: controlProps.disablePast || false,
     onChange: handleChange,
     slotProps: {textField: {placeholder:placeholder, error: error}}
@@ -371,6 +446,9 @@ export function InputText({ref, cid, helpid, readonly, disabled, value, onChange
   if (_.isNull(finalValue) || _.isUndefined(finalValue)) finalValue = '';
 
   const [val, setVal] = useState(finalValue);
+  // Set once the user edits the value, so that merely focusing and leaving
+  // the field does not trim a value that came from the server.
+  const editedRef = useRef(false);
 
   useEffect(() => setVal(finalValue), [finalValue]);
   const onChangeFinal = (e) => {
@@ -385,8 +463,25 @@ export function InputText({ref, cid, helpid, readonly, disabled, value, onChange
     if (controlProps?.formatter) {
       changeVal = controlProps.formatter.toRaw(changeVal);
     }
+    editedRef.current = true;
     setVal(changeVal);
     onChange?.(changeVal);
+  };
+
+  // Trim leading and trailing whitespace when the user leaves the field,
+  // rather than on every keystroke, so that spaces inside the value can
+  // still be typed.
+  const {trimOnBlur, ...inputControlProps} = controlProps ?? {};
+  const onBlurFinal = (e) => {
+    if (trimOnBlur && editedRef.current && typeof(val) === 'string') {
+      const trimmed = val.trim();
+      if (trimmed !== val) {
+        setVal(trimmed);
+        onChange?.(trimmed);
+      }
+    }
+    editedRef.current = false;
+    controlProps?.onBlur?.(e);
   };
 
   const filteredProps = _.pickBy(props, (_v, key)=>(
@@ -423,10 +518,8 @@ export function InputText({ref, cid, helpid, readonly, disabled, value, onChange
       {
         ...(controlProps?.onFocus && { onFocus: controlProps.onFocus })
       }
-      {
-        ...(controlProps?.onBlur && { onBlur: controlProps.onBlur })
-      }
-      {...controlProps}
+      {...inputControlProps}
+      onBlur={onBlurFinal}
       {...filteredProps}
       {...(['numeric', 'int'].indexOf(type) > -1 ? { type: 'tel' } : { type: type })}
     />
@@ -477,6 +570,7 @@ export function InputFileSelect({ controlProps, onChange, disabled, readonly, is
       dialog_type: controlProps.dialogType || 'select_file',
       dialog_title: controlProps.dialogTitle || '',
       btn_primary: controlProps.btnPrimary || '',
+      purpose: controlProps.dialogPurpose,
     };
     showFileManager(params, (fileName, dir)=>{
       if (dir && dir != MY_STORAGE){
@@ -944,6 +1038,8 @@ export function InputSelect({ref, cid, helpid, onChange, options, readonly = fal
       .then((res) => {
         /* If component unmounted, dont update state */
         if (!umounted) {
+          /* Clear any error left by an earlier failed load */
+          onError?.(null);
           optionsLoaded?.(res, value);
           /* Auto select if any option has key as selected */
           const flatRes = flattenSelectOptions(res || []);
@@ -1152,11 +1248,9 @@ export function FormNote({ text, className, controlProps }) {
   return (
     <Root>
       <Box className={className}>
-        <Paper elevation={0} className={controlProps?.raw ? '' : 'Form-noteRoot'}>
-          {!controlProps?.raw && <Box sx={{
-            paddingRight: '0.25rem'
-          }}><DescriptionIcon fontSize="small" /></Box>}
-          <Box>{HTMLReactParse(text || '')}</Box>
+        <Paper elevation={0} className={controlProps?.raw ? 'Form-noteRaw' : 'Form-noteRoot'}>
+          {!controlProps?.raw && <Box paddingRight="0.25rem"><DescriptionIcon fontSize="small" /></Box>}
+          <Box>{parseHelpHTML(text)}</Box>
         </Paper>
       </Box>
     </Root>
@@ -1193,6 +1287,7 @@ export function FormFooterMessage({style, ...props}) {
 FormFooterMessage.propTypes = {
   style: PropTypes.object,
   message: PropTypes.string,
+  plainText: PropTypes.bool,
 };
 
 const StyledFormInput = styled(FormInput)(() => ({
@@ -1312,12 +1407,15 @@ const StyledNotifierMessageBox = styled('div')(({theme}) => ({
 }));
 
 export function NotifierMessage({
-  type = MESSAGE_TYPE.SUCCESS, message, style, closable = true, showIcon=true, textCenter=false,
+  type = MESSAGE_TYPE.SUCCESS, message, style, closable = true, showIcon=true, textCenter=false, plainText=false,
   onClose = () => {/*This is intentional (SonarQube)*/ }}) {
+  const body = plainText
+    ? <SafeMessage text={message} />
+    : HTMLReactParse(DOMPurify.sanitize(message || ''));
   return (
     <StyledNotifierMessageBox className={`FormFooter-container${type}`} style={style} data-test="notifier-message">
       {showIcon && <FormIcon type={type} className={`FormFooter-icon${type}`} />}
-      <Box className={textCenter ? 'FormFooter-messageCenter' : 'FormFooter-message'}>{HTMLReactParse(message || '')}</Box>
+      <Box className={textCenter ? 'FormFooter-messageCenter' : 'FormFooter-message'}>{body}</Box>
       {closable && <IconButton title={gettext('Close Message')} className={'FormFooter-closeButton ' + `FormFooter-icon${type}`} onClick={onClose}>
         <FormIcon close={true} />
       </IconButton>}
@@ -1331,6 +1429,7 @@ NotifierMessage.propTypes = {
   closable: PropTypes.bool,
   showIcon: PropTypes.bool,
   textCenter: PropTypes.bool,
+  plainText: PropTypes.bool,
   onClose: PropTypes.func,
   style: PropTypes.object,
 };

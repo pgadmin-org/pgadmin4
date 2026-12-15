@@ -22,7 +22,8 @@ from pgadmin.utils.ajax import make_json_response, internal_server_error
 from pgadmin.model import Server
 from pgadmin.utils.server_access import get_server
 from config import PG_DEFAULT_DRIVER, ALLOW_SAVE_PASSWORD
-from pgadmin.utils.driver import get_driver
+from pgadmin.utils.driver import get_driver, new_conn_id, \
+    release_conn_by_id
 from pgadmin.browser.utils import underscore_unescape
 from pgadmin.browser.server_groups.servers.databases.schemas.utils \
     import get_schemas
@@ -32,13 +33,19 @@ from pgadmin.utils.constants import PREF_LABEL_KEYBOARD_SHORTCUTS, \
     PREF_LABEL_OPTIONS
 from .utils import ERDHelper
 from pgadmin.utils.exception import ConnectionLost
-from pgadmin.authenticate import socket_login_required
+from pgadmin.authenticate import socket_login_required, \
+    socket_permissions_required
 from pgadmin.tools.user_management.PgAdminPermissions import AllPermissionTypes
 from ... import socketio
 
 
 MODULE_NAME = 'erd'
 SOCKETIO_NAMESPACE = '/{0}'.format(MODULE_NAME)
+# The client picks an ERD's transaction id, so it is not used as the
+# connection id. Each ERD connection gets its own id instead, kept in the
+# session under the transaction id. See new_conn_id().
+_CONN_ID_PREFIX = 'erd_'
+_SESSION_CONN_IDS = 'erd_conn_ids'
 
 
 class ERDModule(PgAdminModule):
@@ -585,6 +592,7 @@ def panel(trans_id):
     '/initialize/<int:trans_id>/<int:sgid>/<int:sid>/<int:did>',
     methods=["POST"], endpoint='initialize'
 )
+@permissions_required(AllPermissionTypes.tools_erd_tool)
 @pga_login_required
 def initialize_erd(trans_id, sgid, sid, did):
     """
@@ -603,9 +611,20 @@ def initialize_erd(trans_id, sgid, sid, did):
     if request.data:
         data = json.loads(request.data)
 
+    # Open a new connection, under a new id, each time the ERD initialises,
+    # releasing any connection an earlier attempt left for this ERD.
+    manager = get_driver(PG_DEFAULT_DRIVER).connection_manager(sid)
+    if manager is not None:
+        release_conn_by_id(manager, _pop_conn_id(trans_id), did)
+    conn_id = _conn_id(trans_id)
+
     try:
-        conn = _get_connection(sid, did, trans_id, data.get('db_name', None))
+        conn = _get_connection(sid, did, conn_id, data.get('db_name', None))
     except ConnectionLost as e:
+        # Report the saved-password state so the password prompt's
+        # "Save Password" checkbox reflects the record that will be updated.
+        from pgadmin.tools.sqleditor import _get_save_password_target
+        erd_server = get_server(sid)
         return make_json_response(
             success=0,
             status=428,
@@ -614,31 +633,76 @@ def initialize_erd(trans_id, sgid, sid, did):
                     "server_type":data.get('server_type', None),
                     "errmsg": str(e),
                     "prompt_password": True,
+                    "save_password": bool(
+                        erd_server is not None and
+                        _get_save_password_target(erd_server).save_password),
                     "allow_save_password": True
                     if ALLOW_SAVE_PASSWORD and
                     session.get('allow_save_password', None) else False,
                     }
         )
+    finally:
+        # The page registers its close request before this one returns, so
+        # the ERD may have been closed whilst the connection was opening.
+        # Close would then have found nothing to release, so release the
+        # connection here rather than leave it with no mapping.
+        if _peek_conn_id(trans_id) != conn_id and manager is not None:
+            release_conn_by_id(manager, conn_id, did)
     return make_json_response(
         data={
-            'connId': str(trans_id),
+            'connId': conn_id,
             'database': conn.db,
             'serverVersion': conn.manager.version,
         }
     )
 
 
-def _get_connection(sid, did, trans_id, db_name=None):
+def _conn_id(trans_id):
+    """
+    Return the connection id of the ERD with this transaction id, creating
+    one if the ERD has none yet.
+    """
+    # Concurrent requests in a session share one session object, so add
+    # to the stored mapping in place rather than replacing it with a copy
+    # that could drop another request's entry.
+    conn_ids = session.setdefault(_SESSION_CONN_IDS, {})
+    key = str(trans_id)
+    if key not in conn_ids:
+        conn_ids[key] = new_conn_id(_CONN_ID_PREFIX)
+        session.modified = True
+    return conn_ids[key]
+
+
+def _peek_conn_id(trans_id):
+    """
+    Return the connection id of the ERD with this transaction id, or None
+    if it has none, without creating one.
+    """
+    return session.get(_SESSION_CONN_IDS, {}).get(str(trans_id))
+
+
+def _pop_conn_id(trans_id):
+    """
+    Forget the connection id of the ERD with this transaction id, and
+    return it, or None if it has none.
+    """
+    conn_id = session.get(_SESSION_CONN_IDS, {}).pop(str(trans_id), None)
+    if conn_id is not None:
+        session.modified = True
+    return conn_id
+
+
+def _get_connection(sid, did, conn_id, db_name=None):
     """
     Get the connection object of ERD.
     :param sid:
     :param did:
-    :param trans_id:
+    :param conn_id: from _conn_id()
     :return:
     """
     manager = get_driver(PG_DEFAULT_DRIVER).connection_manager(sid)
     try:
-        conn = manager.connection(conn_id=trans_id,
+        conn = manager.connection(conn_id=conn_id,
                                   auto_reconnect=True,
                                   use_binary_placeholder=True,
                                   **({"database": db_name}
@@ -648,7 +712,7 @@ def _get_connection(sid, did, trans_id, db_name=None):
         status, msg = conn.connect()
         if not status:
             app.logger.error(msg)
-            raise ConnectionLost(sid, conn.db, trans_id)
+            raise ConnectionLost(sid, conn.db, conn_id)
 
         return conn
     except Exception as e:
@@ -659,10 +723,12 @@ def _get_connection(sid, did, trans_id, db_name=None):
 @blueprint.route('/prequisite/<int:trans_id>/<int:sgid>/<int:sid>/<int:did>',
                  methods=["GET"],
                  endpoint='prequisite')
+@permissions_required(AllPermissionTypes.tools_erd_tool)
 @pga_login_required
 def prequisite(trans_id, sgid, sid, did):
-    conn = _get_connection(sid, did, trans_id)
-    helper = ERDHelper(trans_id, sid, did)
+    conn_id = _conn_id(trans_id)
+    conn = _get_connection(sid, did, conn_id)
+    helper = ERDHelper(conn_id, sid, did)
     status, col_types = helper.get_types()
 
     if not status:
@@ -722,6 +788,7 @@ def translate_foreign_keys(tab_fks, tab_data, all_nodes):
 @blueprint.route('/sql/<int:trans_id>/<int:sgid>/<int:sid>/<int:did>',
                  methods=["POST"],
                  endpoint='sql')
+@permissions_required(AllPermissionTypes.tools_erd_tool)
 @pga_login_required
 def sql(trans_id, sgid, sid, did):
     data = json.loads(request.data)
@@ -729,8 +796,9 @@ def sql(trans_id, sgid, sid, did):
     if request.args and 'with_drop' in request.args:
         with_drop = True if request.args.get('with_drop') == 'true' else False
 
-    helper = ERDHelper(trans_id, sid, did)
-    conn = _get_connection(sid, did, trans_id)
+    conn_id = _conn_id(trans_id)
+    helper = ERDHelper(conn_id, sid, did)
+    conn = _get_connection(sid, did, conn_id)
 
     sql = ''
     tab_foreign_keys = []
@@ -764,6 +832,7 @@ def sql(trans_id, sgid, sid, did):
 
 
 @socketio.on('connect', namespace=SOCKETIO_NAMESPACE)
+@socket_login_required
 def connect():
     """
     Connect to the server through socket.
@@ -776,11 +845,12 @@ def connect():
 
 
 @socketio.on('tables', namespace=SOCKETIO_NAMESPACE)
-@socket_login_required
+@socket_permissions_required(AllPermissionTypes.tools_erd_tool)
 def tables(params):
     try:
-        helper = ERDHelper(params['trans_id'], params['sid'], params['did'])
-        _get_connection(params['sid'], params['did'], params['trans_id'])
+        conn_id = _conn_id(params['trans_id'])
+        helper = ERDHelper(conn_id, params['sid'], params['did'])
+        _get_connection(params['sid'], params['did'], conn_id)
 
         status, tables = helper.get_all_tables(params.get('scid', None),
                                                params.get('tid', None))
@@ -803,13 +873,9 @@ def tables(params):
                  endpoint='close')
 @pga_login_required
 def close(trans_id, sgid, sid, did):
+    conn_id = _pop_conn_id(trans_id)
     manager = get_driver(
         PG_DEFAULT_DRIVER).connection_manager(sid)
     if manager is not None:
-        conn = manager.connection(did=did, conn_id=trans_id)
-
-        # Release the connection
-        if conn.connected():
-            conn.cancel_transaction(trans_id, did=did)
-            manager.release(did=did, conn_id=trans_id)
+        release_conn_by_id(manager, conn_id, did)
     return make_json_response(data={'status': True})

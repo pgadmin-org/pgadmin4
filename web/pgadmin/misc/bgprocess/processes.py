@@ -24,14 +24,16 @@ import json
 import shutil
 
 from pgadmin.utils import u_encode, file_quote, fs_encoding, \
-    get_complete_file_path, get_storage_directory, IS_WIN
-from pgadmin.utils.constants import (KERBEROS, UTILITIES_ARRAY,
+    get_complete_file_path, get_storage_directory, IS_WIN, \
+    connection_params_to_env, utility_connection_params, check_service_allowed
+from pgadmin.utils.constants import (UTILITIES_ARRAY,
                                      BG_PROCESS_ERROR_MSGS)
-from pgadmin.utils.locker import ConnectionLocker
+from pgadmin.utils.locker import ConnectionLocker, kerberos_environ, \
+    kerberos_libpq_env
 from pgadmin.utils.preferences import Preferences
 
 from dateutil import parser
-from flask import current_app, session
+from flask import current_app
 from flask_babel import gettext as _
 from flask_security import current_user
 
@@ -96,7 +98,10 @@ class IProcessDesc(metaclass=ABCMeta):
                 # do nothing if bfile is not encoded.
                 pass
 
-            path = get_complete_file_path(process_file)
+            try:
+                path = get_complete_file_path(process_file)
+            except PermissionError:
+                path = None
             path = process_file if path is None else path
 
             if IS_WIN:
@@ -136,6 +141,7 @@ class BatchProcess:
             self.stdout = self.stderr = self.stime = self.etime = \
             self.ecode = self.manager_obj = None
         self.env = dict()
+        self.kerberos_conn = False
 
         if 'id' in kwargs:
             self._retrieve_process(kwargs['id'])
@@ -260,6 +266,10 @@ class BatchProcess:
         )
         db.session.add(j)
         db.session.commit()
+        # Process.pid is a string column: PostgreSQL does not compare it
+        # with an integer, so keep it as the string that was stored.
+        self._unstarted_pid = str(uid)
+        self._unstarted_uid = current_user.id
 
     def check_start_end_time(self):
         """
@@ -292,7 +302,16 @@ class BatchProcess:
 
         return interpreter if interpreter else 'python'
 
-    def start(self, cb=None):
+    def start(self, cb=None, args=None, pass_fds=(), stdin=None):
+        """Start the process.
+
+        `args`, when given, replaces the stored arguments for this launch
+        only: the stored ones are what the process details show, so a
+        caller passing a file as /dev/fd/N keeps the real path there.
+        `pass_fds` are descriptors the utility inherits (POSIX only).
+        `stdin`, when given, is a descriptor that becomes the standard input
+        of the process executor, which the utility inherits (POSIX only).
+        """
         self.check_start_end_time()
 
         executor = file_quote(os.path.join(
@@ -302,7 +321,7 @@ class BatchProcess:
         interpreter = self._get_python_interpreter()
 
         cmd = [interpreter, executor, self.cmd]
-        cmd.extend(self.args)
+        cmd.extend(self.args if args is None else args)
 
         current_app.logger.info(
             "Executing the process executor with the arguments: %s",
@@ -318,20 +337,25 @@ class BatchProcess:
         env['PROCID'] = self.id
         env['OUTDIR'] = self.log_dir
         env['PGA_BGP_FOREGROUND'] = "1"
-        if config.SERVER_MODE and session and \
-                session.get('auth_source_manager', {}).get(
-                    'current_source') == KERBEROS and \
-                'KRB5CCNAME' in session:
-            env['KRB5CCNAME'] = session['KRB5CCNAME']
+        # A user who logged in with Kerberos has their own credentials;
+        # in server mode, no other user may have any.
+        env.update(kerberos_environ(self.kerberos_conn))
 
         if self.env:
             env.update(self.env)
 
-        current_app.logger.debug(self.env)
+        # Log only the names: the values can include secrets.
+        current_app.logger.debug(
+            'Extra process environment variables: %s',
+            sorted((self.env or {}).keys()))
 
         if cb is not None:
             cb(env)
         if os.name == 'nt':
+            if pass_fds or stdin is not None:
+                raise ValueError(
+                    'pass_fds and stdin are not supported on Windows')
+
             DETACHED_PROCESS = 0x00000008
             from subprocess import CREATE_NEW_PROCESS_GROUP
 
@@ -357,11 +381,13 @@ class BatchProcess:
             # if in debug mode, wait for process to complete and
             # get the stdout and stderr of popen.
             if config.CONSOLE_LOG_LEVEL <= logging.DEBUG:
-                p = self.get_process_output(cmd, env)
+                p = self.get_process_output(cmd, env, pass_fds, stdin)
             else:
                 p = Popen(
-                    cmd, close_fds=True, stdout=None, stderr=None, stdin=None,
-                    start_new_session=True, env=env
+                    cmd, close_fds=True, stdout=None, stderr=None,
+                    stdin=stdin,
+                    start_new_session=True, env=env,
+                    pass_fds=tuple(pass_fds)
                 )
 
         self.ecode = p.poll()
@@ -385,15 +411,15 @@ class BatchProcess:
             p.process_state = PROCESS_STARTED
             db.session.commit()
 
-    def get_process_output(self, cmd, env):
+    def get_process_output(self, cmd, env, pass_fds=(), stdin=None):
         """
         :param cmd:
         :param env:
         :return:
         """
         p = Popen(
-            cmd, close_fds=True, stdout=PIPE, stderr=PIPE, stdin=None,
-            start_new_session=True, env=env
+            cmd, close_fds=True, stdout=PIPE, stderr=PIPE, stdin=stdin,
+            start_new_session=True, env=env, pass_fds=tuple(pass_fds)
         )
 
         output, errors = p.communicate()
@@ -521,6 +547,18 @@ class BatchProcess:
 
         return pos, completed
 
+    @staticmethod
+    def _cloud_error(stdout):
+        """The error pgacloud printed before exiting, if any."""
+        for value in reversed(stdout):
+            try:
+                data = json.loads(value[1])
+            except ValueError:
+                continue
+            if isinstance(data, dict) and data.get('error'):
+                return str(data['error'])[:500]
+        return None
+
     def update_cloud_details(self):
         """
         Parse the output to get the cloud instance details
@@ -570,6 +608,7 @@ class BatchProcess:
             cloud_instance['instance']['sid'] = _process.server_id
             cloud_instance['instance']['status'] = False
             cloud_instance['instance']['pid'] = _pid
+            cloud_instance['instance']['error'] = self._cloud_error(stdout)
             return update_server(cloud_instance)
         else:
             clear_cloud_session(_pid)
@@ -821,54 +860,89 @@ class BatchProcess:
         db.session.commit()
 
     def set_env_variables(self, server, **kwargs):
+        """
+        Set environment variables.
+
+        A job whose environment cannot be resolved (for instance because a
+        connection file path is refused) can never start, so its row and log
+        directory are removed rather than left in the Processes list.
+        """
+        try:
+            self._set_env_variables(server, **kwargs)
+        except Exception:
+            self._discard_unstarted()
+            raise
+        # The environment is resolved: this job is no longer "unstarted",
+        # so a later call can never remove the row of a running job.
+        self._unstarted_pid = None
+
+    def _discard_unstarted(self):
+        """Remove the row and log directory of a job that never started.
+        This must never raise, so as not to mask the original error."""
+        pid = getattr(self, '_unstarted_pid', None)
+        if pid is None:
+            return
+        self._unstarted_pid = None
+        try:
+            p = Process.query.filter_by(
+                pid=pid, user_id=self._unstarted_uid).first()
+            if p is not None:
+                db.session.delete(p)
+                db.session.commit()
+            if self.log_dir:
+                shutil.rmtree(self.log_dir, True)
+        except Exception as e:
+            db.session.rollback()
+            current_app.logger.warning(
+                'Could not discard the unstarted process %s: %s', pid, e)
+
+    def _set_env_variables(self, server, **kwargs):
         """Set environment variables"""
-        if server:
-            # Set SSL related ENV variables
-            if hasattr(server, 'connection_params') and \
-                server.connection_params and \
-                'sslcert' in server.connection_params and \
-                'sslkey' in server.connection_params and \
-                    'sslrootcert' in server.connection_params:
-                # SSL environment variables
-                sslcert = get_complete_file_path(
-                    server.connection_params['sslcert'])
-                sslkey = get_complete_file_path(
-                    server.connection_params['sslkey'])
-                sslrootcert = get_complete_file_path(
-                    server.connection_params['sslrootcert'])
+        # The connection parameters configured against the server are what
+        # the utility must connect with, so pass every one of them that
+        # libpq reads from the environment.  Anything hardcoded here instead
+        # would drift from the server dialog: gssencmode, for one, went
+        # unpassed for years, leaving pg_dump and friends unable to connect
+        # to a server that the object explorer was perfectly happy with.
+        # Prefer the manager's copy, which reflects the live connection.
+        connection_params = utility_connection_params(
+            self.manager_obj, server)
 
-                self.env['PGSSLMODE'] = server.connection_params['sslmode'] \
-                    if hasattr(server, 'connection_params') and \
-                    'sslmode' in server.connection_params else 'prefer'
-                self.env['PGSSLCERT'] = '' if sslcert is None else sslcert
-                self.env['PGSSLKEY'] = '' if sslkey is None else sslkey
-                self.env['PGSSLROOTCERT'] = \
-                    '' if sslrootcert is None else sslrootcert
+        conn_env = connection_params_to_env(connection_params)
 
-            # Set service name related ENV variable
-            if server.service:
-                self.env['PGSERVICE'] = server.service
+        # Over an SSH tunnel the caller passes the server's host name and the
+        # tunnel's local port, and the utility reaches the local end of the
+        # tunnel through hostaddr, as the interactive connection does, so
+        # that sslmode=verify-full checks the certificate against the host
+        # name rather than the tunnel's address.
+        if self.manager_obj and self.manager_obj.use_ssh_tunnel:
+            conn_env['PGHOSTADDR'] = self.manager_obj.local_bind_host
+
+        # Whether the server has Kerberos enabled decides if the utility may
+        # use Kerberos, and so which authentication libpq must refuse.
+        self.kerberos_conn = bool(getattr(
+            self.manager_obj if self.manager_obj else server,
+            'kerberos_conn', False))
+        kerberos_libpq_env(conn_env, self.kerberos_conn)
+
+        self.env.update(conn_env)
+
+        # Take the service name from the manager too: for a shared server
+        # it carries the current user's value, whereas the server row the
+        # tools pass is the owner's.  For any other server the two match.
+        if self.manager_obj:
+            service = self.manager_obj.service
+        else:
+            service = server.service if server else None
+        if service:
+            check_service_allowed(service)
+            self.env['PGSERVICE'] = service
 
         if self.manager_obj:
-            # Set the PGPASSFILE environment variable
-            if self.manager_obj.connection_params and \
-                isinstance(self.manager_obj.connection_params, dict) and \
-                'passfile' in self.manager_obj.connection_params and \
-                    self.manager_obj.connection_params['passfile']:
-                pgpasspath = get_complete_file_path(
-                    self.manager_obj.connection_params['passfile'])
-                if pgpasspath is not None:
-                    self.env['PGPASSFILE'] = pgpasspath
-
-            # Check for connection timeout and if it is greater than 0 then
-            # set the environment variable PGCONNECT_TIMEOUT.
-            timeout = self.manager_obj.get_connection_param_value(
-                'connect_timeout')
-            if timeout and int(timeout) > 0:
-                self.env['PGCONNECT_TIMEOUT'] = str(timeout)
-
-            # export password environment
-            self.manager_obj.export_password_env(self.id)
+            # Pass the password in this process's environment only, under
+            # its ID, which the process executor hands to the utility as
+            # PGPASSWORD.
+            self.manager_obj.export_password_env(self.env, self.id)
 
         if 'env' in kwargs:
             self.env.update(kwargs['env'])

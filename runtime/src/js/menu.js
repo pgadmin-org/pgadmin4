@@ -167,8 +167,13 @@ function buildMenu(pgadminMenus, pgAdminMainScreen, configStore, callbacks) {
         },
         { type: 'separator' },
         { role: 'resetZoom' },
+        // Electron zoom roles only match main keyboard keys (see electron/electron#5256).
+        // Register hidden items to support numpad zoom shortcuts.
+        { role: 'resetZoom', accelerator: 'CmdOrCtrl+num0', visible: false },
         { role: 'zoomIn' },
+        { role: 'zoomIn', accelerator: 'CmdOrCtrl+numadd', visible: false },
         { role: 'zoomOut' },
+        { role: 'zoomOut', accelerator: 'CmdOrCtrl+numsub', visible: false },
         { type: 'separator' },
       ].concat(isLinux ? [] : [{ role: 'togglefullscreen' }]),
     },
@@ -190,6 +195,12 @@ function buildAndSetMenus(menus, pgAdminMainScreen, configStore, callbacks={}) {
 }
 
 export function refreshMenus(pgAdminMainScreen, configStore, callbacks={}) {
+  // cachedMenus is only populated once the renderer sends its menu definition
+  // via the 'setMenus' IPC. A refresh can be triggered before that happens
+  // (e.g. an auto-update event, or the window being closed while the UI is
+  // still loading). In that case there are no menus to rebuild, so bail out
+  // to avoid dereferencing an undefined menu list.
+  if (!cachedMenus) return;
   buildAndSetMenus(cachedMenus, pgAdminMainScreen, configStore, callbacks);
 }
 

@@ -29,11 +29,13 @@ from pgadmin.utils.ajax import make_json_response, internal_server_error, \
 from pgadmin.utils.driver import get_driver
 from pgadmin.tools.schema_diff.node_registry import SchemaDiffRegistry
 from .schema_diff_view_utils import SchemaDiffViewCompare
-from pgadmin.utils import does_utility_exist
+from pgadmin.utils import does_utility_exist, utility_conninfo, \
+    utility_connection_params
 from pgadmin.model import Server
 from pgadmin.utils.server_access import get_server
 from pgadmin.misc.bgprocess.processes import BatchProcess, IProcessDesc
 from pgadmin.utils.constants import SERVER_NOT_FOUND
+from pgadmin.utils.exception import ExecuteError
 
 
 """
@@ -778,8 +780,11 @@ class ViewNode(PGChildNodeView, VacuumSettings, SchemaDiffViewCompare):
         if sql == '':
             sql = "--modified SQL"
 
+        # The dialog asks for this before saving, to warn when the view
+        # will be dropped and created again.
         return make_json_response(
             data=sql,
+            result={'del_sql': bool(data.get('del_sql'))},
             status=200
         )
 
@@ -912,6 +917,160 @@ class ViewNode(PGChildNodeView, VacuumSettings, SchemaDiffViewCompare):
 
         return False, '', sql
 
+    # A character that may appear in an unquoted identifier, and so cannot
+    # immediately precede the start of a dollar-quoted string or an E''
+    # string's prefix.
+    _IDENT_CHAR = re.compile(r'[A-Za-z0-9_$\u0080-\uffff]')
+    _DOLLAR_TAG = re.compile(
+        r'\$(?:[A-Za-z_\u0080-\uffff][A-Za-z0-9_\u0080-\uffff]*)?\$')
+
+    @staticmethod
+    def _tokenise_definition(definition):
+        """
+        Split a view definition into plain SQL and quoted parts, in the same
+        shape as re.split() with one capturing group: even indexes hold plain
+        SQL and odd indexes hold a quoted identifier, string literal or
+        dollar-quoted string exactly as written. This follows PostgreSQL's
+        lexer: '' and "" are escaped quotes, E'' strings also take backslash
+        escapes, block comments nest, and a $ that continues an identifier
+        does not start a dollar-quoted string. Comments are replaced with a
+        space in the plain SQL. A construct left unterminated runs to the
+        end of the definition.
+        """
+        def follows_ident(pos):
+            return pos > 0 and \
+                ViewNode._IDENT_CHAR.match(definition[pos - 1]) is not None
+
+        parts = ['']
+        i, n = 0, len(definition)
+        while i < n:
+            ch = definition[i]
+            pair = definition[i:i + 2]
+            if pair == '--':
+                end = definition.find('\n', i)
+                i = n if end < 0 else end
+                parts[-1] += ' '
+            elif pair == '/*':
+                depth, i = 1, i + 2
+                while i < n and depth:
+                    pair = definition[i:i + 2]
+                    if pair == '/*':
+                        depth, i = depth + 1, i + 2
+                    elif pair == '*/':
+                        depth, i = depth - 1, i + 2
+                    else:
+                        i += 1
+                parts[-1] += ' '
+            elif ch in '"\'':
+                escapes = ch == "'" and i > 0 and \
+                    definition[i - 1] in 'eE' and not follows_ident(i - 1)
+                j = i + 1
+                while j < n:
+                    if escapes and definition[j] == '\\':
+                        j += 2
+                    elif definition[j] != ch:
+                        j += 1
+                    elif definition[j + 1:j + 2] == ch:
+                        j += 2
+                    else:
+                        break
+                j = min(j + 1, n)
+                parts.extend([definition[i:j], ''])
+                i = j
+            else:
+                tag = None if ch != '$' or follows_ident(i) else \
+                    ViewNode._DOLLAR_TAG.match(definition, i)
+                if tag is None:
+                    parts[-1] += ch
+                    i += 1
+                    continue
+                end = definition.find(tag.group(0), tag.end())
+                j = n if end < 0 else end + len(tag.group(0))
+                parts.extend([definition[i:j], ''])
+                i = j
+        return parts
+
+    @staticmethod
+    def _split_definition(definition):
+        """
+        Split a view definition at each FROM keyword and normalise the parts
+        so that only changes that can affect the view's columns are noticed.
+        The contents of quoted identifiers and string literals are kept
+        exactly as written, although the double quotes around an identifier
+        are dropped so that "name" still matches name. Everything else is
+        lower-cased (keywords, function names, type names and unquoted
+        identifiers are case-insensitive) and has its non-word characters
+        removed, so a pure reformat, such as one from the SQL formatter, is
+        not mistaken for a change to the column list. FROM is only matched as
+        a whole word outside quotes and comments, so identifiers such as
+        valid_from, and comments such as /* from */, do not end the select
+        list early.
+        """
+        segments = ['']
+        parts = ViewNode._tokenise_definition(definition or '')
+        for i, part in enumerate(parts):
+            if i % 2:
+                segments[-1] += part[1:-1] if part[0] == '"' else part
+                continue
+            pieces = [re.sub(r"\W", "", piece)
+                      for piece in re.split(r'\bfrom\b', part.lower())]
+            segments[-1] += pieces[0]
+            segments.extend(pieces[1:])
+        return segments
+
+    def _needs_recreate(self, vid, new_definition, old_definition):
+        """
+        Decide whether a new definition can be applied with CREATE OR
+        REPLACE VIEW, or whether the view has to be dropped and created
+        again. CREATE OR REPLACE VIEW needs the new query to return the
+        view's existing columns with the same names and types in the same
+        order, although it may add columns at the end, so the server is
+        asked to describe the new query's result columns (without running
+        it) and they are compared with the view's columns. Any change to a
+        column's expression that keeps its name and type is then applied in
+        place. Describe reports a domain as its base type and does not
+        report collations, so where a view column is of a domain type or has
+        a non-default collation, or the new definition uses COLLATE, the
+        result cannot be trusted. In those cases, and when the query cannot
+        be described (for example because it has a syntax error), this falls
+        back to comparing the text before the first FROM in the old and new
+        definitions.
+        vid: View Id.
+        new_definition: the definition being saved.
+        old_definition: the view's current definition.
+        """
+        new_definition = (new_definition or '').strip().rstrip(';')
+        if new_definition == (old_definition or '').strip().rstrip(';'):
+            return False
+
+        status, new_cols = self.conn.describe_result_columns(new_definition)
+        if status:
+            status, old_cols = self.conn.execute_dict(render_template(
+                "/".join([self.template_path,
+                          self._SQL_PREFIX + 'result_columns.sql']),
+                vid=vid))
+        if status:
+            old_cols = old_cols['rows']
+            # Removed or renamed columns are certain, whatever the types.
+            if len(new_cols) < len(old_cols) or any(
+                    old['name'] != new['name']
+                    for old, new in zip(old_cols, new_cols)):
+                return True
+            status = not re.search(r'\bcollate\b', new_definition,
+                                   re.IGNORECASE) and \
+                not any(col['is_domain'] or col['has_collation']
+                        for col in old_cols)
+        if status:
+            return any(
+                (old['type_oid'], old['typmod']) !=
+                (new['type_oid'], new['typmod'])
+                for old, new in zip(old_cols, new_cols))
+
+        new_def = ViewNode._split_definition(new_definition)
+        old_def = ViewNode._split_definition(old_definition)
+        return (len(old_def) > 1 or len(new_def) > 1) and \
+            old_def[0] != new_def[0] and old_def[0] not in new_def[0]
+
     def _get_definition_data(self, vid, data, old_data, res, acls):
         """
         Check and process definition data.
@@ -925,15 +1084,8 @@ class ViewNode(PGChildNodeView, VacuumSettings, SchemaDiffViewCompare):
         if not retun False with error msg empty('')
         """
         if 'definition' in data and self.manager.server_type == 'pg':
-            new_def = re.sub(r"\W", "", data['definition']).split('FROM')
-            old_def = re.sub(r"\W", "", res['rows'][0]['definition']
-                             ).split('FROM')
-            if 'definition' in data and (
-                len(old_def) > 1 or len(new_def) > 1
-            ) and (
-                old_def[0] != new_def[0] and
-                old_def[0] not in new_def[0]
-            ):
+            if self._needs_recreate(vid, data['definition'],
+                                    res['rows'][0]['definition']):
                 data['del_sql'] = True
 
                 # If we drop and recreate the view, the
@@ -1926,21 +2078,189 @@ class MViewNode(ViewNode, VacuumSettings):
         if 'changed' not in data[vacuum_key]:
             return
 
+        # Previous values, as parsed from the reloptions
+        old_values = {
+            row['name']: row['value']
+            for row in old_data.get(vacuum_key, [])
+            if row.get('value') is not None
+        }
+
         for item in data[vacuum_key]['changed']:
-            old_data_item_key = item['name']
+            old_value = old_values.get(item['name'])
             if vacuum_key == 'vacuum_toast':
-                old_data_item_key = 'toast_' + item['name']
                 item['name'] = 'toast.' + item['name']
 
             if 'value' not in item.keys():
                 continue
             if item['value'] is None:
-                if old_data[old_data_item_key] != item['value']:
+                if old_value is not None:
                     data['vacuum_data']['reset'].append(item)
-            elif old_data[old_data_item_key] is None or \
-                float(old_data[old_data_item_key]) != \
-                    float(item['value']):
+            elif old_value is None or \
+                    MViewNode._vacuum_value_changed(old_value, item['value']):
                 data['vacuum_data']['changed'].append(item)
+
+    @staticmethod
+    def _vacuum_value_changed(old_value, new_value):
+        """
+        Return True if a vacuum setting value differs from the previous one,
+        comparing numerically where both are numbers.
+        """
+        try:
+            return float(old_value) != float(new_value)
+        except (TypeError, ValueError):
+            return str(old_value) != str(new_value)
+
+    @staticmethod
+    def _get_recreate_options(old_data, data):
+        """
+        Return the storage parameters for the WITH clause used when the
+        materialised view is dropped and recreated to change its definition:
+        the old reloptions (including any not shown in the vacuum grids)
+        merged with the changes in this save. Must be called after the
+        vacuum changes have been merged into data['vacuum_data'].
+        """
+        prefix = MViewNode.TOAST_STR
+        options = dict(
+            MViewNode._reloptions_to_dict(old_data.get('reloptions')))
+        options.update(
+            (prefix + name, value) for name, value in
+            MViewNode._reloptions_to_dict(
+                old_data.get('toast_reloptions')).items())
+
+        for key in ('fillfactor', 'toast_tuple_target'):
+            if key in data:
+                if data[key] in (None, ''):
+                    options.pop(key, None)
+                else:
+                    options[key] = data[key]
+
+        for vacuum_key, custom_key, enabled_key, name_prefix in (
+            ('vacuum_table', 'autovacuum_custom', 'autovacuum_enabled', ''),
+            ('vacuum_toast', 'toast_autovacuum', 'toast_autovacuum_enabled',
+             prefix)
+        ):
+            enabled_name = name_prefix + 'autovacuum_enabled'
+            # Turning the custom settings off resets the grid settings and
+            # autovacuum_enabled, as the ALTER path does
+            if data.get(custom_key) is False:
+                options.pop(enabled_name, None)
+                for row in old_data.get(vacuum_key, []):
+                    options.pop(name_prefix + row['name'], None)
+                continue
+
+            enabled = data.get(enabled_key)
+            if enabled in ('t', 'f'):
+                options[enabled_name] = 'true' if enabled == 't' else 'false'
+            elif enabled == 'x':
+                options.pop(enabled_name, None)
+
+        for item in data['vacuum_data']['reset']:
+            options.pop(item['name'], None)
+        for item in data['vacuum_data']['changed']:
+            custom_key = 'toast_autovacuum' \
+                if item['name'].startswith(prefix) else 'autovacuum_custom'
+            if data.get(custom_key) is not False:
+                options[item['name']] = str(item['value']).lower()
+
+        return [{'name': name, 'value': value}
+                for name, value in options.items()]
+
+    def _get_recreate_acl(self, old_data, data):
+        """
+        Work out the privileges a recreated materialised view should end up
+        with: the existing ones with this save's changes applied. Must be
+        called before the privilege changes in data are converted with
+        parse_priv_to_db, as that merges roles holding the same privileges
+        into one entry.
+        """
+        def same(priv, grantee, grantor):
+            return priv['grantee'] == grantee and \
+                (grantor is None or priv.get('grantor') == grantor)
+
+        acls = list(old_data.get('datacl') or [])
+        changes = data.get('datacl') or {}
+        for change in changes.get('deleted', []):
+            acls = [priv for priv in acls if not same(
+                priv, change['grantee'], change.get('grantor'))]
+        for change in changes.get('changed', []):
+            acls = [priv for priv in acls if not same(
+                priv, change.get('old_grantee', change['grantee']),
+                change.get('grantor'))]
+            acls.append(change)
+        acls.extend(changes.get('added', []))
+
+        # Changing the owner hands the old owner's privileges to the new
+        # one, as ALTER ... OWNER TO would have done.
+        old_owner = old_data.get('owner')
+        owner = data.get('owner') or old_owner
+        if owner != old_owner:
+            acls = [dict(priv, grantee=owner)
+                    if priv['grantee'] == old_owner else priv
+                    for priv in acls]
+
+        allowed_acl = self.allowed_acls.get('datacl', {}).get('acl', []) \
+            if self.allowed_acls else []
+        data['recreate_acl'] = parse_priv_to_db(acls, allowed_acl)
+
+        # CREATE gives the owner all privileges, and anyone else the
+        # creating role's default privileges name, so clear those before
+        # restoring the privileges above. The owner's are only cleared if
+        # the view had explicit privileges; otherwise it keeps the default.
+        status, rset = self.conn.execute_dict(render_template(
+            "/".join([self.template_path, 'sql/default_acl_grantees.sql']),
+            schema=data['schema'], owner=owner, conn=self.conn))
+        if not status:
+            raise ExecuteError(rset)
+
+        revoke = [self.qtIdent(self.conn, owner)] \
+            if owner and old_data.get('relacl') is not None else []
+        revoke.extend(row['grantee'] if row['grantee'] == 'PUBLIC'
+                      else self.qtIdent(self.conn, row['grantee'])
+                      for row in rset['rows'])
+        data['recreate_revoke'] = revoke
+
+    def _get_recreate_data(self, did, vid, old_data, data):
+        """
+        Dropping the materialised view to change its definition also drops
+        its security labels, extension dependencies and indexes, so work out
+        the full set of each that the recreated view should have (the
+        existing ones with this save's changes applied), and the SQL to
+        recreate its indexes. Privileges are handled by _get_recreate_acl.
+        """
+        # Security labels
+        labels = {label['provider']: label['label']
+                  for label in old_data.get('seclabels') or []}
+        changes = data.get('seclabels') or {}
+        for label in changes.get('deleted', []):
+            labels.pop(label['provider'], None)
+        for key in ('changed', 'added'):
+            for label in changes.get(key, []):
+                labels[label['provider']] = label['label']
+        data['recreate_seclabels'] = [
+            {'provider': provider, 'label': label}
+            for provider, label in labels.items()]
+
+        # Extension dependencies
+        data['recreate_extensions'] = data['dependsonextensions'] \
+            if 'dependsonextensions' in data \
+            else old_data['dependsonextensions']
+
+        # Indexes
+        from pgadmin.browser.server_groups.servers.databases.schemas. \
+            tables.indexes import utils as index_utils
+
+        status, rset = self.conn.execute_dict(render_template(
+            "/".join([self.index_template_path, self._NODES_SQL]), tid=vid))
+        if not status:
+            raise ExecuteError(rset)
+
+        data['recreate_indexes'] = [
+            index_utils.get_reverse_engineered_sql(
+                self.conn, schema=data['schema'], table=data['name'],
+                did=did, tid=vid, idx=row['oid'],
+                datlastsysoid=self._DATABASE_LAST_SYSTEM_OID,
+                template_path=None, with_header=False).strip('\n')
+            for row in rset['rows']]
 
     def _getSQL_existing(self, did, data, vid):
         """
@@ -1958,14 +2278,13 @@ class MViewNode(ViewNode, VacuumSettings):
         if 'schema' not in data:
             data['schema'] = res['schema']
 
-        if self.node_type == 'mview' and (
-            old_data.get('dependsonextensions') is None or
-            data.get('dependsonextensions') is None
-        ):
-            old_data['dependsonextensions'] = \
-                old_data.get('dependsonextensions') or []
+        old_data['dependsonextensions'] = \
+            old_data.get('dependsonextensions') or []
+        # Only a list sent by the client changes the extension
+        # dependencies; leaving it out keeps the existing ones.
+        if 'dependsonextensions' in data:
             data['dependsonextensions'] = \
-                data.get('dependsonextensions') or []
+                data['dependsonextensions'] or []
 
         # merge vacuum lists into one
         data['vacuum_data'] = {}
@@ -1976,6 +2295,20 @@ class MViewNode(ViewNode, VacuumSettings):
         self.merge_to_vacuum_data(old_data, data, 'vacuum_table')
         # table vacuum toast: separate list of changed and reset data for
         self.merge_to_vacuum_data(old_data, data, 'vacuum_toast')
+
+        # Storage parameters to keep if the view has to be recreated
+        data['recreate_options'] = self._get_recreate_options(old_data, data)
+
+        definition = (data.get('definition') or '').rstrip(';')
+        data['recreate'] = bool(definition) and \
+            definition != (old_data.get('definition') or '').rstrip(';')
+
+        try:
+            if data['recreate']:
+                self._get_recreate_acl(old_data, data)
+        except Exception as e:
+            current_app.logger.exception(e)
+            return None, internal_server_error(errormsg=str(e))
 
         # Privileges
         for aclcol in self.allowed_acls:
@@ -1989,6 +2322,8 @@ class MViewNode(ViewNode, VacuumSettings):
                         )
 
         try:
+            if data['recreate']:
+                self._get_recreate_data(did, vid, old_data, data)
             SQL = render_template("/".join(
                 [self.template_path,
                  self._SQL_PREFIX + self._UPDATE_SQL]), data=data,
@@ -2212,28 +2547,12 @@ class MViewNode(ViewNode, VacuumSettings):
 
         # Enable custom autovaccum only if one of the options is set
         # or autovacuum is set
-        res['rows'][0]['autovacuum_custom'] = any([
-            res['rows'][0]['autovacuum_vacuum_threshold'],
-            res['rows'][0]['autovacuum_vacuum_scale_factor'],
-            res['rows'][0]['autovacuum_analyze_threshold'],
-            res['rows'][0]['autovacuum_analyze_scale_factor'],
-            res['rows'][0]['autovacuum_vacuum_cost_delay'],
-            res['rows'][0]['autovacuum_vacuum_cost_limit'],
-            res['rows'][0]['autovacuum_freeze_min_age'],
-            res['rows'][0]['autovacuum_freeze_max_age'],
-            res['rows'][0]['autovacuum_freeze_table_age']]) \
+        res['rows'][0]['autovacuum_custom'] = \
+            self.has_custom_vacuum_settings(res['rows'][0], 'table') \
             or res['rows'][0]['autovacuum_enabled'] in ('t', 'f')
 
-        res['rows'][0]['toast_autovacuum'] = any([
-            res['rows'][0]['toast_autovacuum_vacuum_threshold'],
-            res['rows'][0]['toast_autovacuum_vacuum_scale_factor'],
-            res['rows'][0]['toast_autovacuum_analyze_threshold'],
-            res['rows'][0]['toast_autovacuum_analyze_scale_factor'],
-            res['rows'][0]['toast_autovacuum_vacuum_cost_delay'],
-            res['rows'][0]['toast_autovacuum_vacuum_cost_limit'],
-            res['rows'][0]['toast_autovacuum_freeze_min_age'],
-            res['rows'][0]['toast_autovacuum_freeze_max_age'],
-            res['rows'][0]['toast_autovacuum_freeze_table_age']]) \
+        res['rows'][0]['toast_autovacuum'] = \
+            self.has_custom_vacuum_settings(res['rows'][0], 'toast') \
             or res['rows'][0]['toast_autovacuum_enabled'] in ('t', 'f')
 
         res['rows'][0]['vacuum_settings_str'] = ''
@@ -2355,15 +2674,17 @@ class MViewNode(ViewNode, VacuumSettings):
                     errormsg=ret_val
                 )
 
+            # Never pass the user-supplied database name directly: see
+            # database_conninfo() for why it is wrapped in a connection string.
             args = [
-                '--host',
-                manager.local_bind_host if manager.use_ssh_tunnel
-                else server.host,
+                '--host', server.host,
                 '--port',
                 str(manager.local_bind_port) if manager.use_ssh_tunnel
                 else str(server.port),
-                '--username', server.username, '--dbname',
-                data['database'],
+                # Connect as the user's own role, not the owner's.
+                '--username', manager.user, '--dbname',
+                utility_conninfo(data['database'],
+                                 utility_connection_params(manager, server)),
                 '--command', SQL
             ]
 

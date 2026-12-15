@@ -84,6 +84,16 @@ def check_user_registered(test):
 
 def check_force_registration_required(test):
 
+    # The user has not registered for any auth method.
+    with patch(
+        __MFA_PACKAGE + ".utils.current_user", return_value=MockCurrentUserId()
+    ), patch(__MFA_PACKAGE + ".utils.UserMFA") as mock_user_mfa:
+        mock_user_mfa.query.filter_by.return_value.all.return_value = []
+        _check_force_registration_required(test)
+
+
+def _check_force_registration_required(test):
+
     if mfa_user_force_registration_required(
         __return_false, __return_true
     ) is None:

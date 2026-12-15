@@ -168,7 +168,7 @@ define('pgadmin.node.foreign_table', ['pgadmin.tables.js/enable_disable_triggers
                     t.updateAndReselectNode(i, data);
                   }
                   if (res.success == 2) {
-                    pgBrowser.notifier.error(res.info);
+                    pgBrowser.notifier.errorText(res.info);
                   }
                 })
                 .catch((error)=>{
@@ -203,6 +203,7 @@ define('pgadmin.node.foreign_table', ['pgadmin.tables.js/enable_disable_triggers
               });
             }),
             tables: ()=>getNodeAjaxOptions('get_tables', this, treeNodeInfo, itemNodeData, {cacheLevel: 'database'}),
+            likeRelations: ()=>getNodeAjaxOptions('get_like_relations', this, treeNodeInfo, itemNodeData, {useCache: false}),
             nodeInfo: treeNodeInfo,
             nodeData: itemNodeData,
             pgBrowser: pgBrowser

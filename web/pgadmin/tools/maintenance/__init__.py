@@ -17,7 +17,9 @@ from flask_babel import gettext as _
 from flask_security import permissions_required
 from pgadmin.user_login_check import pga_login_required
 from pgadmin.misc.bgprocess.processes import BatchProcess, IProcessDesc
-from pgadmin.utils import PgAdminModule, html, does_utility_exist, get_server
+from pgadmin.utils import PgAdminModule, html, does_utility_exist, \
+    get_server, utility_conninfo, \
+    utility_connection_params
 from pgadmin.utils.ajax import bad_request, make_json_response
 from pgadmin.utils.driver import get_driver
 
@@ -65,7 +67,7 @@ class Message(IProcessDesc):
         driver = get_driver(PG_DEFAULT_DRIVER)
         manager = driver.connection_manager(self.sid)
 
-        host = manager.local_bind_host if manager.use_ssh_tunnel else s.host
+        host = s.host
         port = manager.local_bind_port if manager.use_ssh_tunnel else s.port
 
         return "{0} ({1}:{2})".format(s.name, host, port)
@@ -106,6 +108,8 @@ class Message(IProcessDesc):
                 op = _('REINDEX SCHEMA')
         elif self.data['op'] == "CLUSTER":
             op = _('CLUSTER')
+        elif self.data['op'] == "REPACK":
+            op = _('REPACK')
 
         res = _("{0} {1} of server {2}")
         return res.format(op, self.get_object_msg(), self.get_server_name())
@@ -217,6 +221,14 @@ def create_maintenance_job(sid, did):
     if validation_error is not None:
         return bad_request(errormsg=validation_error)
 
+    # A target database is mandatory. Reject an empty/missing value up front:
+    # otherwise the empty name would make libpq fall back to a database named
+    # after the login role, silently running maintenance on the wrong database
+    # instead of failing safely.
+    if not data.get('database'):
+        return bad_request(
+            errormsg=_("Database parameter is required."))
+
     index_name = get_index_name(data)
 
     # Fetch the server details like hostname, port, roles etc
@@ -255,14 +267,17 @@ def create_maintenance_job(sid, did):
         index_name=index_name
     )
 
+    # Never pass the user-supplied database name directly: see
+    # database_conninfo() for why it is wrapped in a connection string.
     args = [
-        '--host',
-        manager.local_bind_host if manager.use_ssh_tunnel else server.host,
+        '--host', server.host,
         '--port',
         str(manager.local_bind_port) if manager.use_ssh_tunnel
         else str(server.port),
-        '--username', server.username, '--dbname',
-        data['database'],
+        # Connect as the user's own role, not the owner's.
+        '--username', manager.user,
+        '--dbname', utility_conninfo(
+            data['database'], utility_connection_params(manager, server)),
         '--command', query
     ]
 
@@ -292,6 +307,7 @@ def create_maintenance_job(sid, did):
 @blueprint.route(
     '/utility_exists/<int:sid>', endpoint='utility_exists'
 )
+@permissions_required(AllPermissionTypes.tools_maintenance)
 @pga_login_required
 def check_utility_exists(sid):
     """

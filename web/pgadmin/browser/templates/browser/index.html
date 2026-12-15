@@ -30,6 +30,22 @@ if(window.electronUI) {
       });
     }
   }
+
+  // Uncaught errors do not pass through console.error, so they would
+  // otherwise never reach the log. This matters most for errors thrown
+  // whilst React renders: React 19 reports those with reportError() and
+  // then unmounts the whole tree, leaving a blank window.
+  const logUncaught = (kind, err) => {
+    window.electronUI?.log(`--------------[UI ${kind}]---------------
+        ${parseConsoleArgs([err])}
+        ------------[UI End]----------------`);
+  };
+  window.addEventListener('error', (event) => {
+    logUncaught('uncaught error', event.error ?? event.message);
+  });
+  window.addEventListener('unhandledrejection', (event) => {
+    logUncaught('unhandled rejection', event.reason);
+  });
 }
 try {
 require(

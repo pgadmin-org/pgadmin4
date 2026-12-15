@@ -14,6 +14,8 @@ import uuid
 
 from regression import parent_node_dict
 
+from pgadmin.utils import IS_WIN
+
 from pgadmin.browser.server_groups.servers.databases.schemas.tables.tests \
     import utils as tables_utils
 from pgadmin.browser.server_groups.servers.databases.schemas.tests import \
@@ -23,6 +25,18 @@ from pgadmin.browser.server_groups.servers.databases.tests import utils as \
 from regression.python_test_utils import test_utils as utils
 from pgadmin.browser.server_groups.servers.databases.schemas.\
     tables.columns.tests import utils as columns_utils
+
+
+# The scenarios list the plain 'COPY' that is sent to psql everywhere but
+# Windows. Only Windows is still sent a psql \copy command (see
+# create_import_export_job() in pgadmin.tools.import_export), where the
+# keyword is lowercase and starts with a backslash.
+COPY_COMMAND = '\\copy' if IS_WIN else 'COPY'
+
+
+def expected_cmd_opt(opt):
+    """Translate an option a scenario expects for this platform."""
+    return COPY_COMMAND if opt == 'COPY' else opt
 
 
 def create_import_export_job(tester, url, params, assert_equal):
@@ -38,11 +52,12 @@ def create_import_export_job(tester, url, params, assert_equal):
 
 def run_import_export_job(tester, job_id, expected_params, assert_in,
                           assert_not_in, assert_equal):
-    cnt = 0
     the_process = None
-    while True:
-        if cnt >= 5:
-            break
+    # Wait up to 30s for the background psql/COPY job to actually finish.
+    # The completion signal is `exit_code` becoming non-None — NOT the
+    # mere presence of `execution_time`, which is set while the process
+    # is still running.
+    for _ in range(60):
         # Check the process list
         response1 = tester.get('/misc/bgprocess/?_={0}'.format(
             secrets.choice(range(1, 9999999))))
@@ -52,13 +67,12 @@ def run_import_export_job(tester, job_id, expected_params, assert_in,
         try:
             the_process = next(
                 p for p in process_list if p['id'] == job_id)
-        except Exception:
+        except StopIteration:
             the_process = None
 
-        if the_process and 'execution_time' in the_process:
+        if the_process and the_process.get('exit_code') is not None:
             break
         time.sleep(0.5)
-        cnt += 1
 
     assert_equal('execution_time' in the_process, True)
     assert_equal('stime' in the_process, True)
@@ -81,7 +95,7 @@ def run_import_export_job(tester, job_id, expected_params, assert_in,
 
     if expected_params['expected_cmd_opts']:
         for opt in expected_params['expected_cmd_opts']:
-            assert_in(opt, the_process['details']['cmd'])
+            assert_in(expected_cmd_opt(opt), the_process['details']['cmd'])
     if expected_params['not_expected_cmd_opts']:
         for opt in expected_params['not_expected_cmd_opts']:
             assert_not_in(opt, the_process['details']['cmd'])

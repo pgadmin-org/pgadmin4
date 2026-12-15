@@ -40,6 +40,7 @@ const devToolVal = PRODUCTION ? false : 'eval';
 const analyzerMode = process.env.ANALYZE=='true' ? 'static' : 'disabled';
 
 const outputPath = __dirname + '/pgadmin/static/js/generated';
+const publicPath = sourceDir + '/js/public_path.js';
 
 // Expose libraries in app context so they need not to
 // require('libname') when used in a module
@@ -84,14 +85,16 @@ module.exports = [{
   // from configuration.
   context: __dirname,
   // Specify entry points of application
+  // Each script entry runs public_path.js first, so that asset URLs resolve
+  // against the generated directory rather than the page.
   entry: {
-    'app.bundle': sourceDir + '/bundle/app.js',
-    'security.pages': 'security.pages',
-    sqleditor: './pgadmin/tools/sqleditor/static/js/index.js',
-    schema_diff: './pgadmin/tools/schema_diff/static/js/index.js',
-    erd_tool: './pgadmin/tools/erd/static/js/index.js',
-    psql_tool: './pgadmin/tools/psql/static/js/index.js',
-    debugger: './pgadmin/tools/debugger/static/js/index.js',
+    'app.bundle': [publicPath, sourceDir + '/bundle/app.js'],
+    'security.pages': [publicPath, 'security.pages'],
+    sqleditor: [publicPath, './pgadmin/tools/sqleditor/static/js/index.js'],
+    schema_diff: [publicPath, './pgadmin/tools/schema_diff/static/js/index.js'],
+    erd_tool: [publicPath, './pgadmin/tools/erd/static/js/index.js'],
+    psql_tool: [publicPath, './pgadmin/tools/psql/static/js/index.js'],
+    debugger: [publicPath, './pgadmin/tools/debugger/static/js/index.js'],
     style: ['./pgadmin/static/css/style.css', './pgadmin/static/js/pgadmin.fonticon.js']
   },
   // path: The output directory for generated bundles(defined in entry)
@@ -213,6 +216,7 @@ module.exports = [{
             'pure|pgadmin.node.trigger_function',
             'pure|pgadmin.node.package',
             'pure|pgadmin.node.sequence',
+            'pure|pgadmin.node.statistics',
             'pure|pgadmin.node.synonym',
             'pure|pgadmin.node.type',
             'pure|pgadmin.node.rule',
@@ -231,6 +235,7 @@ module.exports = [{
             'pure|pgadmin.node.replica_node',
             'pure|pgadmin.node.pgd_replication_groups',
             'pure|pgadmin.node.pgd_replication_servers',
+            'pure|pgadmin.node.pgt_chain',
           ],
         },
       },
@@ -252,6 +257,7 @@ module.exports = [{
             'pure|pgadmin.tools.import_export_servers',
             'pure|pgadmin.tools.debugger',
             'pure|pgadmin.node.pga_job',
+            'pure|pgadmin.node.pgt_chain',
             'pure|pgadmin.tools.schema_diff',
             'pure|pgadmin.tools.file_manager',
             'pure|pgadmin.tools.search_objects',
@@ -290,14 +296,14 @@ module.exports = [{
         },
       },
       generator: {
-        filename: 'img/[name].[ext]',
+        filename: 'img/[name][ext]',
       },
       exclude: /vendor/,
     },{
       test: /\.(eot|ttf|woff|woff2)$/,
       type: 'asset/resource',
       generator: {
-        filename: 'fonts/[name].[ext]',
+        filename: 'fonts/[name][ext]',
       },
       include: [
         /node_modules/,

@@ -149,14 +149,27 @@ class PGUtilitiesBackupFeatureTest(BaseFeatureTest):
             test_utils.drop_database(connection, self.database_name)
 
     def _check_detailed_window_for_xss(self, tool_name):
-        source_code = self.page.find_by_css_selector(
+        message_html = self.page.find_by_css_selector(
+            NavMenuLocators.process_watcher_detailed_message_css
+        ).get_attribute('innerHTML')
+        command_html = self.page.find_by_css_selector(
             NavMenuLocators.process_watcher_detailed_command_css
         ).get_attribute('innerHTML')
+
+        # Both tools pass the database name to --dbname, so it appears in
+        # the displayed command, and it must be escaped there.
         self._check_escaped_characters(
-            source_code,
+            command_html,
             '&lt;h1&gt;test_me&lt;/h1&gt;',
-            '{0} detailed window'.format(tool_name)
+            '{0} detailed window command'.format(tool_name)
         )
+        if tool_name == 'Backup':
+            # Backup also interpolates it into the process message.
+            self._check_escaped_characters(
+                message_html,
+                '&lt;h1&gt;test_me&lt;/h1&gt;',
+                '{0} detailed window message'.format(tool_name)
+            )
 
     def initiate_backup(self):
         self.page.retry_click(
@@ -165,9 +178,8 @@ class PGUtilitiesBackupFeatureTest(BaseFeatureTest):
             (By.CSS_SELECTOR,
              NavMenuLocators.backup_obj_css))
 
-        backup_object = self.wait.until(EC.visibility_of_element_located(
-            (By.CSS_SELECTOR, NavMenuLocators.backup_obj_css)))
-        backup_object.click()
+        self.page.click_enabled_menu_item(
+            (By.CSS_SELECTOR, NavMenuLocators.backup_obj_css))
 
         self.assertFalse(self.page.check_utility_error(),
                          'Binary path is not configured.')
@@ -203,9 +215,8 @@ class PGUtilitiesBackupFeatureTest(BaseFeatureTest):
             By.CSS_SELECTOR, NavMenuLocators.tools_menu_css)
         tools_menu.click()
 
-        restore_obj = self.page.find_by_css_selector(
-            NavMenuLocators.restore_obj_css)
-        restore_obj.click()
+        self.page.click_enabled_menu_item(
+            (By.CSS_SELECTOR, NavMenuLocators.restore_obj_css))
 
         self.assertFalse(self.page.check_utility_error(),
                          'Binary path is not configured.')
@@ -272,8 +283,9 @@ class PGUtilitiesBackupFeatureTest(BaseFeatureTest):
         default_binary_path = self.server['default_binary_paths']
         if default_binary_path is not None:
             def get_server_version_string():
-                server_version = {180000: '18', 170000: '17', 160000: '16',
-                                  150000: '15', 140000: '14', 130000: '13'}
+                server_version = {190000: '19', 180000: '18', 170000: '17',
+                                  160000: '16', 150000: '15', 140000: '14',
+                                  130000: '13'}
                 for k, v in server_version.items():
                     if k <= self.server_information['server_version']:
                         return v

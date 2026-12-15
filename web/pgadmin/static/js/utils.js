@@ -233,6 +233,27 @@ export function getRandomInt(min, max) {
   return min + (intArray[0] % range);
 }
 
+/*
+ * Extracts the background and foreground colors from a server icon string.
+ *
+ * This is a workaround for a historical design decision where the backend encodes
+ * structured data (icon CSS class, bgcolor, fgcolor) into a single space-separated
+ * string via `server_icon_and_background()`.
+ * The format is: "icon-class bgcolor fgcolor"
+ * Ref: web/pgadmin/browser/server_groups/servers/__init__.py:server_icon_and_background()
+ */
+export function getServerColors(serverIcon) {
+  if (!serverIcon) {
+    return { bgcolor: null, fgcolor: null };
+  }
+
+  const parts = serverIcon.split(' ');
+  return {
+    bgcolor: parts[1] || null,
+    fgcolor: parts[2] || null,
+  };
+}
+
 export function titleize(i_str) {
   if(i_str === '' || i_str === null) return i_str;
   return i_str.split(' ')
@@ -702,5 +723,33 @@ if (!Math.floor10) {
 if (!Math.ceil10) {
   Math.ceil10 = function(value, exp) {
     return decimalAdjust('ceil', value, exp);
+  };
+}
+
+/*
+ * Run callback when this document goes away: its browser tab is closed, it
+ * navigates elsewhere, or the tool's iframe is removed from the pgAdmin layout
+ * when its tab is closed. Chrome no longer runs 'unload' handlers by default,
+ * but Chrome and Firefox both fire 'pagehide' in all of these cases.
+ *
+ * 'pagehide' also fires when the page is put into the back/forward cache. The
+ * callback has released the server-side state by then, so a page restored
+ * from that cache is reloaded rather than left using a closed session.
+ *
+ * onRestore replaces the reload, for tests. Returns a function that removes
+ * the listeners.
+ */
+export function registerPageHideHandler(callback,
+  onRestore=()=>window.location.reload()) {
+  const onPageShow = (e)=>{
+    if(e.persisted) {
+      onRestore();
+    }
+  };
+  window.addEventListener('pagehide', callback);
+  window.addEventListener('pageshow', onPageShow);
+  return ()=>{
+    window.removeEventListener('pagehide', callback);
+    window.removeEventListener('pageshow', onPageShow);
   };
 }

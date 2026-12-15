@@ -11,9 +11,9 @@
 
 import json
 import logging
-import ssl
 from flask import request
 from flask_babel import gettext
+from flask_security import permissions_required
 from pgadmin.utils import PgAdminModule
 from pgadmin.utils.preferences import Preferences
 from pgadmin.utils.ajax import make_json_response, internal_server_error
@@ -21,17 +21,13 @@ from pgadmin.user_login_check import pga_login_required
 from pgadmin.utils.constants import MIMETYPE_APP_JS
 from pgadmin.utils.csrf import pgCSRFProtect
 import config
-from pgadmin.llm.utils import LLMApiError
+from pgadmin.llm.utils import LLMApiError, urlopen_no_redirect
+from pgadmin.tools.user_management.PgAdminPermissions import \
+    AllPermissionTypes
+from pgadmin.utils.tls import create_ssl_context
 
-# Try to use certifi for proper SSL certificate handling
-try:
-    import certifi
-    SSL_CONTEXT = ssl.create_default_context(cafile=certifi.where())
-except ImportError:
-    SSL_CONTEXT = ssl.create_default_context()
-
-# Enforce minimum TLS 1.2 to satisfy security requirements
-SSL_CONTEXT.minimum_version = ssl.TLSVersion.TLSv1_2
+# Verifies against config.CA_FILE or certifi, with TLS 1.2 minimum.
+SSL_CONTEXT = create_ssl_context()
 
 
 MODULE_NAME = 'llm'
@@ -804,7 +800,7 @@ def _fetch_anthropic_models(api_key, api_url=''):
     req = urllib.request.Request(url, headers=headers)
 
     try:
-        with urllib.request.urlopen(
+        with urlopen_no_redirect(
             req, timeout=30, context=SSL_CONTEXT
         ) as response:
             data = json.loads(response.read().decode('utf-8'))
@@ -879,7 +875,7 @@ def _fetch_openai_models(api_key, api_url=''):
     req = urllib.request.Request(url, headers=headers)
 
     try:
-        with urllib.request.urlopen(
+        with urlopen_no_redirect(
             req, timeout=30, context=SSL_CONTEXT
         ) as response:
             data = json.loads(response.read().decode('utf-8'))
@@ -944,7 +940,7 @@ def _fetch_ollama_models(api_url):
     req = urllib.request.Request(url)
 
     try:
-        with urllib.request.urlopen(
+        with urlopen_no_redirect(
             req, timeout=30, context=SSL_CONTEXT
         ) as response:
             data = json.loads(response.read().decode('utf-8'))
@@ -1005,7 +1001,7 @@ def _fetch_docker_models(api_url):
     req = urllib.request.Request(url)
 
     try:
-        with urllib.request.urlopen(
+        with urlopen_no_redirect(
             req, timeout=30, context=SSL_CONTEXT
         ) as response:
             data = json.loads(response.read().decode('utf-8'))
@@ -1047,6 +1043,7 @@ def _fetch_docker_models(api_url):
     methods=["GET"],
     endpoint='security_report'
 )
+@permissions_required(AllPermissionTypes.tools_ai)
 @pga_login_required
 def generate_security_report(sid):
     """
@@ -1113,6 +1110,7 @@ def generate_security_report(sid):
     endpoint='security_report_stream'
 )
 @pgCSRFProtect.exempt
+@permissions_required(AllPermissionTypes.tools_ai)
 @pga_login_required
 def generate_security_report_stream(sid):
     """
@@ -1174,7 +1172,7 @@ def _gather_security_config(conn, manager):
     # Get security-related settings from pg_settings
     settings_query = """
         SELECT name, setting, short_desc, context, source
-        FROM pg_settings
+        FROM pg_catalog.pg_settings
         WHERE name IN (
             -- Connection settings
             'listen_addresses', 'port', 'max_connections',
@@ -1215,7 +1213,7 @@ def _gather_security_config(conn, manager):
     hba_query = """
         SELECT line_number, type, database, user_name, address,
                netmask, auth_method, options, error
-        FROM pg_hba_file_rules
+        FROM pg_catalog.pg_hba_file_rules
         ORDER BY line_number
     """
 
@@ -1231,7 +1229,7 @@ def _gather_security_config(conn, manager):
     superusers_query = """
         SELECT rolname, rolcreaterole, rolcreatedb, rolbypassrls,
                rolconnlimit, rolvaliduntil
-        FROM pg_roles
+        FROM pg_catalog.pg_roles
         WHERE rolsuper = true
         ORDER BY rolname
     """
@@ -1246,7 +1244,7 @@ def _gather_security_config(conn, manager):
     special_roles_query = """
         SELECT rolname, rolsuper, rolcreaterole, rolcreatedb,
                rolreplication, rolbypassrls, rolcanlogin, rolconnlimit
-        FROM pg_roles
+        FROM pg_catalog.pg_roles
         WHERE (rolcreaterole OR rolcreatedb OR rolreplication OR rolbypassrls)
               AND NOT rolsuper
         ORDER BY rolname
@@ -1261,7 +1259,7 @@ def _gather_security_config(conn, manager):
     # Get roles with no password expiry that can login
     no_expiry_query = """
         SELECT rolname, rolvaliduntil
-        FROM pg_roles
+        FROM pg_catalog.pg_roles
         WHERE rolcanlogin = true
           AND (rolvaliduntil IS NULL OR rolvaliduntil = 'infinity')
         ORDER BY rolname
@@ -1276,7 +1274,7 @@ def _gather_security_config(conn, manager):
     # Check for loaded extensions
     extensions_query = """
         SELECT extname, extversion
-        FROM pg_extension
+        FROM pg_catalog.pg_extension
         ORDER BY extname
     """
 
@@ -1298,6 +1296,7 @@ def _gather_security_config(conn, manager):
     methods=["GET"],
     endpoint='database_security_report'
 )
+@permissions_required(AllPermissionTypes.tools_ai)
 @pga_login_required
 def generate_database_security_report(sid, did):
     """
@@ -1366,6 +1365,7 @@ def generate_database_security_report(sid, did):
     endpoint='database_security_report_stream'
 )
 @pgCSRFProtect.exempt
+@permissions_required(AllPermissionTypes.tools_ai)
 @pga_login_required
 def generate_database_security_report_stream(sid, did):
     """
@@ -1426,6 +1426,7 @@ def generate_database_security_report_stream(sid, did):
     methods=["GET"],
     endpoint='schema_security_report'
 )
+@permissions_required(AllPermissionTypes.tools_ai)
 @pga_login_required
 def generate_schema_security_report(sid, did, scid):
     """
@@ -1459,7 +1460,9 @@ def generate_schema_security_report(sid, did, scid):
             )
 
         # Get schema name from scid
-        schema_query = "SELECT nspname FROM pg_namespace WHERE oid = %s"
+        schema_query = (
+            "SELECT nspname FROM pg_catalog.pg_namespace WHERE oid = %s"
+        )
         status, result = conn.execute_dict(schema_query, [scid])
         if not status or not result.get('rows'):
             return make_json_response(
@@ -1506,6 +1509,7 @@ def generate_schema_security_report(sid, did, scid):
     endpoint='schema_security_report_stream'
 )
 @pgCSRFProtect.exempt
+@permissions_required(AllPermissionTypes.tools_ai)
 @pga_login_required
 def generate_schema_security_report_stream(sid, did, scid):
     """
@@ -1538,7 +1542,9 @@ def generate_schema_security_report_stream(sid, did, scid):
             )
 
         # Get schema name from scid
-        schema_query = "SELECT nspname FROM pg_namespace WHERE oid = %s"
+        schema_query = (
+            "SELECT nspname FROM pg_catalog.pg_namespace WHERE oid = %s"
+        )
         status, result = conn.execute_dict(schema_query, [scid])
         if not status or not result.get('rows'):
             return make_json_response(
@@ -1578,6 +1584,7 @@ def generate_schema_security_report_stream(sid, did, scid):
     methods=["GET"],
     endpoint='performance_report'
 )
+@permissions_required(AllPermissionTypes.tools_ai)
 @pga_login_required
 def generate_performance_report(sid):
     """
@@ -1644,6 +1651,7 @@ def generate_performance_report(sid):
     endpoint='performance_report_stream'
 )
 @pgCSRFProtect.exempt
+@permissions_required(AllPermissionTypes.tools_ai)
 @pga_login_required
 def generate_performance_report_stream(sid):
     """
@@ -1702,6 +1710,7 @@ def generate_performance_report_stream(sid):
     methods=["GET"],
     endpoint='database_performance_report'
 )
+@permissions_required(AllPermissionTypes.tools_ai)
 @pga_login_required
 def generate_database_performance_report(sid, did):
     """
@@ -1770,6 +1779,7 @@ def generate_database_performance_report(sid, did):
     endpoint='database_performance_report_stream'
 )
 @pgCSRFProtect.exempt
+@permissions_required(AllPermissionTypes.tools_ai)
 @pga_login_required
 def generate_database_performance_report_stream(sid, did):
     """
@@ -1830,6 +1840,7 @@ def generate_database_performance_report_stream(sid, did):
     methods=["GET"],
     endpoint='database_design_report'
 )
+@permissions_required(AllPermissionTypes.tools_ai)
 @pga_login_required
 def generate_database_design_report(sid, did):
     """
@@ -1898,6 +1909,7 @@ def generate_database_design_report(sid, did):
     endpoint='database_design_report_stream'
 )
 @pgCSRFProtect.exempt
+@permissions_required(AllPermissionTypes.tools_ai)
 @pga_login_required
 def generate_database_design_report_stream(sid, did):
     """
@@ -1958,6 +1970,7 @@ def generate_database_design_report_stream(sid, did):
     methods=["GET"],
     endpoint='schema_design_report'
 )
+@permissions_required(AllPermissionTypes.tools_ai)
 @pga_login_required
 def generate_schema_design_report(sid, did, scid):
     """
@@ -1991,7 +2004,9 @@ def generate_schema_design_report(sid, did, scid):
             )
 
         # Get schema name from scid
-        schema_query = "SELECT nspname FROM pg_namespace WHERE oid = %s"
+        schema_query = (
+            "SELECT nspname FROM pg_catalog.pg_namespace WHERE oid = %s"
+        )
         status, result = conn.execute_dict(schema_query, [scid])
         if not status or not result.get('rows'):
             return make_json_response(
@@ -2038,6 +2053,7 @@ def generate_schema_design_report(sid, did, scid):
     endpoint='schema_design_report_stream'
 )
 @pgCSRFProtect.exempt
+@permissions_required(AllPermissionTypes.tools_ai)
 @pga_login_required
 def generate_schema_design_report_stream(sid, did, scid):
     """
@@ -2070,7 +2086,9 @@ def generate_schema_design_report_stream(sid, did, scid):
             )
 
         # Get schema name from scid
-        schema_query = "SELECT nspname FROM pg_namespace WHERE oid = %s"
+        schema_query = (
+            "SELECT nspname FROM pg_catalog.pg_namespace WHERE oid = %s"
+        )
         status, result = conn.execute_dict(schema_query, [scid])
         if not status or not result.get('rows'):
             return make_json_response(

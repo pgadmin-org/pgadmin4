@@ -492,16 +492,51 @@ class PartitionsView(BaseTableView, DataTypeReader, SchemaDiffObjectCompare):
         target_data = kwargs['target_data'] if 'target_data' in kwargs \
             else None
 
+        # Work on copies throughout. The caller owns these dictionaries
+        # (they are its view of the compared objects), so stashing the
+        # temporary names on them would leave the table's real name
+        # replaced by a temporary one, and a second call for the same
+        # table would then generate a script that copies from a relation
+        # that never existed.
+        target_data = dict(target_data)
+        source_partitions = [dict(partition) for partition in
+                             source_data.get('partitions', [])]
+
         # Store the original name and create a temporary name for
         # the partitioned(base) table.
         target_data['orig_name'] = target_data['name']
         target_data['name'] = 'temp_partitioned_{0}'.format(
             secrets.choice(range(1, 9999999)))
+
+        # If the source table already has a default partition of its own,
+        # it will be (re)created below via source_partitions, so we
+        # must not scaffold an extra one (Postgres allows only a single
+        # default partition per parent). We only need the scaffolding
+        # default partition - dropped again once the data copy is done -
+        # when the source has no default partition, to prevent the
+        # row-copy INSERT from failing on rows that don't match any of the
+        # real partitions.
+        #
+        # Hash-partitioned tables cannot have a default partition at all,
+        # so none is scaffolded for them. With the full set of remainders
+        # every row hashes to some partition anyway. If the source leaves
+        # remainders uncovered, the row-copy INSERT fails before anything
+        # has been dropped, and as the generated script runs in a single
+        # transaction the whole rebuild is rolled back, so no data is lost.
+        source_has_default_partition = any(
+            partition.get('is_default') for partition in source_partitions)
+        target_data['create_scaffolding_default_partition'] = \
+            not source_has_default_partition and \
+            source_data.get('partition_type') != 'hash'
+
         # For PG/EPAS 11 and above when we copy the data from original
         # table to temporary table for schema diff, we will have to create
-        # a default partition to prevent the data loss.
+        # a default partition to prevent the data loss. Derive its name
+        # from the already-randomised temporary table name (rather than
+        # the original table's name) so it cannot collide with an
+        # existing relation.
         target_data['default_partition_name'] = \
-            target_data['orig_name'] + '_default'
+            target_data['name'] + '_default'
 
         # Copy the partition scheme from source to target.
         if 'partition_scheme' in source_data:
@@ -517,11 +552,11 @@ class PartitionsView(BaseTableView, DataTypeReader, SchemaDiffObjectCompare):
             '-- matches the inserted data.'
 
         # Create temporary name for partitions
-        for item in source_data['partitions']:
+        for item in source_partitions:
             item['temp_partition_name'] = 'partition_{0}'.format(
                 secrets.choice(range(1, 9999999)))
 
-        partition_data['partitions'] = source_data['partitions']
+        partition_data['partitions'] = source_partitions
 
         partition_sql = self.get_partitions_sql(partition_data,
                                                 schema_diff=True)

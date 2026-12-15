@@ -27,6 +27,8 @@ from pgadmin.browser.server_groups.servers.utils import parse_priv_from_db, \
     parse_priv_to_db
 from pgadmin.browser.utils import PGChildNodeView
 from pgadmin.tools.schema_diff.compare import SchemaDiffObjectCompare
+from pgadmin.tools.schema_diff.directory_compare import \
+    TITLE_KEY as SCHEMA_DIFF_TITLE_KEY
 from pgadmin.tools.schema_diff.node_registry import SchemaDiffRegistry
 from pgadmin.utils.ajax import make_json_response, internal_server_error, \
     make_response as ajax_response, gone
@@ -223,6 +225,9 @@ class FunctionView(PGChildNodeView, DataTypeReader, SchemaDiffObjectCompare):
                       'proisagg', 'pronamespace', 'proargdefaults',
                       'prorettype', 'proallargtypes', 'proacl', 'oid-2',
                       'prolang']
+
+    # Schema Diff property holding a function's input argument names.
+    _INPUT_ARG_NAMES = 'input_arg_names'
 
     @property
     def required_args(self):
@@ -813,11 +818,12 @@ class FunctionView(PGChildNodeView, DataTypeReader, SchemaDiffObjectCompare):
         """
         # Parse privilege data
         if 'acl' in resp_data:
-            resp_data['acl'] = parse_priv_to_db(resp_data['acl'], ['X'])
-
-            # Check Revoke all for public
+            # Check Revoke all for public. This must look at the individual
+            # grantees, before parse_priv_to_db() merges them.
             resp_data['revoke_all'] = self._set_revoke_all(
                 resp_data['acl'])
+
+            resp_data['acl'] = parse_priv_to_db(resp_data['acl'], ['X'])
 
     def _get_schema_name_from_oid(self, resp_data):
         """
@@ -913,6 +919,7 @@ class FunctionView(PGChildNodeView, DataTypeReader, SchemaDiffObjectCompare):
         """
         json_resp = kwargs.get('json_resp', True)
         target_schema = kwargs.get('target_schema', None)
+        allow_code_formatting = kwargs.get('allow_code_formatting', True)
 
         resp_data = self._fetch_properties(gid, sid, did, scid, fnid)
         # Most probably this is due to error
@@ -936,7 +943,8 @@ class FunctionView(PGChildNodeView, DataTypeReader, SchemaDiffObjectCompare):
 
         resp_data['func_args_without'] = ', '.join(args_without_name)
 
-        self.reformat_prosrc_code(resp_data)
+        if allow_code_formatting:
+            self.reformat_prosrc_code(resp_data)
 
         if self.node_type == 'procedure':
             object_type = 'procedure'
@@ -1035,7 +1043,7 @@ class FunctionView(PGChildNodeView, DataTypeReader, SchemaDiffObjectCompare):
         :return:
         """
         if 'arguments' in data and len(data['arguments']) > 0:
-            for arg in data['arguments']['changed']:
+            for arg in data['arguments'].get('changed', []):
                 for old_arg in old_data['arguments']:
                     if arg['argid'] == old_arg['argid']:
                         old_arg.update(arg)
@@ -1193,6 +1201,36 @@ class FunctionView(PGChildNodeView, DataTypeReader, SchemaDiffObjectCompare):
             if (arg == 'arguments' and arg in data and len(
                     data[arg]) > 0) or arg in data:
                 data['change_func'] = True
+
+        # PostgreSQL cannot add an argument to an existing function/
+        # procedure via CREATE OR REPLACE. Adding an IN/INOUT/VARIADIC
+        # argument changes the routine's signature, so PostgreSQL
+        # creates a new, separate overloaded routine instead of
+        # replacing this one. Adding an OUT argument does not affect
+        # the signature, but it changes the shape of the returned row,
+        # which PostgreSQL rejects outright (SQLSTATE 42P13). Reject
+        # both cases explicitly, rather than silently leaving an
+        # orphaned routine behind or letting the database error surface.
+        if 'arguments' in data and isinstance(data['arguments'], dict) \
+                and data['arguments'].get('added'):
+            added_args = data['arguments']['added']
+            if any(
+                (a.get('argmode') or 'IN') != 'OUT' for a in added_args
+            ):
+                return False, gettext(
+                    "Adding a new IN/INOUT/VARIADIC argument to an "
+                    "existing function/procedure is not supported, as "
+                    "PostgreSQL would create a separate, overloaded "
+                    "routine rather than replacing this one. Please "
+                    "create a new function/procedure instead."
+                ), ''
+            else:
+                return False, gettext(
+                    "Adding a new OUT argument to an existing function/"
+                    "procedure is not supported, as it would change the "
+                    "shape of the returned row. Please create a new "
+                    "function/procedure instead."
+                ), ''
 
         # If Function Definition/Arguments are changed then merge old
         #  Arguments with changed ones for Create/Replace Function
@@ -1615,7 +1653,7 @@ class FunctionView(PGChildNodeView, DataTypeReader, SchemaDiffObjectCompare):
                 render_template(
                     'schemas/pg/#{0}#/sql/get_name.sql'.format(
                         self.manager.version),
-                    scid=scid
+                    scid=scid, conn=self.conn
                 )
             )
             if not status:
@@ -1653,29 +1691,71 @@ class FunctionView(PGChildNodeView, DataTypeReader, SchemaDiffObjectCompare):
         target_schema = kwargs.get('target_schema', None)
 
         if data:
+            source_params = kwargs.get('source_params', None)
+            if source_params and self._diff_needs_recreate(data):
+                # CREATE OR REPLACE cannot change the return type or
+                # the OUT arguments of an existing function, so drop the
+                # target function and create it afresh from the source.
+                drop_fun_sql = self.delete(gid=gid, sid=sid, did=did,
+                                           scid=scid, fnid=oid, only_sql=True)
+                create_params = dict(source_params)
+                create_params['target_schema'] = target_schema
+                create_sql = self.get_sql_from_diff(**create_params)
+                return drop_fun_sql + '\n' + create_sql
+
             if target_schema:
                 data['schema'] = target_schema
             _, sql = self._get_sql(gid=gid, sid=sid, did=did, scid=scid,
                                    data=data, fnid=oid, is_sql=False,
                                    is_schema_diff=True,
                                    allow_code_formatting=False)
-            # Check if return type is changed then we need to drop the
-            # function first and then recreate it.
-            if 'prorettypename' in data:
-                drop_fun_sql = self.delete(gid=gid, sid=sid, did=did,
-                                           scid=scid, fnid=oid, only_sql=True)
-                sql = drop_fun_sql + '\n' + sql
         else:
             if drop_sql:
                 sql = self.delete(gid=gid, sid=sid, did=did,
                                   scid=scid, fnid=oid, only_sql=True)
             elif target_schema:
+                # This SQL is the one that will actually be executed
+                # against the target (e.g. to create a "Source Only"
+                # object there), so it must reproduce the body exactly
+                # as stored, without the cosmetic newlines added around
+                # $BODY$ for readability in the SQL panel. Otherwise the
+                # target's prosrc would differ from the source's by
+                # nothing but pgAdmin's own formatting, and a subsequent
+                # comparison would keep reporting a (whitespace-only)
+                # difference (see #10302).
                 sql = self.sql(gid=gid, sid=sid, did=did, scid=scid, fnid=oid,
-                               target_schema=target_schema, json_resp=False)
+                               target_schema=target_schema, json_resp=False,
+                               allow_code_formatting=False)
             else:
                 sql = self.sql(gid=gid, sid=sid, did=did, scid=scid, fnid=oid,
                                json_resp=False)
         return sql
+
+    @classmethod
+    def _diff_needs_recreate(cls, data):
+        """
+        Check whether a Schema Diff difference can only be applied by
+        dropping and recreating the function, i.e. whether its return type,
+        its OUT arguments or the names of its input arguments differ.
+        Schema Diff matches functions on their input argument types, so any
+        argument added or deleted, or any changed argument that is an OUT
+        argument in the source, is a change to the OUT arguments.
+
+        :param data: Difference between the source and target function
+        :return: True if the function must be dropped and recreated
+        """
+        if 'prorettypename' in data or cls._INPUT_ARG_NAMES in data:
+            return True
+
+        arguments = data.get('arguments')
+        if not isinstance(arguments, dict):
+            return False
+
+        if arguments.get('added') or arguments.get('deleted'):
+            return True
+
+        return any(arg.get('argmode') == 'OUT'
+                   for arg in arguments.get('changed', []))
 
     def reformat_prosrc_code(self, data):
         """
@@ -1730,7 +1810,17 @@ class FunctionView(PGChildNodeView, DataTypeReader, SchemaDiffObjectCompare):
             for row in rset['rows']:
                 data = self._fetch_properties(0, sid, did, scid, row['oid'])
                 if isinstance(data, dict):
-                    res[row['name']] = data
+                    # Match functions on their name and input argument
+                    # types, as PostgreSQL does, but show them under their
+                    # name with argument names.
+                    data[SCHEMA_DIFF_TITLE_KEY] = row['name']
+                    # CREATE OR REPLACE cannot rename an input argument, so
+                    # keep the input argument names as a single value that
+                    # Schema Diff reports as changed only if they differ.
+                    data[self._INPUT_ARG_NAMES] = json.dumps(
+                        [arg['argname'] for arg in data.get('arguments', [])
+                         if arg['argmode'] != 'OUT'])
+                    res[row.get('diff_key') or row['name']] = data
         else:
             data = self._fetch_properties(0, sid, did, scid, oid)
             res = data
@@ -1759,10 +1849,13 @@ class FunctionView(PGChildNodeView, DataTypeReader, SchemaDiffObjectCompare):
                          r"^.*(?:\"|\')(?=.*(atomic)).*$"]
 
         # valid regex, these combination a must in definition to detect a
-        # standard sql or pure sql
+        # standard sql or pure sql. The RETURN form must start the body
+        # (as a keyword) so that a plain SQL body which merely contains the
+        # substring "return" (e.g. a "RETURNING" clause or an identifier
+        # like "returned_value") is not mistaken for a SQL-standard body.
         valid_match = [
             r"(?=.*begin)(.+?(\n)+)(?=.*atomic)|(?=.*begin)(?=.*atomic)",
-            r"(?=return)"
+            r"\A\s*return\b"
         ]
 
         is_func_def_sql_std = False

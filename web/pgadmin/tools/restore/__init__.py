@@ -10,7 +10,10 @@
 """Implements Restore Utility"""
 
 import json
+import os
+import re
 import secrets
+import subprocess
 
 from flask import render_template, request, current_app, Response
 from flask_babel import gettext as _
@@ -20,10 +23,12 @@ from flask_security import current_user, permissions_required
 from pgadmin.user_login_check import pga_login_required
 from pgadmin.misc.bgprocess.processes import BatchProcess, IProcessDesc
 from pgadmin.utils import PgAdminModule, fs_short_path, does_utility_exist, \
-    get_server, filename_with_file_manager_path
+    get_server, filename_with_file_manager_path, utility_conninfo, \
+    utility_connection_params, open_utility_file_or_error
 from pgadmin.utils.ajax import make_json_response, bad_request, \
     internal_server_error
 
+import config
 from config import PG_DEFAULT_DRIVER
 from pgadmin.utils.constants import SERVER_NOT_FOUND, RESTRICT_COMMAND
 from pgadmin.tools.user_management.PgAdminPermissions import AllPermissionTypes
@@ -31,6 +36,17 @@ from pgadmin.tools.user_management.PgAdminPermissions import AllPermissionTypes
 # set template path for sql scripts
 MODULE_NAME = 'restore'
 server_info = {}
+
+# The first psql minor release of each major version that stopped expanding
+# backquotes in the argument of \unrestrict (PostgreSQL CVE-2026-18408).
+# Before that, a plain-format file can run a shell command through that
+# argument despite the \restrict that a plain restore starts with. Major
+# version 19 has the fix from its first release (0); majors above this
+# table are presumed fixed too, but only once an actual release number is
+# known -- a development, beta or release candidate build of any major,
+# including one not in this table yet, reports no minor number at all and
+# must still be refused. 13 and older never have the fix.
+PSQL_UNRESTRICT_FIXED_MINOR = {14: 24, 15: 19, 16: 15, 17: 11, 18: 6, 19: 0}
 
 
 class RestoreModule(PgAdminModule):
@@ -106,8 +122,7 @@ class RestoreMessage(IProcessDesc):
             driver = get_driver(PG_DEFAULT_DRIVER)
             manager = driver.connection_manager(self.sid)
 
-            host = manager.local_bind_host if manager.use_ssh_tunnel \
-                else s.host
+            host = s.host
             port = manager.local_bind_port if manager.use_ssh_tunnel \
                 else s.port
 
@@ -160,7 +175,10 @@ def _get_create_req_data():
     try:
         filepath = filename_with_file_manager_path(data['file'])
     except Exception as e:
-        return True, internal_server_error(errormsg=str(e)), data, None
+        # strerror is the failure reason without the user's absolute storage
+        # path, which str(e) on the OSError would otherwise leak.
+        return True, internal_server_error(
+            errormsg=getattr(e, 'strerror', None) or str(e)), data, None
 
     if filepath is None:
         return True, make_json_response(
@@ -296,8 +314,7 @@ def get_restore_util_args(data, manager, server, driver, conn, filepath):
     if 'list' in data:
         args.append('--list')
     else:
-        host = manager.local_bind_host if manager.use_ssh_tunnel \
-            else server.host
+        host = server.host
         port = manager.local_bind_port if manager.use_ssh_tunnel \
             else server.port
 
@@ -305,13 +322,17 @@ def get_restore_util_args(data, manager, server, driver, conn, filepath):
             args.extend(['--host', host])
         if port:
             args.extend(['--port', str(port)])
-        if server.username:
-            args.extend(['--username', server.username])
+        # Connect as the user's own role, not the owner's.
+        if manager.user:
+            args.extend(['--username', manager.user])
 
         args.append('--no-password')
 
         set_value('role', '--role', data, args)
-        set_value('database', '--dbname', data, args)
+        # Never pass the user-supplied database name directly: see
+        # database_conninfo() for why it is wrapped in a connection string.
+        args.extend(['--dbname', utility_conninfo(
+            data['database'], utility_connection_params(manager, server))])
 
         if data['format'] == 'directory':
             args.extend(['--format=d'])
@@ -360,6 +381,25 @@ def get_restore_util_args(data, manager, server, driver, conn, filepath):
         set_param('exit_on_error', '--exit-on-error', data, args)
         set_value('exclude_schema', '--exclude-schema', data, args)
 
+        # PostgreSQL 18 and above options
+        if manager.version >= 180000:
+            # pg_restore refuses --statistics-only alongside --data-only or
+            # --schema-only, and each --no-* option below alongside the
+            # matching --*-only, so drop the narrower option rather than
+            # letting the utility reject the whole command. The dialog
+            # disables these switches, but a request can still arrive with
+            # both set.
+            if not data.get('only_data', None) and \
+                    not data.get('only_schema', None):
+                set_param('only_statistics', '--statistics-only', data, args)
+            set_param('no_policies', '--no-policies', data, args)
+            if not data.get('only_data', None):
+                set_param('no_data', '--no-data', data, args)
+            if not data.get('only_schema', None):
+                set_param('no_schema', '--no-schema', data, args)
+            if not data.get('only_statistics', None):
+                set_param('no_statistics', '--no-statistics', data, args)
+
         set_multiple('schemas', '--schema', data, args, driver, conn, False)
         set_multiple('tables', '--table', data, args, driver, conn, False)
         set_multiple('functions', '--function', data, args, driver, conn,
@@ -384,14 +424,16 @@ def get_sql_util_args(data, manager, server, filepath):
     :return: args list.
     """
     restrict_key = secrets.token_hex(32)
-    host = manager.local_bind_host if manager.use_ssh_tunnel \
-        else server.host
+    host = server.host
     port = manager.local_bind_port if manager.use_ssh_tunnel \
         else server.port
+    # Never pass the user-supplied database name directly: see
+    # database_conninfo() for why it is wrapped in a connection string.
     args = [
-        '--dbname', data['database'],
         '-c', f'\\restrict {restrict_key}',
-        '--file', fs_short_path(filepath)
+        '--file', fs_short_path(filepath),
+        '--dbname', utility_conninfo(
+            data['database'], utility_connection_params(manager, server))
     ]
     if host:
         args.extend(['--host', host])
@@ -399,8 +441,9 @@ def get_sql_util_args(data, manager, server, filepath):
     if port:
         args.extend(['--port', str(port)])
 
-    if server.username:
-        args.extend(['--username', server.username])
+    # Connect as the user's own role, not the owner's.
+    if manager.user:
+        args.extend(['--username', manager.user])
 
     return args
 
@@ -416,11 +459,63 @@ def use_restore_utility(data, manager, server, driver, conn, filepath):
     return None, utility, args
 
 
+def get_psql_version(utility):
+    """
+    Return the (major, minor) version of the given psql binary, with minor
+    None for a development, beta or release candidate build, or None if
+    the version cannot be determined.
+    """
+    try:
+        out = subprocess.run([utility, '--version'], shell=False,
+                             capture_output=True, text=True, timeout=30)
+    except (OSError, subprocess.SubprocessError):
+        return None
+
+    match = re.match(r'psql \([^)]*\) (\d+)(?:\.(\d+))?', out.stdout)
+    if out.returncode != 0 or match is None:
+        return None
+
+    return int(match.group(1)), \
+        int(match.group(2)) if match.group(2) is not None else None
+
+
+def is_psql_safe_for_plain_restore(version):
+    """
+    Return True if a psql of the given (major, minor) version cannot be made
+    to run a shell command by the plain-format file it restores.
+    """
+    if version is None:
+        return False
+
+    major, minor = version
+    # A development, beta or release candidate build reports no minor
+    # number, and is never presumed fixed, whatever its major version.
+    if minor is None:
+        return False
+    if major > max(PSQL_UNRESTRICT_FIXED_MINOR):
+        return True
+
+    fixed_minor = PSQL_UNRESTRICT_FIXED_MINOR.get(major)
+    return fixed_minor is not None and minor >= fixed_minor
+
+
 def use_sql_utility(data, manager, server, filepath):
     utility = manager.utility('sql')
     ret_val = does_utility_exist(utility)
     if ret_val:
         return ret_val, None, None
+
+    # In server mode the restore must not hand the user a way to run
+    # commands as the pgAdmin service account, which an affected psql does.
+    if config.SERVER_MODE and \
+            not is_psql_safe_for_plain_restore(get_psql_version(utility)):
+        return _(
+            "A plain-format file cannot be restored with the psql utility "
+            "at '{0}', because that version of psql lets the file run "
+            "operating system commands. Configure the binary path for this "
+            "server to use psql from PostgreSQL 14.24, 15.19, 16.15, 17.11, "
+            "18.6 or later."
+        ).format(utility), None, None
 
     args = get_sql_util_args(data, manager, server, filepath)
 
@@ -444,7 +539,16 @@ def create_restore_job(sid):
     if is_error:
         return errmsg
 
-    is_error, errmsg, driver, manager, conn, _, server = _connect_server(sid)
+    # A target database is mandatory. Reject an empty/missing value up front:
+    # otherwise the empty name would make libpq fall back to a database named
+    # after the login role, silently restoring into the wrong database
+    # instead of failing safely.
+    if not data.get('database'):
+        return bad_request(
+            errormsg=_("Database parameter is required."))
+
+    is_error, errmsg, driver, manager, conn, connected, server = \
+        _connect_server(sid)
     if is_error:
         return errmsg
 
@@ -461,6 +565,27 @@ def create_restore_job(sid):
             errormsg=error_msg
         )
 
+    # In server mode, open the source ourselves without following a leaf
+    # symbolic link and hand the utility /dev/fd/N, so it cannot be tricked
+    # into reading elsewhere between the path check and its own open. A
+    # directory (directory format) cannot be handed over that way; only the
+    # directory itself is checked, and pg_restore opens the files inside it
+    # by name, so a symbolic link planted inside it by someone who can write
+    # to the storage directory is still followed.
+    utility_file, fd, error = open_utility_file_or_error(
+        filepath, for_write=False,
+        is_directory=data['format'] == 'directory')
+    if error:
+        return error
+
+    # The file is the value of psql's --file option, or pg_restore's final
+    # positional argument.
+    launch_args = list(args)
+    if fd is not None:
+        idx = args.index('--file') + 1 \
+            if data['format'] == 'plain' else len(args) - 1
+        launch_args[idx] = utility_file
+
     try:
         p = BatchProcess(
             desc=RestoreMessage(
@@ -474,7 +599,8 @@ def create_restore_job(sid):
             cmd=utility, args=args, manager_obj=manager
         )
         p.set_env_variables(server)
-        p.start()
+        p.start(args=launch_args,
+                pass_fds=(fd,) if fd is not None else ())
         jid = p.id
     except Exception as e:
         current_app.logger.exception(e)
@@ -483,6 +609,9 @@ def create_restore_job(sid):
             success=0,
             errormsg=str(e)
         )
+    finally:
+        if fd is not None:
+            os.close(fd)
     # Return response
     return make_json_response(
         data={'job_id': jid, 'desc': p.desc.message, 'Success': 1}
@@ -492,6 +621,7 @@ def create_restore_job(sid):
 @blueprint.route(
     '/utility_exists/<int:sid>', endpoint='utility_exists'
 )
+@permissions_required(AllPermissionTypes.tools_restore)
 @pga_login_required
 def check_utility_exists(sid):
     """

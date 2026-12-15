@@ -41,7 +41,10 @@ describe('UniqueConstraintSchema', ()=>{
   let schemaObj;
   let getInitData = ()=>Promise.resolve({});
 
-  beforeAll(()=>{
+  // A fresh schema per test, as each dialog gets in the product; the
+  // properties view mutates its fields (helpMessage), which would otherwise
+  // leak into the grid cells rendered by later tests.
+  beforeEach(()=>{
     schemaObj = new UniqueConstraintSchema({
       spcname: ()=>Promise.resolve([]),
     }, {});
@@ -94,6 +97,9 @@ describe('UniqueConstraintSchema', ()=>{
     expect(getFieldDepChange(schemaObj, 'condeferred')(state)).toEqual({
       condeferred: false,
     });
+    expect(getFieldDepChange(schemaObj, 'conperiod')(state)).toEqual({
+      conperiod: false,
+    });
 
     state.index = undefined;
     state.condeferrable = true;
@@ -102,6 +108,7 @@ describe('UniqueConstraintSchema', ()=>{
     expect(getFieldDepChange(schemaObj, 'fillfactor')(state)).toEqual({});
     expect(getFieldDepChange(schemaObj, 'condeferrable')(state)).toEqual({});
     expect(getFieldDepChange(schemaObj, 'condeferred')(state)).toEqual({});
+    expect(getFieldDepChange(schemaObj, 'conperiod')(state)).toEqual({});
 
     schemaObj.top = new TableSchema({}, null);
     expect(getFieldDepChange(schemaObj, 'columns')(state, ['columns', 0], null, {

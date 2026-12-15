@@ -48,6 +48,22 @@ export default class ImportExportSchema extends BaseUISchema {
     return (state?.format != 'csv');
   }
 
+  // Options added in a later server version are offered only when the
+  // server is known to support them.
+  supportsVersion(minVersion) {
+    const serverVersion = this.fieldOptions.serverVersion;
+    return serverVersion === undefined || serverVersion >= minVersion;
+  }
+
+  isHeaderLinesDisabled(state) {
+    return (state?.format != 'csv' || !state?.is_import || !state?.header);
+  }
+
+  isRejectLimitDisabled(state) {
+    return (state?.format == 'binary' || !state?.is_import ||
+      state?.on_error != 'ignore');
+  }
+
   get baseFields() {
     let obj = this;
     return [
@@ -79,6 +95,7 @@ export default class ImportExportSchema extends BaseUISchema {
             type: 'file',
             controlProps: {
               dialogType: state.is_import && !state?.is_query_export ? 'select_file' : 'create_file',
+              dialogPurpose: 'import_export_data',
               supportedTypes: ['csv', 'text','bin', '*'],
               dialogTitle: 'Select file',
             }
@@ -128,14 +145,18 @@ export default class ImportExportSchema extends BaseUISchema {
           {
             label: gettext('ignore'),
             value: 'ignore',
-          }
+          },
+          ...(obj.supportsVersion(190000) ? [{
+            label: gettext('set_null'),
+            value: 'set_null',
+          }] : []),
         ],
         min_version: 170000,
         disabled: function(state) {
           return (state?.format == 'binary' || !state?.is_import);
         },
         visible: !obj.isQueryExport,
-        helpMessage: gettext('Specifies how to behave when encountering an error converting a column\'s input value into its data type. An error_action value of stop means fail the command, while ignore means discard the input row and continue with the next one. The default is stop. The ignore option is applicable only for COPY FROM when the FORMAT is text or csv.')
+        helpMessage: gettext('Specifies how to behave when encountering an error converting a column\'s input value into its data type. An error_action value of stop means fail the command, while ignore means discard the input row and continue with the next one. The default is stop. On PostgreSQL 19 and later, set_null means replace the field containing the invalid value with NULL and continue with the next field. The ignore and set_null options are applicable only for COPY FROM when the FORMAT is text or csv.')
       },
       {
         id: 'log_verbosity',
@@ -151,14 +172,35 @@ export default class ImportExportSchema extends BaseUISchema {
           {
             label: gettext('verbose'),
             value: 'verbose',
-          }
+          },
+          ...(obj.supportsVersion(180000) ? [{
+            label: gettext('silent'),
+            value: 'silent',
+          }] : []),
         ],
         min_version: 170000,
         disabled: function(state) {
           return (state?.format == 'binary' || !state?.is_import);
         },
         visible: !obj.isQueryExport,
-        helpMessage: gettext('Specify the amount of messages emitted by a COPY command: default or verbose. If verbose is specified, additional messages are emitted during processing. This is currently used in COPY FROM command when ON_ERROR option is set to ignore.')
+        helpMessage: gettext('Specify the amount of messages emitted by a COPY command: default, verbose or (on PostgreSQL 18 and later) silent. If verbose is specified, additional messages are emitted during processing; silent suppresses both the verbose and the default messages. This is currently used in COPY FROM command when ON_ERROR option is set to ignore or set_null.')
+      },
+      {
+        id: 'reject_limit',
+        label: gettext('Reject Limit'),
+        group: gettext('General'),
+        type: 'int',
+        min: 1,
+        min_version: 180000,
+        deps: ['on_error', 'format', 'is_import'],
+        depChange: (state) => {
+          if (obj.isRejectLimitDisabled(state)) {
+            return { reject_limit: null };
+          }
+        },
+        disabled: (state) => obj.isRejectLimitDisabled(state),
+        visible: !obj.isQueryExport,
+        helpMessage: gettext('Specifies the maximum number of errors tolerated while converting a column\'s input value to its data type. If the input causes more errors than this, the import fails. Leave empty to skip every row with an error. This option is allowed only for import, and only when On Error is set to ignore.')
       },
       {
         id: 'header',
@@ -166,6 +208,23 @@ export default class ImportExportSchema extends BaseUISchema {
         type: 'switch',
         group: gettext('Options'),
         disabled: this.isDisabled
+      },
+      {
+        id: 'header_lines',
+        label: gettext('Header Lines'),
+        group: gettext('Options'),
+        type: 'int',
+        min: 1,
+        min_version: 190000,
+        deps: ['header', 'format', 'is_import'],
+        depChange: (state) => {
+          if (obj.isHeaderLinesDisabled(state)) {
+            return { header_lines: null };
+          }
+        },
+        disabled: (state) => obj.isHeaderLinesDisabled(state),
+        visible: !obj.isQueryExport,
+        helpMessage: gettext('Specifies the number of lines to skip at the start of the file when Header is on. Leave empty to skip only the first line. This option is allowed only for import, and only when using CSV format.')
       },
       {
         id: 'freeze',

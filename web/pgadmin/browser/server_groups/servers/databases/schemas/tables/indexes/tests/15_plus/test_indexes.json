@@ -411,14 +411,6 @@
       }
     },
     {
-      "type": "delete",
-      "name": "Drop Table",
-      "endpoint": "NODE-table.delete_id",
-      "data": {
-        "name": "test_table_for_indexes"
-      }
-    },
-    {
       "type": "create",
       "name": "Create unnamed hash index -- 15 Plus",
       "endpoint": "NODE-index.obj",
@@ -444,6 +436,14 @@
       "type": "delete",
       "name": "Drop hash index -- 15 Plus",
       "endpoint": "NODE-index.delete_id"
+    },
+    {
+      "type": "delete",
+      "name": "Drop Table",
+      "endpoint": "NODE-table.delete_id",
+      "data": {
+        "name": "test_table_for_indexes"
+      }
     }
   ]
 }

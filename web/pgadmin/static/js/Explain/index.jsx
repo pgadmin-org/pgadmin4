@@ -39,7 +39,7 @@ let xMargin = 25,
 
 const DEFAULT_ARROW_SIZE = 2;
 
-function nodeExplainTableData(_planData, _ctx) {
+export function nodeExplainTableData(_planData, _ctx) {
   let node_info,
     display_text = [],
     tooltip = [],
@@ -47,6 +47,11 @@ function nodeExplainTableData(_planData, _ctx) {
     info = _ctx.explainTable;
 
   // Display: <NODE>[ using <Index> ] [ on <Schema>.<Table>[ as <Alias>]]
+  //
+  // display_text and tooltip_text are plain text: Analysis.jsx renders them
+  // as a React text node and a title attribute, which escape them, so they
+  // must not be HTML-escaped here. node_extra_info, by contrast, is parsed as
+  // HTML, so every value pushed into it below must go through _.escape().
 
   if (/Scan/.test(_planData['Node Type'])) {
     display_text.push(_planData['Node Type']);
@@ -60,7 +65,7 @@ function nodeExplainTableData(_planData, _ctx) {
   if (typeof(_planData['Index Name']) !== 'undefined') {
     display_text.push(' using ');
     tooltip.push(' using ');
-    display_text.push(_.escape(_planData['Index Name']));
+    display_text.push(_planData['Index Name']);
     tooltip.push(_planData['Index Name']);
   }
 
@@ -68,19 +73,19 @@ function nodeExplainTableData(_planData, _ctx) {
     display_text.push(' on ');
     tooltip.push(' on ');
     if (typeof(_planData['Schema']) !== 'undefined') {
-      display_text.push(_.escape(_planData['Schema']));
+      display_text.push(_planData['Schema']);
       tooltip.push(_planData['Schema']);
       display_text.push('.');
       tooltip.push('.');
     }
-    display_text.push(_.escape(_planData['Relation Name']));
+    display_text.push(_planData['Relation Name']);
     tooltip.push(_planData['Relation Name']);
 
     if (typeof(_planData['Alias']) !== 'undefined') {
       display_text.push(' as ');
       tooltip.push(' as ');
-      display_text.push(_.escape(_planData['Alias']));
-      tooltip.push(_.escape(_planData['Alias']));
+      display_text.push(_planData['Alias']);
+      tooltip.push(_planData['Alias']);
     }
   }
 
@@ -166,11 +171,11 @@ function nodeExplainTableData(_planData, _ctx) {
   }
 
   if ('Recheck Cond' in _planData) {
-    node_extra_info.push('<strong>' + gettext('Recheck Cond') + '</strong>: ' + _planData['Recheck Cond']);
+    node_extra_info.push('<strong>' + gettext('Recheck Cond') + '</strong>: ' + _.escape(_planData['Recheck Cond']));
   }
 
   if ('Exact Heap Blocks' in _planData) {
-    node_extra_info.push('<strong>' + gettext('Heap Blocks') + '</strong>: exact=' + _planData['Exact Heap Blocks']);
+    node_extra_info.push('<strong>' + gettext('Heap Blocks') + '</strong>: exact=' + _.escape(_planData['Exact Heap Blocks']));
   }
 
   info.rows.push({

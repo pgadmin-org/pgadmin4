@@ -29,6 +29,22 @@ ALTER TABLE IF EXISTS {{conn|qtIdent(data.schema, data.name)}}
 {## Update Inherits table definition ##}
 {#####################################################}
 {% if data.coll_inherits_added|length > 0 %}
+{### A table must have the parent's columns and CHECK constraints before it can inherit from it ###}
+{% for col in inherit_columns %}
+{% if col.is_missing %}
+ALTER TABLE IF EXISTS {{conn|qtIdent(data.schema, data.name)}}
+    ADD COLUMN {{conn|qtIdent(col.name)}} {{col.displaytypname}}{% if col.collspcname %} COLLATE {{col.collspcname}}{% endif %}{% if col.attnotnull %} NOT NULL{% endif %}{% if col.defval %} DEFAULT {{col.defval}}{% endif %}{% if col.genexpr %} GENERATED ALWAYS AS ({{col.genexpr}}) {% if col.attgenerated == 'v' %}VIRTUAL{% else %}STORED{% endif %}{% endif %};
+{% else %}
+ALTER TABLE IF EXISTS {{conn|qtIdent(data.schema, data.name)}}
+    ALTER COLUMN {{conn|qtIdent(col.name)}} SET NOT NULL;
+{% endif %}
+
+{% endfor %}
+{% for chk in inherit_checks %}
+ALTER TABLE IF EXISTS {{conn|qtIdent(data.schema, data.name)}}
+    ADD CONSTRAINT {{conn|qtIdent(chk.name)}} {{chk.definition}};
+
+{% endfor %}
 {% for val in data.coll_inherits_added %}
 ALTER TABLE IF EXISTS {{conn|qtIdent(data.schema, data.name)}}
     INHERIT {{val}};
@@ -41,13 +57,24 @@ ALTER TABLE IF EXISTS {{conn|qtIdent(data.schema, data.name)}}
     NO INHERIT {{val}};
 
 {% endfor %}
+{### NO INHERIT keeps the removed parents' CHECK constraints and NOT NULL on the table ###}
+{% for chk in uninherit_checks %}
+ALTER TABLE IF EXISTS {{conn|qtIdent(data.schema, data.name)}}
+    DROP CONSTRAINT IF EXISTS {{conn|qtIdent(chk.name)}};
+
+{% endfor %}
+{% for col in uninherit_not_nulls %}
+ALTER TABLE IF EXISTS {{conn|qtIdent(data.schema, data.name)}}
+    ALTER COLUMN {{conn|qtIdent(col.name)}} DROP NOT NULL;
+
+{% endfor %}
 {% endif %}
 {#####################################################}
-{## Change hasOID attribute of table ##}
+{## Change table persistence (UNLOGGED / LOGGED) ##}
 {#####################################################}
-{% if data.relhasoids is defined and data.relhasoids != o_data.relhasoids %}
+{% if data.relpersistence is defined and data.relpersistence != o_data.relpersistence %}
 ALTER TABLE IF EXISTS {{conn|qtIdent(data.schema, data.name)}}
-    SET {% if data.relhasoids %}WITH{% else %}WITHOUT{% endif %} OIDS;
+    SET {% if data.relpersistence %}UNLOGGED{% else %}LOGGED{% endif %};
 
 {% endif %}
 {#####################################################}
@@ -58,6 +85,31 @@ ALTER TABLE IF EXISTS {{conn|qtIdent(data.schema, data.name)}}
     SET TABLESPACE {{conn|qtIdent(data.spcname)}};
 
 {% endif %}
+
+
+{#####################################################}
+{## Enable Row Level Security Policy on table ##}
+{#####################################################}
+{% if data.rlspolicy %}
+ALTER TABLE IF EXISTS {{conn|qtIdent(data.schema, data.name)}}
+    ENABLE ROW LEVEL SECURITY;
+{% elif  data.rlspolicy is defined and data.rlspolicy != o_data.rlspolicy%}
+ALTER TABLE IF EXISTS {{conn|qtIdent(data.schema, data.name)}}
+    DISABLE ROW LEVEL SECURITY;
+
+{% endif %}
+
+{#####################################################}
+{## Force Enable Row Level Security Policy on table ##}
+{#####################################################}
+{% if data.forcerlspolicy %}
+ALTER TABLE IF EXISTS {{conn|qtIdent(data.schema, data.name)}}
+    FORCE ROW LEVEL SECURITY;
+{% elif  data.forcerlspolicy is defined and data.forcerlspolicy != o_data.forcerlspolicy%}
+ALTER TABLE IF EXISTS {{conn|qtIdent(data.schema, data.name)}}
+    NO FORCE ROW LEVEL SECURITY;
+{% endif %}
+
 {#####################################################}
 {## change fillfactor settings ##}
 {#####################################################}
@@ -69,6 +121,29 @@ ALTER TABLE IF EXISTS {{conn|qtIdent(data.schema, data.name)}}
     RESET (FILLFACTOR);
 
 {% endif %}
+
+{## change parallel_workers settings ##}
+{#####################################################}
+{% if (data.parallel_workers == '' or data.parallel_workers == None) and data.parallel_workers != o_data.parallel_workers %}
+ALTER TABLE IF EXISTS {{conn|qtIdent(data.schema, data.name)}}
+    RESET (parallel_workers);
+{% elif data.parallel_workers is defined and data.parallel_workers != o_data.parallel_workers %}
+ALTER TABLE IF EXISTS {{conn|qtIdent(data.schema, data.name)}}
+    SET (parallel_workers={{data.parallel_workers}});
+
+{% endif %}
+
+{## change toast_tuple_target settings ##}
+{#####################################################}
+{% if (data.toast_tuple_target == '' or data.toast_tuple_target == None) and data.toast_tuple_target != o_data.toast_tuple_target %}
+ALTER TABLE IF EXISTS {{conn|qtIdent(data.schema, data.name)}}
+    RESET (toast_tuple_target);
+{% elif data.toast_tuple_target is defined and data.toast_tuple_target != o_data.toast_tuple_target %}
+ALTER TABLE IF EXISTS {{conn|qtIdent(data.schema, data.name)}}
+    SET (toast_tuple_target={{data.toast_tuple_target}});
+
+{% endif %}
+
 {###############################}
 {## Table AutoVacuum settings ##}
 {###############################}
@@ -80,16 +155,9 @@ ALTER TABLE IF EXISTS {{conn|qtIdent(data.schema, data.name)}}
 {% endif %}
 {% if o_data.autovacuum_custom and data.autovacuum_custom == false %}
 ALTER TABLE IF EXISTS {{conn|qtIdent(data.schema, data.name)}} RESET (
-    autovacuum_enabled,
-    autovacuum_analyze_scale_factor,
-    autovacuum_analyze_threshold,
-    autovacuum_freeze_max_age,
-    autovacuum_vacuum_cost_delay,
-    autovacuum_vacuum_cost_limit,
-    autovacuum_vacuum_scale_factor,
-    autovacuum_vacuum_threshold,
-    autovacuum_freeze_min_age,
-    autovacuum_freeze_table_age
+    autovacuum_enabled{% for opt in o_data.vacuum_table %},
+    {{ opt.name }}{% endfor %}
+
 );
 {% else %}
 {% if (data.autovacuum_enabled in ('t', 'f') and data.autovacuum_enabled != o_data.autovacuum_enabled) or has_vacuum_set %}
@@ -125,30 +193,6 @@ ALTER TABLE IF EXISTS {{conn|qtIdent(data.schema, data.name)}} RESET (
 );
 {% endif %}
 {% endif %}
-
-{#####################################################}
-{## Enable Row Level Security Policy on table ##}
-{#####################################################}
-{% if data.rlspolicy %}
-ALTER TABLE IF EXISTS {{conn|qtIdent(data.schema, data.name)}}
-    ENABLE ROW LEVEL SECURITY;
-{% elif  data.rlspolicy is defined and data.rlspolicy != o_data.rlspolicy%}
-ALTER TABLE IF EXISTS {{conn|qtIdent(data.schema, data.name)}}
-    DISABLE ROW LEVEL SECURITY;
-
-{% endif %}
-
-{#####################################################}
-{## Force Enable Row Level Security Policy on table ##}
-{#####################################################}
-{% if data.forcerlspolicy %}
-ALTER TABLE IF EXISTS {{conn|qtIdent(data.schema, data.name)}}
-    FORCE ROW LEVEL SECURITY;
-{% elif  data.forcerlspolicy is defined and data.forcerlspolicy != o_data.forcerlspolicy%}
-ALTER TABLE IF EXISTS {{conn|qtIdent(data.schema, data.name)}}
-    NO FORCE ROW LEVEL SECURITY;
-{% endif %}
-
 {#####################################}
 {## Toast table AutoVacuum settings ##}
 {#####################################}
@@ -160,16 +204,9 @@ ALTER TABLE IF EXISTS {{conn|qtIdent(data.schema, data.name)}}
 {% endif %}
 {% if o_data.toast_autovacuum and data.toast_autovacuum == false %}
 ALTER TABLE IF EXISTS {{conn|qtIdent(data.schema, data.name)}} RESET (
-    toast.autovacuum_enabled,
-    toast.autovacuum_freeze_max_age,
-    toast.autovacuum_vacuum_cost_delay,
-    toast.autovacuum_vacuum_cost_limit,
-    toast.autovacuum_vacuum_scale_factor,
-    toast.autovacuum_vacuum_threshold,
-    toast.autovacuum_freeze_min_age,
-    toast.autovacuum_freeze_table_age,
-    toast.autovacuum_analyze_threshold,
-    toast.autovacuum_analyze_scale_factor
+    toast.autovacuum_enabled{% for opt in o_data.vacuum_toast %},
+    toast.{{ opt.name }}{% endfor %}
+
 );
 {% else %}
 {% if (data.toast_autovacuum_enabled in ('t', 'f') and data.toast_autovacuum_enabled != o_data.toast_autovacuum_enabled) or has_vacuum_toast_set %}
@@ -260,7 +297,6 @@ COMMENT ON TABLE {{conn|qtIdent(data.schema, data.name)}}
 {% endif %}
 
 {% endif %}
-
 {#####################################################}
 {## Change replica identity ##}
 {#####################################################}

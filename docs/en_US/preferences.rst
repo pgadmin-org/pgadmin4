@@ -66,7 +66,8 @@ Use the fields on the *AI* panel to configure your LLM provider:
 
 * Use the *API URL* field to set a custom API endpoint URL. Leave empty to use
   the default OpenAI API (``https://api.openai.com/v1``). Set a custom URL to
-  use any OpenAI-compatible API provider (e.g., LiteLLM, LM Studio, EXO).
+  use any OpenAI-compatible API provider (e.g., LiteLLM, LM Studio, EXO,
+  GLM (Z.ai)).
   Include the ``/v1`` path prefix if required by your provider
   (e.g., ``http://localhost:1234/v1``).
 
@@ -101,8 +102,14 @@ Use the fields on the *AI* panel to configure your LLM provider:
 
 .. note:: You can also use the *OpenAI* provider with a custom API URL for any
    OpenAI-compatible endpoint, including Docker Model Runner, LM Studio, EXO,
-   and other local inference servers. This can be useful when you want to use
-   a provider that isn't explicitly listed but supports the OpenAI API format.
+   hosted services such as GLM (Z.ai), and other local inference servers. This
+   can be useful when you want to use a provider that isn't explicitly listed
+   but supports the OpenAI API format.
+
+.. note:: With the default allowlist enabled, an administrator must add any
+   API host not already in ``ALLOWED_LLM_API_URLS`` before pgAdmin can connect
+   to it. By default the list allows the OpenAI and Anthropic APIs and loopback
+   addresses on any port. An empty allowlist disables this restriction.
 
 The Browser Node
 ****************
@@ -284,7 +291,8 @@ preferences for the graphs on the *Dashboard* tab:
   process modes samples displayed in graphs.
 
 * Use the *Session statistics refresh rate* field to specify the number of
-  seconds between session statistic samples displayed in graphs.
+  seconds between session statistic samples displayed in graphs, and between
+  updates of the *State* tab when its *Auto refresh* checkbox is selected.
 
 * Use the *Swap memory usage statistics refresh rate* field to specify the number of
   seconds between swap memory usage statistics samples displayed in graphs.
@@ -410,7 +418,11 @@ Use the fields on the *Options* panel to manage editor preferences.
     :align: center
 
 Use the fields on the *SQL formatting* panel to specify your preferences for
-reformatting of SQL.
+reformatting of SQL. By default, formatting rewrites the layout of the SQL: it
+places each clause and each item of a list on its own line, and indents nested
+expressions, as well as changing the case of words. There is no option to keep
+short clauses on a single line. The contents of dollar-quoted strings, such as
+function bodies, are left as they are.
 
 * Use the *Data type case* option to specify whether to change data types
   into upper, lower, or preserve case.
@@ -419,7 +431,7 @@ reformatting of SQL.
 * Use the *Function case* option to specify whether to change function
   names into upper, lower, or preserve case.
 * Use the *Identifier case* option to specify whether to change identifiers
-  (object names) into upper, lower, or capitalized case.
+  (object names) into upper, lower, or preserve case.
 * Use the *Keyword case* option to specify whether to change keywords into
   upper, lower, or preserve case.
 * Use *Lines between queries* to specify how many empty lines to leave
@@ -428,6 +440,12 @@ reformatting of SQL.
   after logical operators (AND, OR, XOR).
 * Use *New line before semicolon?* to specify whether to place query
   separator (;) on a separate line.
+* When the *Preserve layout?* switch is set to *True*, formatting only changes
+  the case of keywords, identifiers, functions and data types, and leaves the
+  line breaks and indentation of the SQL as they are. The *Expression width*,
+  *Lines between queries*, *Logical operator new line*, *New line before
+  semicolon?* and *Spaces around operators?* options have no effect on
+  formatting whilst it is set.
 * Use the *Spaces around operators?* option to specify whether or not to include
   spaces on either side of operators.
 * Use the *Tab size* option to specify the number of spaces per tab or indent.
@@ -589,6 +607,15 @@ Use the fields on the *CSV/TXT Output* panel to control the CSV/TXT output.
   quoted in the CSV/TXT output; select *Strings*, *All*, or *None*.
 * Use the *Replace null values with* option to replace null values with
   specified string in the output file. Default is set to 'NULL'.
+* Use the *Output file encoding* drop-down listbox to specify the character
+  encoding used when saving query results to a file. The default is utf-8; an
+  encoding that is not listed can also be typed in. Any character that the
+  chosen encoding cannot represent is written as a question mark (?).
+* Use the *Add byte order mark (BOM)?* switch to add a byte order mark at the
+  start of the saved file when a UTF encoding is used. This helps applications
+  such as Microsoft Excel detect the encoding correctly. This applies to the
+  CSV/TXT output only. The utf-16, utf-32 and utf-8-sig encodings always
+  include a BOM, whatever this is set to.
 
 .. image:: images/preferences_sql_display.png
     :alt: Preferences sqleditor display options
@@ -635,6 +662,39 @@ a graphical EXPLAIN.
 * When the *Verbose output?* switch is set to *True*, graphical explain details
   will include extended information about the query execution plan.
 
+Use the fields on the *Geometry Viewer* panel to configure a custom map tile
+provider used as a base layer when viewing geometry data.
+
+* Use the *Custom tile provider URL* field to specify the URL template of a
+  custom XYZ tile provider, e.g.
+  ``https://myserver.example.com/tiles/{z}/{x}/{y}.png``. The template must
+  contain the ``{x}``, ``{y}`` and ``{z}`` placeholders, and may contain
+  ``{s}`` for subdomains (a, b, c). Leave the field empty to disable the
+  custom tile provider.
+
+* Use the *Custom tile provider name* field to specify the display name of
+  the custom tile provider in the layer selector of the Geometry Viewer.
+
+* Use the *Custom tile provider CRS* field to specify the coordinate
+  reference system of the custom tile provider. If it is not EPSG:3857
+  (Web Mercator), the built-in tile layers will be hidden as they cannot be
+  mixed with other coordinate systems.
+
+* Use the *Custom tile provider attribution* field to specify the
+  attribution text shown on the map. It may contain HTML links.
+
+* Use the *Custom tile provider max zoom* field to specify the maximum zoom
+  level of the custom tile provider.
+
+When a custom tile provider is configured, it is selected as the default
+base layer of the Geometry Viewer.
+
+An administrator may set a system-wide default for these fields via the
+``DEFAULT_GEOMETRY_VIEWER_PROVIDER`` setting in :ref:`config_py`. It applies
+to any user who has not saved their own values for the fields above; a
+user's own preferences, once saved, always take precedence over the
+system-wide default.
+
 .. image:: images/preferences_graph_visualiser.png
     :alt: Preferences sqleditor graph visualiser section
     :align: center
@@ -663,6 +723,14 @@ Use the fields on the *Options* panel to manage editor preferences.
 
 * When the *Open the file in a new tab?* switch is set to *True*, the
   editor will open the new file in new tab of the Query Tool.
+
+* Use the *On SQL file drop* drop-down to control what happens when a SQL
+  file is dropped onto the Query Tool editor. Choose *Always replace content*
+  to clear the editor and load the file content, *Always merge content* to
+  insert the file content at the current cursor position, or *Ask* to prompt
+  when the editor already has content. Dropping a file does not change the
+  file associated with the tab; Save still targets the previously opened
+  path.
 
 * When the *Prompt to commit/rollback active transactions?* switch is set to
   *True*, the editor will prompt the user to commit or rollback changes when
@@ -709,6 +777,10 @@ preferences for copied data.
 * Use *Data result rows per page* to specify the number of records to fetch in
   one batch. Changing this value will override DATA_RESULT_ROWS_PER_PAGE setting
   from config file.
+* Use the *Font size* field to specify the font size used for the cells and
+  column headers of the results grid; the row heights scale to match. The value
+  is a multiple of the default size, so 1 keeps the default, 1.2 increases it
+  by 20 percent and 0.8 reduces it by 20 percent.
 * Use the *Max column data display length* to specify the maximum number of
   characters to be visible in the data output cell. If the data is larger 
   than this value, it will be truncated.
@@ -721,8 +793,23 @@ preferences for copied data.
   character for copied data.
 * Use the *Result copy quoting* drop-down listbox to select which type of fields
   require quoting; select *All*, *None*, or *Strings*.
+* When the *Quote single cell copies?* switch is set to true, copying a single
+  cell quotes the value according to the *Result copy quoting* and *Result copy
+  quote character* settings, in the same way as copying multiple cells. When
+  set to false (the default), a single cell is copied without quotes.
+* When the *Copy with headers?* switch is set to true, the column headers are
+  included by default when copying data from the results grid. This can still
+  be toggled per-copy from the results grid copy options menu.
 * When the *Striped rows?* switch is set to true, the result grid will display
   rows with alternating background colors.
+* When the *Show binary data as hex?* switch is set to true, *bytea* values
+  are shown in PostgreSQL's hex format (for example, ``\x0aff``) instead of
+  *[binary data]*, and copying a cell or saving the results to a file gives
+  the hex text. The value is truncated in the cell according to *Max column
+  data display length*, but it is always fetched in full, so this may be slow
+  for large binary values.
+  Binary data still cannot be edited in the results grid. The setting applies
+  the next time a query is run. Default is set to *False*.
 
 .. image:: images/preferences_sql_keyboard_shortcuts.png
     :alt: Preferences sql keyboard shortcuts section
@@ -749,6 +836,18 @@ Use the *Ignore Tablespace* switch to ignores the tablespace while comparing the
 
 Use the *Ignore Whitespace* switch to ignores the whitespace while comparing
 the string objects. Whitespace includes space, tabs, and CRLF.
+
+
+The Search objects Node
+***********************
+
+Expand the *Search objects* node to specify your preferences for the
+:ref:`Search Objects <search_objects>` dialog.
+
+Use the *Default object type* drop-down listbox to choose the object type that
+is selected when the dialog is opened; the default is *All types*. If the
+database server does not support the chosen type, *All types* is selected
+instead.
 
 
 The Storage Node

@@ -28,15 +28,24 @@ import UtilityView from '../../UtilityView';
 import ToolView, { getToolTabParams } from '../../ToolView';
 import { ApplicationStateProvider, useApplicationState } from '../../../../settings/static/ApplicationStateProvider';
 import { BROWSER_PANELS, WORKSPACES } from '../../../../browser/static/js/constants';
+import pgWindow from 'sources/window';
 
 export function TabTitle({id, closable, defaultInternal}) {
   const layoutDocker = React.useContext(LayoutDockerContext);
   const internal = layoutDocker?.find(id)?.internal ?? defaultInternal;
+  const showServerColorIndicator = usePreferences(
+    (state) => state.getPreferencesForModule('browser')?.show_server_color_indicator ?? false
+  );
   const [attrs, setAttrs] = useState({
     icon: internal.icon,
     title: internal.title,
     tooltip: internal.tooltip ?? internal.title,
+    bgcolor: internal.bgcolor,
+    fgcolor: internal.fgcolor,
   });
+  // Track visibility state to trigger re-renders when tabs switch
+  const [isVisible, setIsVisible] = useState(layoutDocker?.isTabVisible(id) ?? false);
+
   const onContextMenu = useCallback((e)=>{
     const g = layoutDocker.find(id)?.group??'';
     if((layoutDocker.noContextGroups??[]).includes(g)) return;
@@ -45,7 +54,17 @@ export function TabTitle({id, closable, defaultInternal}) {
     layoutDocker.eventBus.fireEvent(LAYOUT_EVENTS.CONTEXT, e, id);
   }, []);
 
+  const onMouseDown = useCallback((e)=>{
+    if(closable && e.button === 1) {
+      e.preventDefault();
+      layoutDocker.close(id);
+    }
+  }, [closable, id, layoutDocker]);
+
   useEffect(()=>{
+    // Initialize visibility immediately once the effect runs and layoutObj is available
+    setIsVisible(layoutDocker?.isTabVisible(id) ?? false);
+
     const deregister = layoutDocker.eventBus.registerListener(LAYOUT_EVENTS.REFRESH_TITLE, (panelId)=>{
       if(panelId == id) {
         const internal = layoutDocker?.find(id)?.internal??{};
@@ -53,25 +72,78 @@ export function TabTitle({id, closable, defaultInternal}) {
           icon: internal.icon,
           title: internal.title,
           tooltip: internal.tooltip ?? internal.title,
+          bgcolor: internal.bgcolor,
+          fgcolor: internal.fgcolor,
         });
         layoutDocker.saveLayout();
       }
     });
 
-    return ()=>deregister?.();
+    // Listen for tab activation to update visibility state
+    // This ensures the color indicator appears/disappears when switching tabs
+    const activeListener = layoutDocker.eventBus.registerListener(LAYOUT_EVENTS.ACTIVE, () => {
+      const visible = layoutDocker?.isTabVisible(id);
+      setIsVisible(visible);
+    });
+
+    // Listen for server color updates
+    // This custom event is triggered specifically when server bgcolor/fgcolor changes
+    const serverColorsUpdatedHandler = (serverId, colorData) => {
+      const panelData = layoutDocker?.find(id);
+      if (!panelData?.internal) {
+        return;
+      }
+
+      const tabServerId = panelData.internal.server_id;
+      if (!tabServerId || tabServerId !== serverId) {
+        return;
+      }
+
+      // Update internal data and attrs with new colors
+      panelData.internal.bgcolor = colorData.bgcolor || null;
+      panelData.internal.fgcolor = colorData.fgcolor || null;
+      if (panelData.metaData?.tabParams) {
+        panelData.metaData.tabParams.bgcolor = colorData.bgcolor || null;
+        panelData.metaData.tabParams.fgcolor = colorData.fgcolor || null;
+      }
+      setAttrs(prev => ({
+        ...prev,
+        bgcolor: colorData.bgcolor || null,
+        fgcolor: colorData.fgcolor || null,
+      }));
+      // Persist the updated colors so they survive reloads
+      layoutDocker.saveLayout();
+    };
+
+    // Listen to the custom server color update event
+    pgWindow.pgAdmin?.Browser?.Events?.on('pgadmin:server:colors:updated', serverColorsUpdatedHandler);
+
+    return ()=>{
+      deregister?.();
+      activeListener?.();
+      pgWindow.pgAdmin?.Browser?.Events?.off('pgadmin:server:colors:updated', serverColorsUpdatedHandler);
+    };
   }, []);
 
   return (
-    <Box
-      title={attrs.tooltip}
-      onContextMenu={onContextMenu}
-      sx={{
-        display: 'flex',
-        alignItems: 'center',
-        width: '100%'
-      }}>
+    <Box display="flex" alignItems="center" title={attrs.tooltip} onContextMenu={onContextMenu} onMouseDown={onMouseDown} width="100%">
       {attrs.icon && <span className={`dock-tab-icon ${attrs.icon}`}></span>}
-      <span style={{textOverflow: 'ellipsis', overflow: 'hidden', whiteSpace: 'nowrap'}} data-visible={layoutDocker.isTabVisible(id)}>{attrs.title}</span>
+      {showServerColorIndicator && attrs.bgcolor && !isVisible && (
+        <Box
+          component="span"
+          sx={{
+            width: '12px',
+            height: '12px',
+            borderRadius: '50%',
+            backgroundColor: attrs.bgcolor,
+            marginLeft: '2px',
+            marginRight: '4px',
+            flexShrink: 0,
+            border: '1px solid rgba(0, 0, 0, 0.1)',
+          }}
+        />
+      )}
+      <span style={{textOverflow: 'ellipsis', overflow: 'hidden', whiteSpace: 'nowrap'}} data-visible={isVisible}>{attrs.title}</span>
       {closable && <PgIconButton title={gettext('Close')} icon={<CloseIcon style={{height: '0.7em'}} />} size="xs" noBorder onClick={()=>{
         layoutDocker.close(id);
       }} style={{margin: '-1px -10px -1px 0'}} />}
@@ -108,9 +180,47 @@ export class LayoutDocker {
       return;
     }
     if(panelData.internal?.manualClose && !force) {
-      this.eventBus.fireEvent(LAYOUT_EVENTS.CLOSING, panelId);
+      // One tab from the open batch is already the one being asked.
+      // Any other close is a single tab: show its dialog, but do not
+      // take over the batch. A user close of the batch head must be
+      // able to re-prompt: asked only guards the batch's own scheduled
+      // fire, otherwise a missed cancel path bricks the tab's X.
+      const inBatch = this._closeBatch?.head === panelId;
+      if(inBatch) {
+        this._closeBatch.asked = null;
+      }
+      this._askToClose(panelId, inBatch);
     } else {
-      this.layoutObj.dockMove(panelData, null, 'remove');
+      // When the active tab is closed, rc-dock selects the tab to its right,
+      // or the first tab if there is none. Match browser behaviour instead,
+      // selecting the tab to the right or, failing that, the one to the left.
+      // The neighbour is activated before removal so that rc-dock leaves the
+      // selection alone and the saved layout records the right active tab.
+      // Closing the tab a batch is asking about moves to the next one in
+      // that batch instead.
+      const parentTabs = panelData.parent?.tabs ?? [];
+      const closedIdx = parentTabs.indexOf(panelData);
+      const wasBatchHead = this._closeBatch?.head === panelId;
+      const nextInBatch = wasBatchHead ? this._nextBatchId(panelId) : null;
+      if(nextInBatch) {
+        this.focus(nextInBatch);
+      } else if(closedIdx >= 0 && panelData.parent.activeId == panelData.id) {
+        const nextTab = parentTabs[closedIdx + 1] ?? parentTabs[closedIdx - 1];
+        if(nextTab) {
+          this.focus(nextTab.id);
+        }
+      }
+      this.layoutObj.dockMove(this.find(panelId) ?? panelData, null, 'remove');
+      if(this._closeBatch) {
+        this._closeBatch.ids = this._closeBatch.ids.filter((id)=>id !== panelId && this.find(id));
+        if(wasBatchHead) {
+          if(this._closeBatch.ids.length) {
+            this._presentNextInBatch();
+            return;
+          }
+          this._closeBatch = null;
+        }
+      }
       // rc-dock is not firing the "active" event after a tab is removed
       // and another is focussed. here we try get the new active id and
       // manually fire the active event
@@ -121,15 +231,146 @@ export class LayoutDocker {
     }
   }
 
-  closeAll(panelId, exceptCurrent=false) {
+  // A tab id resolves to its group; a group id is returned as itself.
+  getParentWithTabs(panelId) {
     let parentData = this.find(panelId);
+    if(!parentData) {
+      return null;
+    }
     if(_.isUndefined(parentData.tabs)) {
       parentData = parentData.parent;
     }
-    if(parentData?.tabs) {
-      parentData.tabs.filter((t)=>(t.internal?.closable && (exceptCurrent ? t.id!=panelId : true))).forEach((t)=>{
-        this.close(t.id);
-      });
+    return parentData?.tabs ? parentData : null;
+  }
+
+  getClosableTabsToTheRight(panelId) {
+    const parentData = this.getParentWithTabs(panelId);
+    if(!parentData) {
+      return [];
+    }
+    const idx = parentData.tabs.findIndex((t)=>t.id == panelId);
+    if(idx < 0) {
+      return [];
+    }
+    // slice() copies the tail: close() removes tabs and would shift the list.
+    return parentData.tabs.slice(idx + 1).filter((t)=>t.internal?.closable);
+  }
+
+  closeAll(panelId, exceptCurrent=false) {
+    const tabs = this.getParentWithTabs(panelId)?.tabs ?? [];
+    this.closeTabs(tabs.filter((t)=>t.internal?.closable && (exceptCurrent ? t.id != panelId : true)));
+  }
+
+  closeToTheRight(panelId) {
+    this.closeTabs(this.getClosableTabsToTheRight(panelId));
+  }
+
+  // Tabs that close by themselves go immediately. Tabs that decide for
+  // themselves are asked one at a time, right to left, and only after the
+  // tab is on screen, so the save dialog is not opened in a hidden iframe.
+  // A new batch replaces one that is still in progress.
+  closeTabs(tabs) {
+    if(!tabs?.length) {
+      return;
+    }
+    const token = (this._batchToken = (this._batchToken || 0) + 1);
+    this._closeBatch = null;
+    const manualIds = [];
+    const immediateIds = [];
+    tabs.forEach((t)=>{
+      if(t.internal?.manualClose) {
+        manualIds.push(t.id);
+      } else {
+        immediateIds.push(t.id);
+      }
+    });
+    immediateIds.forEach((id)=>this.close(id));
+    const ids = manualIds.filter((id)=>this.find(id));
+    if(!ids.length) {
+      return;
+    }
+    this._closeBatch = {token, ids, head: null, asked: null};
+    this._presentNextInBatch();
+  }
+
+  // The user kept this tab. Leave it open and ask the next one.
+  // Cancelling a single tab, outside a batch, only dismisses its dialog.
+  retainTabInCloseQueue(panelId) {
+    const batch = this._closeBatch;
+    if(!batch?.ids.includes(panelId)) {
+      return;
+    }
+    const wasHead = batch.head === panelId;
+    batch.ids = batch.ids.filter((id)=>id !== panelId);
+    batch.asked = null;
+    if(wasHead) {
+      this._presentNextInBatch();
+    }
+  }
+
+  _nextBatchId(excludingId) {
+    const ids = this._closeBatch?.ids;
+    if(!ids) {
+      return null;
+    }
+    for(let i = ids.length - 1; i >= 0; i--) {
+      if(ids[i] !== excludingId && this.find(ids[i])) {
+        return ids[i];
+      }
+    }
+    return null;
+  }
+
+  _presentNextInBatch() {
+    const batch = this._closeBatch;
+    if(!batch) {
+      return;
+    }
+    batch.ids = batch.ids.filter((id)=>this.find(id));
+    if(!batch.ids.length) {
+      this._closeBatch = null;
+      return;
+    }
+    batch.head = batch.ids[batch.ids.length - 1];
+    batch.asked = null;
+    this._askToClose(batch.head, true);
+  }
+
+  // inBatch waits until the tab has been painted, because its iframe is
+  // display:none until then. A single close of the already visible tab
+  // asks immediately.
+  _askToClose(panelId, inBatch=false) {
+    if(!this.find(panelId)) {
+      return;
+    }
+    const token = this._closeBatch?.token;
+    const alreadyVisible = this.isTabVisible(panelId);
+    if(!alreadyVisible) {
+      this.focus(panelId);
+    }
+    // close() focuses the next batch tab before removal, so it is already
+    // visible here. The tool still needs the active event to treat itself
+    // as on screen.
+    if(!alreadyVisible || inBatch) {
+      this.eventBus.fireEvent(LAYOUT_EVENTS.ACTIVE, panelId);
+    }
+    const fire = ()=>{
+      if(!this.find(panelId)) {
+        return;
+      }
+      if(inBatch) {
+        const batch = this._closeBatch;
+        if(!batch || batch.token !== token || batch.head !== panelId || batch.asked === panelId) {
+          return;
+        }
+        batch.asked = panelId;
+      }
+      this.eventBus.fireEvent(LAYOUT_EVENTS.CLOSING, panelId);
+    };
+    if(inBatch || !alreadyVisible) {
+      requestAnimationFrame(()=>requestAnimationFrame(fire));
+    } else {
+      fire();
     }
   }
 
@@ -204,7 +445,7 @@ export class LayoutDocker {
   }
 
   isTabOpen(panelId) {
-    return Boolean(this.layoutObj.find(panelId));
+    return Boolean(this.layoutObj?.find(panelId));
   }
 
   isTabVisible(panelId) {
@@ -279,15 +520,16 @@ export class LayoutDocker {
     };
     collectActiveIds(this.layoutObj.getLayout().dockbox);
 
-    // Add each missing tab next to a sibling from its original panel group
+    // Add each missing tab next to a sibling from its original panel group,
+    // keeping the position it has in the default layout.
     missingNonClosableTabs.forEach((tab) => {
-      const siblingId = this.findSiblingTab(tab.id, flatDefault, flatCurrent);
-      if (siblingId) {
+      const sibling = this.findSiblingPlacement(tab.id, (id) => flatCurrent.some(t => t.id === id));
+      if (sibling) {
         this.openTab({
           id: tab.id,
           content: tab.content,
           ...tab.internal
-        }, siblingId, 'middle');
+        }, sibling.id, sibling.direction);
       } else if (this.resetToTabPanel) {
         // Fallback: add to the reset panel location
         this.openTab({
@@ -296,6 +538,9 @@ export class LayoutDocker {
           ...tab.internal
         }, this.resetToTabPanel, 'middle');
       }
+      // Track restored tabs so subsequent missing tabs can dock next to them
+      // instead of a stale sibling.
+      flatCurrent.push({id: tab.id});
     });
 
     // Restore the original active tabs so newly added tabs don't steal focus
@@ -304,27 +549,177 @@ export class LayoutDocker {
     });
   }
 
-  findSiblingTab(tabId, flatDefault, flatCurrent) {
-    // Find which panel group this tab belongs to in the default layout
-    const findPanelTabs = (box, targetId) => {
-      for (const child of box.children) {
+  /**
+   * Finds an open tab that shares a panel group with the given tab in the
+   * default layout.
+   * @param {string} tabId - id of the tab to find a sibling for.
+   * @param {function} isOpen - predicate telling whether a tab id is open.
+   * @returns {string|undefined} id of the open sibling, if any.
+   */
+  findSiblingTab(tabId, isOpen) {
+    const siblingIds = this.findDefaultTab(tabId)?.panel.tabs.map(t => t.id);
+    return siblingIds?.find(id => id !== tabId && isOpen(id));
+  }
+
+  /**
+   * Finds the open sibling and dock direction needed to restore a default
+   * tab at its original position within its panel group.
+   * @param {string} tabId - id of the tab to place.
+   * @param {function} isOpen - predicate telling whether a tab id is open.
+   * @returns {{id: string, direction: string}|null}
+   */
+  findSiblingPlacement(tabId, isOpen) {
+    const siblingIds = this.findDefaultTab(tabId)?.panel.tabs.map(t => t.id);
+    if (!siblingIds) return null;
+
+    const tabIdx = siblingIds.indexOf(tabId);
+
+    // Prefer the nearest preceding sibling from the default layout and insert
+    // after it, so the added tab keeps its default position instead of
+    // landing before the sibling (e.g. first in the panel).
+    for (let i = tabIdx - 1; i >= 0; i--) {
+      if (isOpen(siblingIds[i])) {
+        return {id: siblingIds[i], direction: 'after-tab'};
+      }
+    }
+
+    // No preceding sibling in the current layout: insert before the nearest
+    // following sibling that exists.
+    for (let i = tabIdx + 1; i < siblingIds.length; i++) {
+      if (isOpen(siblingIds[i])) {
+        return {id: siblingIds[i], direction: 'middle'};
+      }
+    }
+    return null;
+  }
+
+  /**
+   * Finds a tab in the default layout along with its holding panel and parent box.
+   * @param {string} tabId - id of the tab to look for.
+   * @returns {{tab: object, panel: object, parent: object}|null}
+   */
+  findDefaultTab(tabId) {
+    const search = (box) => {
+      for (const child of box?.children ?? []) {
         if (child.children) {
-          const result = findPanelTabs(child, targetId);
+          const result = search(child);
           if (result) return result;
-        } else if (child.tabs) {
-          const hasTarget = child.tabs.some(t => t.id === targetId);
-          if (hasTarget) return child.tabs.map(t => t.id);
+        } else {
+          const tab = child.tabs?.find(t => t.id === tabId);
+          if (tab) return {tab, panel: child, parent: box};
         }
       }
       return null;
     };
+    return search(this.defaultLayout?.dockbox);
+  }
 
-    const siblingIds = findPanelTabs(this.defaultLayout.dockbox, tabId);
-    if (!siblingIds) return null;
+  /**
+   * Works out where a closed default tab should be docked: next to an open
+   * tab of its original panel group, or else beside the neighbouring panel
+   * it sat next to in the default layout.
+   * @param {string} tabId - id of the closed tab.
+   * @returns {{refTabId: string, direction: string}|null} an open tab to dock
+   * against and the rc-dock direction, or null when nothing relevant is open.
+   */
+  findDefaultDockPosition(tabId) {
+    const isOpen = (id) => this.isTabOpen(id);
+    const siblingId = this.findSiblingTab(tabId, isOpen);
+    if (siblingId) {
+      return {refTabId: siblingId, direction: 'middle'};
+    }
 
-    // Find a sibling that exists in current layout
-    const currentIds = flatCurrent.map(t => t.id);
-    return siblingIds.find(id => id !== tabId && currentIds.includes(id));
+    const collectIds = (box) => [
+      ...(box.tabs?.map(t => t.id) ?? []),
+      ...(box.children ?? []).flatMap(collectIds),
+    ];
+    const findAdjacent = (box) => {
+      const children = box?.children ?? [];
+      for (let i = 0; i < children.length; i++) {
+        const child = children[i];
+        if (child.tabs?.some(t => t.id === tabId)) {
+          for (const adjIdx of [i - 1, i + 1]) {
+            const openId = collectIds(children[adjIdx] ?? {}).find(isOpen);
+            if (openId) {
+              const isAfter = i > adjIdx;
+              const direction = box.mode === 'vertical'
+                ? (isAfter ? 'bottom' : 'top')
+                : (isAfter ? 'right' : 'left');
+              return {refTabId: openId, direction};
+            }
+          }
+        } else if (child.children) {
+          const res = findAdjacent(child);
+          if (res) return res;
+        }
+      }
+      return null;
+    };
+    return findAdjacent(this.defaultLayout?.dockbox);
+  }
+
+  /**
+   * Re-opens a closed default tab where it originally was, keeping the size
+   * and other properties of the panel that held it.
+   * @param {string} tabId - id of the default tab to re-open.
+   * @param {string} fallbackTabId - tab whose panel is used when the original
+   * position can't be worked out.
+   */
+  reopenDefaultTab(tabId, fallbackTabId) {
+    const defaultTab = this.findDefaultTab(tabId);
+    if (!defaultTab || this.isTabOpen(tabId)) return;
+
+    const {tab, panel, parent: defaultParent} = defaultTab;
+    const newTab = LayoutDocker.getPanel({id: tab.id, content: tab.content, ...tab.internal});
+    const dockPos = this.findDefaultDockPosition(tabId);
+    const target = this.find(dockPos?.refTabId ?? fallbackTabId);
+    const refPanel = target && ('tabs' in target ? target : target.parent);
+    if (!refPanel) return;
+
+    // Side directions need a panel target in a linear box, and can't split
+    // maximised/floating/windowed panels; other cases join the target's group.
+    if (!['left', 'right', 'top', 'bottom'].includes(dockPos?.direction)
+      || !['horizontal', 'vertical'].includes(refPanel.parent?.mode)) {
+      this.layoutObj.dockMove(newTab, refPanel, 'middle');
+      return;
+    }
+
+    const dockMode = ['left', 'right'].includes(dockPos.direction) ? 'horizontal' : 'vertical';
+    const wasSameAxis = refPanel.parent?.mode === dockMode;
+    const defaultRefTab = this.findDefaultTab(dockPos.refTabId);
+    const defaultRefSize = (
+      defaultRefTab?.parent === defaultParent
+      && typeof defaultRefTab.panel.size === 'number'
+      && defaultRefTab.panel.size >= 0
+    ) ? defaultRefTab.panel.size : 200;
+    const hasChangeLayout = typeof this.layoutObj.changeLayout === 'function';
+
+    if (hasChangeLayout) {
+      this._suppressLayoutChange = true;
+    }
+    try {
+      this.layoutObj.dockMove({
+        ..._.pick(panel, ['size', 'minWidth', 'minHeight', 'maxWidth', 'maxHeight', 'maximizable']),
+        tabs: [newTab],
+      }, refPanel, dockPos.direction);
+    } finally {
+      this._suppressLayoutChange = false;
+    }
+
+    // rc-dock's dockPanelToPanel resets both panels to 200 on perpendicular
+    // splits (or copies refPanel.size on same-axis splits), so restore the
+    // default sizes afterwards and emit a single layout change with them.
+    const reopenedPanel = this.find(tab.id)?.parent;
+    const updatedRefPanel = this.find(dockPos.refTabId)?.parent;
+    if (reopenedPanel && typeof panel.size === 'number' && panel.size >= 0) {
+      reopenedPanel.size = panel.size;
+    }
+    if (!wasSameAxis && updatedRefPanel) {
+      updatedRefPanel.size = defaultRefSize;
+    }
+    if (hasChangeLayout) {
+      this.layoutObj.changeLayout(this.layoutObj.getLayout(), tab.id, dockPos.direction);
+    }
   }
 
   saveLayout(l) {
@@ -364,18 +759,27 @@ export class LayoutDocker {
     this.layoutObj.loadLayout(this.defaultLayout);
     const focusOn = this.find(this.resetToTabPanel)?.activeId;
 
-    // restor the tabs opened
+    // Restore the tabs that were open. The metaData must be carried over,
+    // as saveTab() needs it to persist the tab for the application state
+    // restore on the next load, and so must the group, or the tab falls
+    // back to the 'default' group until the page is reloaded.
     saveNonDefaultTabs.forEach((t)=>{
       this.openTab({
-        id: t.id, content: t.content, ...t.internal
+        id: t.id, content: t.content, metaData: t.metaData,
+        ...(t.group ? {group: t.group} : {}),
+        ...t.internal
       }, this.resetToTabPanel, 'middle');
     });
 
     focusOn && this.focus(focusOn);
     this.saveLayout();
+    // Anything that tracks state alongside the layout, e.g. whether the
+    // Object Explorer is collapsed, needs to know the layout went back to
+    // its defaults.
+    this.eventBus.fireEvent(LAYOUT_EVENTS.RESET);
   }
 
-  static getPanel({icon, title, closable, tooltip, renamable, manualClose, ...attrs}) {
+  static getPanel({icon, title, closable, tooltip, renamable, manualClose, bgcolor, fgcolor, server_id, ...attrs}) {
     const internal = {
       icon: icon,
       title: title,
@@ -383,7 +787,11 @@ export class LayoutDocker {
       closable: _.isUndefined(closable) ? manualClose : closable,
       renamable: renamable,
       manualClose: manualClose,
+      bgcolor: bgcolor,
+      fgcolor: fgcolor,
+      server_id: server_id, // Store server_id to enable color updates when server properties change
     };
+
     return {
       cached: true,
       group: 'default',
@@ -495,7 +903,7 @@ export function getDefaultGroup() {
   };
 }
 
-export default function Layout({groups, noContextGroups, getLayoutInstance, layoutId, savedLayout, resetToTabPanel, enableToolEvents=false, isLayoutVisible=true, ...props}) {
+export default function Layout({groups, noContextGroups, getLayoutInstance, layoutId, savedLayout, resetToTabPanel, enableToolEvents=false, isLayoutVisible=true, className, allowAddPanel=false, ...props}) {
   const [[contextPos, contextPanelId, contextExtraMenus], setContextPos] = React.useState([null, null, null]);
   const defaultGroups = React.useMemo(()=>({
     'dialogs': getDialogsGroup(),
@@ -564,6 +972,14 @@ export default function Layout({groups, noContextGroups, getLayoutInstance, layo
             }
           });
         }
+        if(layoutDockerObj.getClosableTabsToTheRight(panelId).length) {
+          ret.push({
+            label: gettext('Close to the Right'),
+            callback: ()=>{
+              layoutDockerObj.closeToTheRight(panelId);
+            }
+          });
+        }
       }
       ret.push({
         label: gettext('Close All'),
@@ -579,6 +995,25 @@ export default function Layout({groups, noContextGroups, getLayoutInstance, layo
           callback: ()=>{
             showRenameTab(panelId, layoutDockerObj);
           }
+        });
+      }
+
+      // Closed default tabs that can be re-opened, e.g. the Scratch Pad
+      const closedTabs = allowAddPanel ? flatDefaultLayout.filter(
+        (t) => t.internal?.closable && !layoutDockerObj.isTabOpen(t.id)
+      ) : [];
+      if(closedTabs.length > 0) {
+        ret.push({
+          type: 'separator',
+        }, {
+          label: gettext('Add Panel'),
+          getMenuItems: () => closedTabs.map((tab) => ({
+            label: tab.internal?.title || tab.id,
+            callback: () => {
+              layoutDockerObj.reopenDefaultTab(tab.id, panelId);
+              layoutDockerObj.focus(tab.id);
+            }
+          }))
         });
       }
     }
@@ -609,7 +1044,7 @@ export default function Layout({groups, noContextGroups, getLayoutInstance, layo
   const flatDefaultLayout = useMemo(()=>{
     const flat = [];
     const flattenLayout = (box)=>{
-      box.children.forEach((child)=>{
+      box?.children?.forEach((child)=>{
         if(child.children) {
           flattenLayout(child);
         }
@@ -618,7 +1053,7 @@ export default function Layout({groups, noContextGroups, getLayoutInstance, layo
         }
       });
     };
-    flattenLayout(props.defaultLayout.dockbox);
+    flattenLayout(props.defaultLayout?.dockbox);
     return flat;
   }, [props.defaultLayout]);
 
@@ -636,12 +1071,8 @@ export default function Layout({groups, noContextGroups, getLayoutInstance, layo
   return (
     <ApplicationStateProvider>
       <LayoutDockerContext.Provider value={layoutDockerObj}>
-        <Box
-          sx={{
-            height: '100%',
-            width: '100%',
-            display: isLayoutVisible ? 'initial' : 'none'
-          }}>
+        <Box height="100%" width="100%" display={isLayoutVisible ? 'initial' : 'none'}
+          className={className} >
           {useMemo(()=>(<DockLayout
             style={{
               height: '100%',
@@ -657,6 +1088,9 @@ export default function Layout({groups, noContextGroups, getLayoutInstance, layo
             saveTab={saveTab}
             groups={defaultGroups}
             onLayoutChange={(l, currentTabId, direction)=>{
+              if(layoutDockerObj._suppressLayoutChange) {
+                return;
+              }
               if(Object.values(LAYOUT_EVENTS).indexOf(direction) > -1) {
                 layoutDockerObj.eventBus.fireEvent(LAYOUT_EVENTS[direction.toUpperCase()], currentTabId);
                 layoutDockerObj.saveLayout(l);
@@ -689,7 +1123,9 @@ Layout.propTypes = {
   savedLayout: PropTypes.string,
   resetToTabPanel: PropTypes.string,
   enableToolEvents: PropTypes.bool,
-  isLayoutVisible: PropTypes.bool
+  isLayoutVisible: PropTypes.bool,
+  className: PropTypes.string,
+  allowAddPanel: PropTypes.bool
 };
 
 
@@ -704,5 +1140,6 @@ export const LAYOUT_EVENTS = {
   CLOSING: 'closing',
   CONTEXT: 'context',
   CHANGE: 'change',
-  REFRESH_TITLE: 'refresh-title'
+  REFRESH_TITLE: 'refresh-title',
+  RESET: 'reset'
 };

@@ -6,8 +6,14 @@ import ForgotPasswordPage from './ForgotPasswordPage';
 import PasswordResetPage from './PasswordResetPage';
 import MfaRegisterPage from './MfaRegisterPage';
 import MfaValidatePage from './MfaValidatePage';
+import { clearClipboard } from '../clipboard';
 
 window.renderSecurityPage = function(pageName, pageProps, otherProps) {
+  /*
+   * Whatever brought us here (logout, session expiry or a fresh visit), no
+   * user is logged in, so forget anything copied in pgAdmin in any tab.
+   */
+  clearClipboard();
   let ComponentPageMap = {
     'login_user': LoginPage,
     'forgot_password': ForgotPasswordPage,

@@ -8,10 +8,14 @@
 ##########################################################################
 
 import config as app_config
+from pgAdmin4 import app
 from pgadmin.utils.route import BaseTestGenerator
 from regression.python_test_utils import test_utils as utils
 from regression.test_setup import config_data
 from pgadmin.utils.constants import LDAP, INTERNAL
+
+# pgAdmin only loads the LDAP source when it is configured, so load it here.
+utils.load_ldap_auth_source()
 
 
 class LDAPLoginTestCase(BaseTestGenerator):
@@ -103,4 +107,5 @@ class LDAPLoginTestCase(BaseTestGenerator):
         cls.tester.logout()
         app_config.AUTHENTICATION_SOURCES = [INTERNAL]
         app_config.PGADMIN_EXTERNAL_AUTH_SOURCE = INTERNAL
+        app.PGADMIN_EXTERNAL_AUTH_SOURCE = INTERNAL
         utils.login_tester_account(cls.tester)

@@ -81,3 +81,14 @@ COMMENT ON DATABASE {{ conn|qtIdent(data.name) }}
 {% endif %}
 {% endfor %}
 {% endif %}
+
+{# Default privileges/ACLs for large objects (PostgreSQL 18 and later) #}
+{% if data.deflargeobjectacl %}
+{% for priv in data.deflargeobjectacl %}
+{% if priv.acltype == 'grant' %}
+{{ DEFAULT_PRIVILEGE.APPLY(conn, 'LARGE OBJECTS', priv.grantee, priv.without_grant, priv.with_grant, priv.grantor) }}
+{% else %}
+{{ DEFAULT_PRIVILEGE.REMOVE(conn, 'LARGE OBJECTS', priv.grantee, priv.without_grant, priv.with_grant, priv.grantor) }}
+{% endif %}
+{% endfor %}
+{% endif %}

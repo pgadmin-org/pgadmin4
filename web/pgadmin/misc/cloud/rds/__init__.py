@@ -10,18 +10,19 @@
 # AWS RDS Cloud Deployment Implementation
 
 import requests
-import boto3
 import json
-from boto3.session import Session
 from flask_babel import gettext
 from flask import session, current_app, request
 from pgadmin.user_login_check import pga_login_required
 from werkzeug.datastructures import Headers
 from pgadmin.utils import PgAdminModule
-from pgadmin.misc.cloud.utils import _create_server, CloudProcessDesc
+from pgadmin.utils.text_sanitize import sanitize_external_text
+from pgadmin.misc.cloud.utils import _create_server, CloudProcessDesc, \
+    write_session_through
 from pgadmin.misc.bgprocess.processes import BatchProcess
-from pgadmin.utils.ajax import make_json_response,\
+from pgadmin.utils.ajax import make_json_response, \
     internal_server_error, bad_request, success_return
+from pgadmin.utils.tls import ca_file_env
 from .regions import AWS_REGIONS
 import json
 
@@ -71,6 +72,7 @@ def verify_credentials():
         status, identity = _rds.validate_credentials()
         if status:
             session['aws']['secret'] = data['secret']
+            write_session_through()
             msg = 'verified'
         else:
             msg = identity
@@ -79,7 +81,7 @@ def verify_credentials():
         status = True
         msg = 'verified'
 
-    return make_json_response(success=status, info=msg)
+    return make_json_response(success=status, info=sanitize_external_text(msg))
 
 
 @blueprint.route('/db_instances/',
@@ -99,8 +101,10 @@ def get_db_instances():
             errormsg=gettext('Session has not created yet.')
         )
 
-    if not eng_version or eng_version == '' or eng_version == 'undefined':
-        eng_version = '11.16'
+    # No version chosen yet: there is nothing to look up, and AWS rejects
+    # any hardcoded fallback once that version is retired.
+    if not eng_version or eng_version == 'undefined':
+        return make_json_response(data=[])
 
     res = rds_obj.get_available_db_instance_class(
         engine_version=eng_version)
@@ -151,6 +155,8 @@ def get_regions():
     """GET Regions for AWS."""
     try:
         clear_aws_session()
+        # Defer boto3.session (heavy import, user action only, cached)
+        from boto3.session import Session
         _session = Session()
         res = _session.get_available_regions('rds')
         regions = []
@@ -168,7 +174,7 @@ def get_regions():
         return make_json_response(
             status=410,
             success=0,
-            errormsg=str(e)
+            errormsg=sanitize_external_text(str(e))
         )
 
 
@@ -176,6 +182,7 @@ class RDS():
     def __init__(self, access_key, secret_key, session_token=None,
                  default_region='ap-south-1'):
         self._clients = {}
+        self._error = None
 
         self._access_key = access_key
         self._secret_key = secret_key
@@ -191,24 +198,35 @@ class RDS():
         if type in self._clients:
             return self._clients[type]
 
-        session = boto3.Session(
-            aws_access_key_id=self._access_key,
-            aws_secret_access_key=self._secret_key,
-            aws_session_token=self._session_token
-        )
+        # Defer boto3 (heavy import, user action only, cached)
+        try:
+            import boto3
+            session = boto3.Session(
+                aws_access_key_id=self._access_key,
+                aws_secret_access_key=self._secret_key,
+                aws_session_token=self._session_token
+            )
 
-        self._clients[type] = session.client(
-            type, region_name=self._default_region)
+            self._clients[type] = session.client(
+                type, region_name=self._default_region)
 
-        return self._clients[type]
+            return self._clients[type]
+        except ImportError as e:
+            self._error = str(e)
+            current_app.logger.error(self._error)
+            return None
 
     def get_available_db_version(self, engine='postgres'):
         rds = self._get_aws_client('rds')
+        if rds is None:
+            return {'DBEngineVersions': []}
         return rds.describe_db_engine_versions(Engine=engine)
 
     def get_available_db_instance_class(self, engine='postgres',
                                         engine_version='10'):
         rds = self._get_aws_client('rds')
+        if rds is None:
+            return []
         _instances = rds.describe_orderable_db_instance_options(
             Engine=engine,
             EngineVersion=engine_version)
@@ -232,14 +250,16 @@ class RDS():
             DBInstanceIdentifier=instance_name)
 
     def validate_credentials(self):
-        client = self._get_aws_client('sts')
         try:
+            client = self._get_aws_client('sts')
+            if client is None:
+                return False, self._error or 'Failed to initialize AWS client.'
             identity = client.get_caller_identity()
             return True, identity
         except Exception as e:
             return False, str(e)
         finally:
-            self._clients.pop('sts')
+            self._clients.pop('sts', None)
 
 
 def _get_rds_from_session():
@@ -273,6 +293,7 @@ def clear_aws_session():
     """Clear AWS Session"""
     if 'aws' in session:
         session.pop('aws')
+        write_session_through()
 
 
 def deploy_on_rds(data):
@@ -347,6 +368,9 @@ def deploy_on_rds(data):
             env['AWS_DATABASE_PASSWORD'] = data[
                 'db_details']['db_password']
 
+        # pgacloud's own HTTPS requests (such as the public IP lookup)
+        # verify against the same CA bundle as pgAdmin.
+        env.update(ca_file_env())
         p.set_env_variables(None, env=env)
         p.update_server_id(p.id, sid)
         p.start()

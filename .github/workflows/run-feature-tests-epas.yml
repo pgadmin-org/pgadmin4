@@ -3,8 +3,28 @@ name: Run feature tests on EPAS
 on:
   push:
     branches: [ "master" ]
+    paths:
+      - 'web/**'
+      # Not the message catalogues: a .po change cannot break a build or a
+      # test, and check-translations already compiles them, which is the
+      # check that would catch a malformed one.
+      - '!web/pgadmin/translations/**'
+      - 'requirements.txt'
+      - 'Makefile'
+      - 'tools/setup-python-env.sh'
+      - '.github/workflows/run-feature-tests-epas.yml'
   pull_request:
     branches: [ "master" ]
+    paths:
+      - 'web/**'
+      # Not the message catalogues: a .po change cannot break a build or a
+      # test, and check-translations already compiles them, which is the
+      # check that would catch a malformed one.
+      - '!web/pgadmin/translations/**'
+      - 'requirements.txt'
+      - 'Makefile'
+      - 'tools/setup-python-env.sh'
+      - '.github/workflows/run-feature-tests-epas.yml'
 
   workflow_dispatch:
 
@@ -12,21 +32,55 @@ concurrency:
   group: '${{ github.workflow }} @ ${{ github.event.pull_request.head.label || github.head_ref || github.ref }}'
   cancel-in-progress: true
 
+permissions:
+  contents: read
+
 jobs:
-  run-feature-tests-epas:
-    # Only run if the tests are enabled
-    # TODO: Figure out a way to test for the presence of the secrets instead
+  # Secrets cannot be tested in a job-level if, so look for them here.
+  # Dependabot and fork pull requests are not given them, and without this
+  # every EPAS job would start and then fail when it tries to install EPAS.
+  check-epas-secrets:
     if: vars.ENABLE_EPAS_TESTS == 'true'
+    runs-on: ubuntu-latest
+    outputs:
+      available: ${{ steps.check.outputs.available }}
+    steps:
+      - name: Check for the EPAS secrets
+        id: check
+        env:
+          # Set only for a pull request whose secrets GitHub withholds: one
+          # from a fork, or one Dependabot opened.
+          UNTRUSTED: ${{ github.event_name == 'pull_request' && (github.event.pull_request.head.repo.full_name != github.repository || github.event.pull_request.user.login == 'dependabot[bot]') }}
+          EVENT: ${{ github.event_name }}
+          CLOUDSMITH_TOKEN: ${{ secrets.CLOUDSMITH_TOKEN }}
+        run: |
+          if [ -n "${CLOUDSMITH_TOKEN}" ]; then
+              echo "available=true" >> "$GITHUB_OUTPUT"
+          elif [ "${UNTRUSTED}" = "true" ]; then
+              echo "The EPAS secrets are not available to this run; skipping the EPAS tests."
+              echo "available=false" >> "$GITHUB_OUTPUT"
+          else
+              # Anywhere else a missing secret is a configuration fault, and
+              # skipping would leave the run green with no EPAS coverage.
+              echo "The EPAS secrets are missing from a ${EVENT} run." >&2
+              exit 1
+          fi
+
+  run-feature-tests-epas:
+    needs: check-epas-secrets
+    if: needs.check-epas-secrets.outputs.available == 'true'
 
     strategy:
       fail-fast: false
       matrix:
-        pgver: [14, 15, 16, 17, 18]
+        # These drive the UI, which rarely depends on the server version, so
+        # the oldest and newest supported versions are enough.
+        pgver: [15, 18]
 
     runs-on: ubuntu-22.04
 
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: Setup the EDB APT repo on Linux
         run: |
@@ -141,15 +195,16 @@ jobs:
           }
           EOF
 
-      - name: Upgrade yarn
-        run: |
-          yarn set version berry
-          yarn set version 4
+      # Corepack reads packageManager from web/package.json and provisions
+      # exactly that Yarn: a single pinned download, with nothing written
+      # into the checkout.
+      - name: Enable Corepack
+        run: corepack enable
 
       - name: Build the JS bundle
         run: |
           cd web
-          yarn install
+          yarn install --immutable
           yarn run bundle
 
       - name: Run the tests
@@ -162,21 +217,21 @@ jobs:
 
       - name: Archive server log
         if: success() || failure()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: server-log-pg${{ matrix.pgver }}
           path: var/pgadmin4.log
 
       - name: Archive regression log
         if: success() || failure()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: regression-log-pg${{ matrix.pgver }}
           path: web/regression/regression.log
 
       - name: Archive screenshots
         if: success() || failure()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: screenshots-pg${{ matrix.pgver }}
           path: web/regression/screenshots

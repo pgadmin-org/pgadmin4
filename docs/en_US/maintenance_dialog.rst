@@ -4,8 +4,8 @@
 `Maintenance Dialog`:index:
 ***************************
 
-Use the *Maintenance* dialog to VACUUM, ANALYZE, REINDEX or CLUSTER a database
-or selected database objects.
+Use the *Maintenance* dialog to VACUUM, ANALYZE, REINDEX, CLUSTER or REPACK a
+database or selected database objects.
 
 While this utility is useful for ad-hoc maintenance purposes, you are encouraged
 to perform automatic VACUUM jobs on a regular schedule.
@@ -35,6 +35,11 @@ maintenance:
    * Move the *SKIP LOCKED* switch to the *Yes* position to specify that
      VACUUM should not wait for any conflicting locks to be released when
      beginning work on a relation. This option is available from v12 onwards.
+
+   * Move the *ONLY* switch to the *Yes* position to specify that VACUUM should
+     process only the selected table, and not its inheritance children or
+     partitions. This option is shown only when a table or partition is
+     selected, and is available from v18 onwards.
 
    * Move the *TRUNCATE* switch to the *Yes* position to specify that VACUUM
      should attempt to truncate off any empty pages at the end of the table and
@@ -82,6 +87,11 @@ maintenance:
      ANALYZE should not wait for any conflicting locks to be released when
      beginning work on a relation. This option is available from v12 onwards.
 
+   * Move the *ONLY* switch to the *Yes* position to specify that ANALYZE
+     should process only the selected table, and not its inheritance children
+     or partitions. This option is shown only when a table or partition is
+     selected, and is available from v18 onwards.
+
    * Use the *BUFFER USAGE LIMIT* field to specify the Buffer Access Strategy
      ring buffer size for ANALYZE. This size is used to calculate the number of
      shared buffers which will be reused as part of this strategy. This option
@@ -111,6 +121,31 @@ maintenance:
     :align: center
 
 * Click *CLUSTER* to instruct PostgreSQL to cluster the selected table.
+
+* Click *REPACK* to rewrite the selected table into a new file without dead
+  space, optionally reordering the rows by an index. When a database is
+  selected, every table and materialized view in it on which you have the
+  MAINTAIN privilege is repacked, or, with *USING INDEX*, only those with a
+  clustering index. REPACK is available from v19 onwards as an alternative to
+  *VACUUM FULL* and *CLUSTER*, which remain available.
+
+   * Move the *ANALYZE* switch to the *Yes* position to analyze the table once
+     it has been repacked.
+
+   * Move the *CONCURRENTLY* switch to the *Yes* position to repack the table
+     while allowing reads and writes on it for most of the operation. An
+     exclusive lock is still taken at the end to swap the old and new files;
+     it is typically held only briefly, but acquiring it can be delayed by
+     long-running transactions, and other sessions queue behind it.
+
+   * Move the *USING INDEX* switch to the *Yes* position to reorder the rows by
+     the index each table has been marked to cluster on. When an index is
+     selected in the object explorer, the rows are always reordered by that
+     index.
+
+   *ANALYZE* and *CONCURRENTLY* are enabled only when the target is a single,
+   non-partitioned table: a table, a partition, or an index or constraint on
+   one, selected in the object explorer.
 
 To exclude status messages from the process output, move the *Verbose Messages*
 switch to the *No* position; by default, status messages are included.

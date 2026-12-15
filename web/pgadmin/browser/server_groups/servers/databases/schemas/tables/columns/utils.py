@@ -16,9 +16,7 @@ from pgadmin.utils.exception import ExecuteError
 from pgadmin.browser.server_groups.servers.databases.schemas.utils \
     import DataTypeReader
 from pgadmin.browser.server_groups.servers.utils import parse_priv_from_db, \
-    parse_priv_to_db
-from pgadmin.browser.server_groups.servers.databases.utils \
-    import make_object_name
+    parse_priv_to_db, parse_seclabels_from_db
 from functools import wraps
 import re
 
@@ -146,12 +144,8 @@ def column_formatter(conn, tid, clid, data, edit_types_list=None,
 
     # Need to format security labels according to client js collection
     if 'seclabels' in data and data['seclabels'] is not None:
-        seclabels = []
-        for seclbls in data['seclabels']:
-            k, v = seclbls.split('=')
-            seclabels.append({'provider': k, 'label': v})
-
-        data['seclabels'] = seclabels
+        data['seclabels'] = parse_seclabels_from_db(
+            data['seclabels'])
 
     # Get formatted Column Options
     if 'attfdwoptions' in data and data['attfdwoptions'] != '':
@@ -226,13 +220,160 @@ def parse_options_for_column(db_variables):
     return variables_lst
 
 
+# The integer types a SERIAL declaration reverse-engineers into, mapped to
+# the pseudo-type that produced them, and the reverse mapping for callers
+# that need the real, alterable type behind a reprojected column.
+SERIAL_TYPES = {
+    'integer': 'serial',
+    'smallint': 'smallserial',
+    'bigint': 'bigserial'
+}
+
+UNDERLYING_SERIAL_TYPES = {v: k for k, v in SERIAL_TYPES.items()}
+
+
+def is_serial_column(col):
+    """
+    Report whether a column is the reverse-engineered form of a SERIAL
+    declaration, which is the case only when it owns the very sequence
+    that its own nextval() default references.
+
+    Ownership comes from pg_depend (deptype='a', surfaced by
+    properties.sql as ``seqrelid``), whilst the default's own dependency
+    (deptype='n', from the pg_attrdef entry) is surfaced as
+    ``defseqrelid``. The two are independent, so a column may own one
+    sequence whilst defaulting from another, and only the case where both
+    point at the same sequence is a SERIAL. Identity columns carry an
+    internal dependency too, but never a nextval() default, and are
+    excluded via attidentity regardless. Issues #9896, #10100, #10101.
+
+    :param col: Column properties, as returned by properties.sql
+    :return: True when the column is a SERIAL/SMALLSERIAL/BIGSERIAL
+    """
+    defval = col.get('defval', '') or ''
+
+    return bool(col.get('seqrelid')) and defval.startswith("nextval('") \
+        and not col.get('attidentity') \
+        and col.get('seqrelid') == col.get('defseqrelid') \
+        and col.get('typname') in SERIAL_TYPES
+
+
+def reproject_serial_column(col):
+    """
+    Rewrite a column that owns the sequence behind its nextval() default
+    back into the SERIAL/SMALLSERIAL/BIGSERIAL pseudo-type it was declared
+    with, so that callers can emit round-trippable DDL. Columns that are
+    not SERIAL, including ones already reprojected, are left untouched.
+
+    The real ``nextval(...)`` expression is kept alongside the emptied
+    ``defval`` (under ``serial_defval``) rather than discarded, because
+    Schema Diff needs it back verbatim whenever it finds this column
+    genuinely differs in "serialness" from its counterpart: converting a
+    column to or from SERIAL means creating or dropping the sequence
+    behind it, which the pseudo-type's own implied default can't drive by
+    itself (#10292).
+
+    :param col: Column properties, modified in place
+    :return: The same column
+    """
+    if not is_serial_column(col):
+        return col
+
+    serial_type = SERIAL_TYPES[col['typname']]
+
+    col['displaytypname'] = serial_type
+    col['cltype'] = serial_type
+    col['typname'] = serial_type
+    col['serial_defval'] = col['defval']
+    col['defval'] = ''
+
+    return col
+
+
+def parse_nextval_sequence(defval):
+    """
+    Extract the schema-qualified sequence name out of a ``nextval(...)``
+    column default expression, e.g. ``nextval('public.t_id_seq'::regclass)``
+    yields ``public.t_id_seq``. The identifier is returned exactly as
+    PostgreSQL would render it as a bare identifier (already quoted if it
+    needs to be), so callers should use it verbatim rather than
+    re-quoting it.
+
+    PostgreSQL renders the argument to ``::regclass`` as a string literal,
+    so any single quote that is part of the identifier itself (e.g. a
+    sequence named ``id'seq``, which the server prints as the
+    double-quoted identifier ``"id'seq"``) is doubled per standard SQL
+    string-literal escaping: ``nextval('public."id''seq"'::regclass)``.
+    That doubling has to be undone before the extracted text is usable
+    outside of a string literal, i.e. spliced directly into
+    ``CREATE SEQUENCE``/``ALTER SEQUENCE`` DDL, or the doubled quote would
+    be read back as two literal characters instead of one (#10318).
+
+    :param defval: A column's default value expression, or None
+    :return: The schema-qualified sequence name, or None if it is not a
+        nextval() default
+    """
+    if not defval:
+        return None
+
+    match = re.match(r"nextval\('(.+)'::regclass\)$", defval)
+    return match.group(1).replace("''", "'") if match else None
+
+
+@get_template_path
+def add_identity_sequence_state(conn, data, o_data, template_path=None):
+    """
+    Add the position of an identity column's sequence (its last_value and
+    is_called) to the column's old data, so that update.sql only RESTARTs
+    the sequence when a new START needs it (#10550). Both are left as None
+    when the START is not being set, or the sequence cannot be read.
+
+    :param conn: Connection Object
+    :param data: The column's new data
+    :param o_data: The column's old data, from properties.sql
+    :param template_path: Optional template path
+    """
+    o_data['seqlastvalue'] = None
+    o_data['seqiscalled'] = None
+
+    if data.get('seqstart') in (None, '') or not o_data.get('seqrelid'):
+        return
+
+    sql_path = "/".join([template_path, 'sequence_state.sql'])
+    status, res = conn.execute_dict(
+        render_template(sql_path, seqrelid=o_data['seqrelid'], conn=conn))
+    if not status or not res['rows']:
+        return
+
+    status, res = conn.execute_dict(
+        render_template(sql_path, nspname=res['rows'][0]['nspname'],
+                        seqname=res['rows'][0]['relname'], conn=conn))
+    if status and res['rows']:
+        o_data['seqlastvalue'] = res['rows'][0]['seqlastvalue']
+        o_data['seqiscalled'] = res['rows'][0]['seqiscalled']
+
+
 @get_template_path
 def get_formatted_columns(conn, tid, data, other_columns,
                           table_or_type, template_path=None,
-                          with_serial=False):
+                          with_serial=True):
     """
     This function will iterate and return formatted data for all
     the columns.
+
+    Serial-column detection is on by default: a column that owns the
+    sequence referenced by its ``nextval(...)`` default (with an
+    integer/smallint/bigint type) is the reverse-engineered form of a
+    SERIAL declaration, and we reproject it back to ``serial`` /
+    ``smallserial`` / ``bigserial`` so callers can emit valid
+    round-trippable DDL. Ownership is determined from ``pg_depend`` (the
+    ``seqrelid`` exposed by properties.sql), not by guessing the
+    sequence name, so it stays correct across renames and never rewrites
+    an unrelated column. Pass ``with_serial=False`` only if you genuinely
+    need the raw libpq representation (e.g. a low-level introspection
+    caller that handles the sequence itself). Issues #9896, #10100,
+    #10101.
+
     :param conn: Connection Object
     :param tid: Table ID
     :param data: Data
@@ -257,28 +398,11 @@ def get_formatted_columns(conn, tid, data, other_columns,
             if col['name'] == other_col['name']:
                 col['inheritedfrom' + table_or_type] = \
                     other_col['inheritedfrom']
+                if col.get('inheritedid') is None:
+                    col['inheritedid'] = other_col['inheritedid']
 
         if with_serial:
-            # Here we assume if a column is serial
-            serial_seq_name = make_object_name(
-                data['name'], col['name'], 'seq')
-            # replace the escaped quotes for comparison
-            defval = (col.get('defval', '') or '').replace("''", "'").\
-                replace('""', '"')
-
-            if serial_seq_name in defval and defval.startswith("nextval('")\
-                    and col['typname'] in ('integer', 'smallint', 'bigint'):
-
-                serial_type = {
-                    'integer': 'serial',
-                    'smallint': 'smallserial',
-                    'bigint': 'bigserial'
-                }[col['typname']]
-
-                col['displaytypname'] = serial_type
-                col['cltype'] = serial_type
-                col['typname'] = serial_type
-                col['defval'] = ''
+            reproject_serial_column(col)
 
     data['columns'] = all_columns
 

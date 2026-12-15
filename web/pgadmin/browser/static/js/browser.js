@@ -11,6 +11,7 @@ import MainMenuFactory from './MainMenuFactory';
 import _ from 'lodash';
 import { checkMasterPassword, showQuickSearch } from '../../../static/js/Dialogs/index';
 import { send_heartbeat, stop_heartbeat } from './heartbeat';
+import { recordRecentServer } from '../../../dashboard/static/js/recent_servers';
 import getApiInstance from '../../../static/js/api_instance';
 import usePreferences, { setupPreferenceBroadcast } from '../../../preferences/static/js/store';
 import checkNodeVisibility from '../../../static/js/check_node_visibility';
@@ -191,11 +192,12 @@ define('pgadmin.browser', [
         'pgadmin:server:disconnect', stop_heartbeat.bind(obj)
       );
 
+      obj.Events.on('pgadmin:server:connected', recordRecentServer);
+
       obj.check_corrupted_db_file();
       obj.Events.on('pgadmin:browser:tree:add', obj.onAddTreeNode.bind(obj));
       obj.Events.on('pgadmin:browser:tree:update', obj.onUpdateTreeNode.bind(obj));
       obj.Events.on('pgadmin:browser:tree:refresh', obj.onRefreshTreeNode.bind(obj));
-      obj.Events.on('pgadmin-browser:tree:loadfail', obj.onLoadFailNode.bind(obj));
       obj.bind_beforeunload();
 
       /* User UI activity */
@@ -300,12 +302,12 @@ define('pgadmin.browser', [
           }
         } else if(data.outdated) {
           //This is for server mode or auto-update not supported desktop installer or not mentioned auto_update_url
-          pgAdmin.Browser.notifier.warning(
-            `
-            ${gettext('You are currently running version %s of %s, <br/>however the current version is %s.', data.current_version, data.product_name, data.upgrade_version)}
-            <br/><br/>
-            ${gettext('Please click <a href="%s" target="_new" style="color:inherit">here</a> for more information.', data.download_url)}
-            `,
+          // Render as plain text so the server-supplied download URL
+          // cannot inject markup into the notification body.
+          pgAdmin.Browser.notifier.warningText(
+            gettext('You are currently running version %s of %s, however the current version is %s.', data.current_version, data.product_name, data.upgrade_version)
+            + '\n\n'
+            + gettext('For more information, please visit: %s', data.download_url),
             null
           );
         }
@@ -316,7 +318,7 @@ define('pgadmin.browser', [
         }
       }).catch((error)=>{
         console.error('Error during version check', error);
-        pgAdmin.Browser.notifier.error(gettext(`${error.response?.data?.errormsg || error?.message}`));
+        pgAdmin.Browser.notifier.errorText(gettext(`${error.response?.data?.errormsg || error?.message}`));
       });
     },
 
@@ -991,13 +993,15 @@ define('pgadmin.browser', [
               _.extend(this.d, this.new);
               this.t.update(ctx.i, this.d);
               this.t.setLabel(ctx.i, {label: this.new.label});
+              // Re-sort the renamed node amongst its siblings.
+              let moved = this.t.resortItem(ctx.i, _.escape(this.new._label));
               this.t.addIcon(ctx.i, {icon: this.new.icon});
               this.t.setId(ctx.i, {id: this.new.id});
               this.t.openPath(this.i);
               this.t.deselect(this.i);
 
-              // select tree item
-              self.t.select(self.i);
+              // select tree item, scrolling to it if it has moved
+              self.t.select(self.i, moved);
             }
           }
           let success = this.o?.success;
@@ -1258,23 +1262,10 @@ define('pgadmin.browser', [
       }
 
       await this.tree.refresh(nodeItem);
+      // The refresh may have added or removed children that menus depend on.
+      this.enable_disable_menus();
       this.tree.toggleItemLoader(nodeItem, false);
       opts?.success?.();
-    },
-
-    onLoadFailNode: function(_nodeData) {
-      let self = this,
-        isSelected = self.tree.isSelected(_nodeData);
-
-      /** Check if master password set **/
-      self.check_master_password((is_set)=>{
-        if(!is_set) {
-          self.set_master_password('', ()=>{
-            if(isSelected) { self.tree.select(_nodeData); }
-            self.tree.open(_nodeData);
-          });
-        }
-      });
     },
 
     removeChildTreeNodesById: function(_parentNode, _collType, _childIds) {

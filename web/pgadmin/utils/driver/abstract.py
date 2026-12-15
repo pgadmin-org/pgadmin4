@@ -10,6 +10,7 @@
 """Implement the Base class for Driver and Connection"""
 
 from abc import ABCMeta, abstractmethod, abstractproperty
+from flask import current_app
 from .registry import DriverRegistry
 
 
@@ -44,7 +45,31 @@ class BaseDriver(metaclass=DriverRegistry):
     - Implement this function to release the connections assigned in the
       session, which has not been pinged from more than the idle timeout
       configuration.
+
+    Callbacks registered with register_session_gc_callback() are called
+    with the session id whenever gc_timeout() releases that session's
+    connections, so modules caching per-session state that holds those
+    connections can drop it.
     """
+
+    _session_gc_callbacks = []
+
+    @classmethod
+    def register_session_gc_callback(cls, callback):
+        """
+        Register callback(session_id) to be run when the connections of an
+        idle session are released by gc_timeout().
+        """
+        if callback not in BaseDriver._session_gc_callbacks:
+            BaseDriver._session_gc_callbacks.append(callback)
+
+    @staticmethod
+    def run_session_gc_callbacks(session_id):
+        for callback in BaseDriver._session_gc_callbacks:
+            try:
+                callback(session_id)
+            except Exception as e:
+                current_app.logger.exception(e)
 
     @property
     @abstractmethod
@@ -114,7 +139,10 @@ class BaseConnection(metaclass=ABCMeta):
 
     * connected()
       - Implement this method to get the status of the connection. It should
-        return True for connected, otherwise False
+        return True for connected, otherwise False.  This is a local check
+        only (e.g. inspecting driver-level state) and may not detect
+        server-side disconnects.  Use ping() when a network-level check is
+        required.
 
     * reset()
       - Implement this method to reconnect the database server (if possible)
@@ -124,9 +152,13 @@ class BaseConnection(metaclass=ABCMeta):
         connection. Range of return values different for each driver type.
 
     * ping()
-      - Implement this method to ping the server. There are times, a connection
-        has been lost, but - the connection driver does not know about it. This
-        can be helpful to figure out the actual reason for query failure.
+      - Implement this method to verify the connection is alive by sending a
+        lightweight query (e.g. SELECT 1) to the server.  Returns True if the
+        server responds, False otherwise.  Unlike connected(), this detects
+        stale or half-open TCP connections that were silently dropped.  When
+        a query is already in progress or the connection is inside a
+        transaction block, the probe is skipped and True is returned (the
+        connection is evidently alive).
 
     * _release()
       - Implement this method to release the connection object. This should not
@@ -190,7 +222,7 @@ class BaseConnection(metaclass=ABCMeta):
 
     @abstractmethod
     def execute_2darray(self, query, params=None,
-                        formatted_exception_msg=False):
+                        formatted_exception_msg=False, prepare=None):
         pass
 
     @abstractmethod
@@ -217,6 +249,10 @@ class BaseConnection(metaclass=ABCMeta):
 
     @abstractmethod
     def ping(self):
+        """
+        Check if the connection is actually alive by sending a lightweight
+        query to the server.  Returns True if alive, False otherwise.
+        """
         pass
 
     @abstractmethod

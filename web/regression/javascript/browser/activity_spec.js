@@ -11,6 +11,7 @@ import pgAdmin from 'sources/pgadmin';
 import {pgBrowser} from 'pgadmin.browser.activity';
 import { getEpoch } from 'sources/utils';
 import pgWindow from 'sources/window';
+import { copyToClipboard, getFromClipboard } from 'sources/clipboard';
 
 describe('For Activity', function(){
   beforeEach(function(){
@@ -146,6 +147,30 @@ describe('For Activity', function(){
       pgAdmin.override_user_inactivity_timeout = false;
       decorate_func();
       expect(pgBrowser.log_activity).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('logout_user', function(){
+    it('forgets anything copied in pgAdmin', async function(){
+      Object.defineProperty(navigator, 'clipboard', {
+        value: {writeText: jest.fn(()=>Promise.resolve())},
+        configurable: true,
+      });
+      localStorage.setItem('clipboard', 'legacy');
+      await copyToClipboard('copied before logout');
+      let utils = pgBrowser.utils;
+      pgBrowser.utils = undefined;
+      pgBrowser.logout_user();
+      pgBrowser.utils = utils;
+      expect(getFromClipboard()).toBeNull();
+      expect(localStorage.getItem('clipboard')).toBeNull();
+    });
+
+    it('is used for the inactivity logout', function(){
+      let spy = jest.spyOn(pgBrowser, 'logout_user').mockImplementation(()=>{/* no navigation */});
+      pgBrowser.logout_inactivity_user();
+      expect(spy).toHaveBeenCalled();
+      spy.mockRestore();
     });
   });
 

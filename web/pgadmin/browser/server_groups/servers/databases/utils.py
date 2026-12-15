@@ -9,6 +9,9 @@
 
 """Database helper utilities"""
 
+from pgadmin.browser.server_groups.servers.utils import \
+    parse_seclabels_from_db
+
 
 def parse_sec_labels_from_db(db_sec_labels):
     """
@@ -22,18 +25,9 @@ def parse_sec_labels_from_db(db_sec_labels):
             {'seclabels': [{'provider': 'provider_name', 'label':
             'label'},...]}
     """
-    sec_lbls = []
-
-    if db_sec_labels is not None:
-        for sec in db_sec_labels:
-            import re
-            sec = re.search(r'([^=]+)=(.*$)', sec)
-            sec_lbls.append({
-                'provider': sec.group(1),
-                'label': sec.group(2)
-            })
-
-    return {"seclabels": sec_lbls}
+    # Use the shared parser, which splits on the first "=" only, so a label
+    # containing "=" or a newline keeps its provider and its full text.
+    return {"seclabels": parse_seclabels_from_db(db_sec_labels or [])}
 
 
 def parse_variables_from_db(db_variables):
@@ -70,7 +64,9 @@ def parse_variables_from_db(db_variables):
         for row in db_variables:
             if 'setconfig' in row and row['setconfig'] is not None:
                 for d in row['setconfig']:
-                    var_name, var_value = d.split("=")
+                    # The value may contain equals in string, split on
+                    # first equals only
+                    var_name, var_value = d.split("=", 1)
                     var_dict = _check_var_type(var_value, var_name, row)
                     variables_lst.append(var_dict)
 

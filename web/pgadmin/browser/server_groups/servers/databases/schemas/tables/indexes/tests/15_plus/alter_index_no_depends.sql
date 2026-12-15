@@ -7,8 +7,8 @@ CREATE UNIQUE INDEX IF NOT EXISTS "Idx_$%{}[]()&*^!@""'`\/#"
     (id ASC NULLS LAST, name COLLATE pg_catalog."POSIX" text_pattern_ops ASC NULLS LAST)
     INCLUDE(name, id)
     NULLS NOT DISTINCT
-    WITH (fillfactor=10, deduplicate_items=False)
-    TABLESPACE pg_default
+    WITH (fillfactor='10', deduplicate_items='false')
+
     WHERE id < 100;
 
 ALTER INDEX public."Idx_$%{}[]()&*^!@""'`\/#"

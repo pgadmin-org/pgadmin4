@@ -10,6 +10,7 @@
 """Browser helper utilities"""
 
 from abc import abstractmethod
+import json
 
 import flask
 from flask import render_template, current_app
@@ -18,10 +19,11 @@ from flask_babel import gettext
 
 from config import PG_DEFAULT_DRIVER
 from pgadmin.utils.ajax import make_json_response, precondition_required,\
-    internal_server_error
+    internal_server_error, service_unavailable, bad_request
 from pgadmin.utils.exception import ConnectionLost, SSHTunnelConnectionLost,\
     CryptKeyMissing
 from pgadmin.utils.constants import DATABASE_LAST_SYSTEM_OID
+from pgadmin.user_login_check import pga_login_required
 
 
 def underscore_escape(text):
@@ -138,6 +140,51 @@ class PGChildModule():
         pass
 
 
+def coerce_object_ids(ids):
+    """Validate the object identifiers of a multi-delete request and return
+    them as a list of integers. Raise ValueError if any value is not one.
+
+    Object identifiers (OIDs and serial primary keys) are always
+    non-negative integers. The multi-delete routes read them from the
+    request body and interpolate them into SQL (WHERE oid = {{ id }}::oid),
+    so any other value would be an injection vector (CWE-89).
+
+    Note that this only *validates*. Many routes still use the raw value
+    from the request body, not the integers returned here. That is safe
+    because a value that passes is either an int or a string made up
+    entirely of ASCII digits, with no sign, spaces or anything else around
+    it, so the raw value and the returned integer are the same number.
+
+    Only a list (or tuple) of such values is accepted. A bare string, a
+    float such as 1.9, a boolean, None, a negative number, a string with
+    spaces around it or with a sign, and a non-numeric string are all
+    rejected. This is deliberately stricter than int(): int('1.9') and
+    int(True) would both succeed and hide a bad request, and iterating a
+    bare string like '123' would wrongly yield [1, 2, 3].
+
+    There is no upper limit. A very large number is still only digits, so
+    it cannot carry SQL, and the database answers it with an ordinary
+    error. Capping it here would also mean guessing the largest id of
+    every object type.
+    """
+    if not isinstance(ids, (list, tuple)):
+        raise ValueError(gettext(
+            'The object identifiers in the request are not valid.'))
+
+    result = []
+    for i in ids:
+        # bool is a subclass of int, but is never a valid identifier.
+        if isinstance(i, int) and not isinstance(i, bool) and i >= 0:
+            result.append(i)
+        elif isinstance(i, str) and i.isascii() and i.isdigit():
+            result.append(int(i))
+        else:
+            raise ValueError(gettext(
+                'One or more object identifiers in the request are not '
+                'valid.'))
+    return result
+
+
 class NodeView(View, metaclass=type(MethodView)):
     """
     A PostgreSQL Object has so many operaions/functions apart from CRUD
@@ -184,6 +231,14 @@ class NodeView(View, metaclass=type(MethodView)):
     In order to identify the TABLE object, we need server -> database -> schema
     information.
     """
+
+    # Applied to every route of every object type (about 1,000 routes).
+    # Without it a session that had passed only the password could use the
+    # whole object browser: connect to a server with its saved password, read
+    # and change objects, and clear the saved password. The decorators of a
+    # View class are applied to its view function by as_view().
+    decorators = [pga_login_required]
+
     operations = dict({
         'obj': [
             {'get': 'properties', 'delete': 'delete', 'put': 'update'},
@@ -271,6 +326,11 @@ class NodeView(View, metaclass=type(MethodView)):
                 str(self.__class__.__name__)
             )
 
+        if http_method == 'delete':
+            bad_ids = self._reject_invalid_delete_ids()
+            if bad_ids is not None:
+                return bad_ids
+
         has_args, has_id = self.check_args(**kwargs)
 
         assert (
@@ -308,6 +368,52 @@ class NodeView(View, metaclass=type(MethodView)):
 
         return method(*args, **kwargs)
 
+    @staticmethod
+    def _reject_invalid_delete_ids():
+        """Validate the 'ids' list of a delete request body once, for every
+        node view, before the route runs.
+
+        Every multi-object delete route reads identifiers from the request
+        body and interpolates them into SQL. Validating them at this single
+        chokepoint closes the SQL-injection vector (CWE-89) for all of them
+        at once, instead of route by route. The client always sends a JSON
+        object for a multi-delete, and no body at all for a single-object
+        delete (whose id comes from an <int:...> URL rule and is already
+        safe), so a request with no body is left untouched. Any body that
+        is present must be a JSON object: one that is not valid JSON, or is
+        JSON of another shape, is refused rather than passed on to a route
+        that would read it in its own way. Returns a bad_request response
+        to abort the request, or None to let it proceed.
+        """
+        req = flask.request
+
+        # Many routes read the body as request.form when it is form
+        # encoded, otherwise as JSON. The client only ever sends JSON for
+        # a multi-delete, and a form value is a bare string that the routes
+        # would iterate character by character, so refuse it outright.
+        if 'ids' in req.form:
+            return bad_request(errormsg=gettext(
+                'The object identifiers in the request are not valid.'))
+
+        if not req.data:
+            return None
+        try:
+            data = json.loads(req.data)
+        except (ValueError, TypeError):
+            return bad_request(errormsg=gettext(
+                'The request body is not valid.'))
+
+        if not isinstance(data, dict):
+            return bad_request(errormsg=gettext(
+                'The request body is not valid.'))
+
+        if 'ids' in data:
+            try:
+                coerce_object_ids(data['ids'])
+            except ValueError as e:
+                return bad_request(errormsg=str(e))
+        return None
+
     @classmethod
     def register_node_view(cls, blueprint):
         cls.blueprint = blueprint
@@ -342,6 +448,12 @@ class NodeView(View, metaclass=type(MethodView)):
     def children(self, *args, **kwargs):
         """Build a list of treeview nodes from the child nodes."""
         children = self.get_children_nodes(*args, **kwargs)
+
+        # get_children_nodes may return a Flask Response (e.g. an error
+        # response) instead of a list of nodes. In that case return it as-is
+        # rather than trying to iterate/sort it.
+        if isinstance(children, flask.Response):
+            return children
 
         # Return sorted nodes based on label
         return make_json_response(
@@ -393,6 +505,26 @@ class PGChildNodeView(NodeView):
     _GET_TABLE_FOR_PUBLICATION = 'get_tables.sql'
     _DATABASE_LAST_SYSTEM_OID = DATABASE_LAST_SYSTEM_OID
 
+    @staticmethod
+    def validate_object_ids(ids):
+        """Validate the object identifiers from a delete request and return
+        them as integers.
+
+        Object identifiers (OIDs and serial primary keys) are always
+        non-negative integers. The multi-delete routes read them from the
+        request body and interpolate them into SQL, so a value that is not
+        an integer would be an injection vector (CWE-89). Any such value is
+        rejected here by raising ValueError, which the caller turns into a
+        bad request. The single-object routes are already safe, as their
+        id comes from an <int:...> URL rule.
+
+        The check itself lives in the module-level coerce_object_ids,
+        which NodeView.dispatch_request also calls so that every delete
+        route is validated at one chokepoint. This method is kept as the
+        per-route entry point the node views already use.
+        """
+        return coerce_object_ids(ids)
+
     def get_children_nodes(self, manager, **kwargs):
         """
         Returns the list of children nodes for the current nodes.
@@ -433,10 +565,17 @@ class PGChildNodeView(NodeView):
 
         try:
             conn = manager.connection(did=did)
-            if not conn.connected():
+            # Use ping() instead of connected() to detect stale /
+            # half-open TCP connections that were silently dropped while
+            # pgAdmin was idle.  connected() only checks local state and
+            # would miss these, causing the subsequent SQL queries to
+            # hang indefinitely.
+            if not conn.ping():
                 status, msg = conn.connect()
                 if not status:
-                    return internal_server_error(errormsg=msg)
+                    return service_unavailable(
+                        msg, info="CONNECTION_LOST"
+                    )
         except (ConnectionLost, SSHTunnelConnectionLost, CryptKeyMissing):
             raise
         except Exception:
@@ -446,10 +585,18 @@ class PGChildNodeView(NodeView):
                 )
             )
 
+        children = self.get_children_nodes(manager, **kwargs)
+
+        # get_children_nodes may return a Flask Response (e.g. an error
+        # response) instead of a list of nodes. In that case return it as-is
+        # rather than trying to iterate/sort it.
+        if isinstance(children, flask.Response):
+            return children
+
         # Return sorted nodes based on label
         return make_json_response(
             data=sorted(
-                self.get_children_nodes(manager, **kwargs),
+                children,
                 key=lambda c: c['label']
             )
         )
@@ -478,9 +625,14 @@ class PGChildNodeView(NodeView):
         else:
             where_clause = where
 
+        # The rewrite-rule branch of the query matches pg_rewrite.ev_class
+        # against object_id, which is only meaningful when object_id is a
+        # relation OID. Callers that pass their own where clause (columns,
+        # types) give some other id, so skip that branch for them.
         query = render_template("/".join([sql_path, 'dependencies.sql']),
                                 where_clause=where_clause,
-                                object_id=object_id)
+                                object_id=object_id,
+                                rule_deps=where is None)
         # fetch the dependency for the selected object
         dependencies = self.__fetch_dependency(
             conn, query, show_system_objects, is_schema_diff)

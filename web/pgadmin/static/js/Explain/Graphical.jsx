@@ -94,7 +94,7 @@ PolyLine.propTypes = {
   arrowOpts: PropTypes.object,
 };
 
-function Multitext({currentXpos, currentYpos, label, maxWidth}) {
+export function Multitext({currentXpos, currentYpos, label, maxWidth}) {
   const theme = useTheme();
   const abc = 'abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ';
   let xmlns = 'http://www.w3.org/2000/svg';
@@ -123,7 +123,11 @@ function Multitext({currentXpos, currentYpos, label, maxWidth}) {
     wordBreakIndex = Math.round((maxWidth / letterWidth)) - 1;
   svgElem.remove();
 
-  let words = label?.split(' ') ?? '',
+  /*
+  * Skip the empty words produced by leading, trailing or consecutive
+  * spaces; they yield no lines below. SVG collapses whitespace anyway.
+  */
+  let words = label?.split(' ').filter(Boolean) ?? [],
     widthSoFar = 0,
     lines = [],
     currLine = '',

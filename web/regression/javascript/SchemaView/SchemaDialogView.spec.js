@@ -172,6 +172,65 @@ describe('SchemaView', ()=>{
         await user.type(ctrl.container.querySelectorAll('[name="field5"]')[1], 'rval51');
         expect(ctrl.container.querySelector('[data-test="notifier-message"]')).toHaveTextContent('Field5 in FieldColl must be unique.');
       });
+
+      it('does not virtualise a small grid, rendering rows in static flow', async ()=>{
+        await simulateValidData();
+
+        const dataRows = ctrl.container.querySelectorAll('[data-test="data-table-row"]');
+        expect(dataRows.length).toBe(2);
+
+        // Every row should be fully mounted and opted out of the
+        // virtualizer's absolute positioning, so a hidden dialog tab is a
+        // pure CSS toggle rather than something the virtualizer has to
+        // remeasure when the tab is shown again.
+        const pgrtRows = ctrl.container.querySelectorAll('.pgrt-row');
+        expect(pgrtRows.length).toBe(2);
+        pgrtRows.forEach((rowEl)=>{
+          expect(rowEl.classList.contains('pgrt-row--static')).toBe(true);
+          expect(rowEl.style.transform).toBe('');
+        });
+      });
+
+      it('virtualises a large grid, mounting only a window of rows', async ()=>{
+        // Clearing the default threshold would need several hundred rows,
+        // which is slow enough to time out on the Windows runners, so the
+        // threshold is pinned low instead and the scaling of the default
+        // is covered directly by getVirtualiseThreshold's own tests.
+        const manyRows = Array.from({length: 60}, (_, i)=>(
+          {field3: i, field4: 'field4val', field5: `field5val${i}`}
+        ));
+
+        await ctrlMount({
+          viewHelperProps: {mode: 'create', virtualiseThreshold: 25},
+          getInitData: ()=>Promise.resolve({fieldcoll: manyRows}),
+        });
+
+        const pgrtRows = ctrl.container.querySelectorAll('.pgrt-row');
+        expect(pgrtRows.length).toBeGreaterThan(0);
+        expect(pgrtRows.length).toBeLessThan(manyRows.length);
+        pgrtRows.forEach((rowEl)=>{
+          expect(rowEl.classList.contains('pgrt-row--static')).toBe(false);
+        });
+      });
+
+      it('does not virtualise a grid holding exactly the threshold', async ()=>{
+        // Virtualisation starts only above the threshold, so a grid of
+        // exactly that many rows must still render every row statically.
+        const rowsAtThreshold = Array.from({length: 5}, (_, i)=>(
+          {field3: i, field4: 'field4val', field5: `field5val${i}`}
+        ));
+
+        await ctrlMount({
+          viewHelperProps: {mode: 'create', virtualiseThreshold: 5},
+          getInitData: ()=>Promise.resolve({fieldcoll: rowsAtThreshold}),
+        });
+
+        const pgrtRows = ctrl.container.querySelectorAll('.pgrt-row');
+        expect(pgrtRows.length).toBe(rowsAtThreshold.length);
+        pgrtRows.forEach((rowEl)=>{
+          expect(rowEl.classList.contains('pgrt-row--static')).toBe(true);
+        });
+      });
     });
 
     describe('SQL tab', ()=>{
@@ -223,6 +282,46 @@ describe('SchemaView', ()=>{
           ]
         });
         expect(pgAdmin.Browser.notifier.alert).toHaveBeenCalledWith('Warning', 'some inform text');
+      });
+
+      it('onSave click waits for getWarningText before confirming', async ()=>{
+        const schema = getSchema();
+        schema.getWarningText = jest.fn(()=>Promise.resolve('server warning'));
+        ctrl.unmount();
+        await ctrlMount({schema: schema, getInitData: ()=>Promise.resolve({})});
+        await simulateValidData();
+        onSave.mockClear();
+        confirmSpy.mockClear();
+        await user.click(ctrl.container.querySelector('button[data-test="Save"]'));
+        expect(schema.getWarningText).toHaveBeenCalledWith(
+          expect.objectContaining({field1: 'val1'}));
+        expect(confirmSpy.mock.calls[0][1]).toBe('server warning');
+        expect(onSave).not.toHaveBeenCalled();
+        await act(async ()=>{
+          confirmSpy.mock.calls[0][2]();
+        });
+        expect(onSave).toHaveBeenCalled();
+      });
+
+      it('onSave click does nothing if the dialog closes before getWarningText resolves', async ()=>{
+        const schema = getSchema();
+        let resolveWarning;
+        schema.getWarningText = jest.fn(()=>new Promise((resolve)=>{
+          resolveWarning = resolve;
+        }));
+        ctrl.unmount();
+        await ctrlMount({schema: schema, getInitData: ()=>Promise.resolve({})});
+        await simulateValidData();
+        onSave.mockClear();
+        confirmSpy.mockClear();
+        await user.click(ctrl.container.querySelector('button[data-test="Save"]'));
+        expect(schema.getWarningText).toHaveBeenCalled();
+        ctrl.unmount();
+        await act(async ()=>{
+          resolveWarning('server warning');
+        });
+        expect(confirmSpy).not.toHaveBeenCalled();
+        expect(onSave).not.toHaveBeenCalled();
       });
 
       it('onHelp SQL', async ()=>{

@@ -34,7 +34,7 @@ import config
 #
 ##########################################################################
 
-SCHEMA_VERSION = 52
+SCHEMA_VERSION = 56
 
 ##########################################################################
 #
@@ -222,17 +222,20 @@ class User(db.Model, UserMixin):
 
     def is_locked(self, form_error=None):
         # Flask-Security's LoginForm.validate() calls this after password
-        # verification and treats the return value inverted: True means
-        # "not locked, proceed"; False means "locked, fail validation".
-        # The default UserMixin.is_locked unconditionally returns True,
-        # which is what allows the /login bypass on a locked account.
+        # verification and fails validation when it returns True, so True
+        # means "locked, refuse the login". Flask-Security-Too up to and
+        # including 5.8.1 had that test inverted (fixed upstream in 5.8.2 by
+        # pallets-eco/flask-security#1267), which is why requirements.txt
+        # floors the dependency at 5.8.2: on an older release the value
+        # below would be read backwards and every unlocked user would be
+        # refused a session.
         if self.locked:
             if form_error is not None:
                 form_error.append(gettext(
                     'Your account is locked. Please contact the '
                     'Administrator.'))
-            return False
-        return True
+            return True
+        return False
 
 
 class Setting(db.Model, UserScopedMixin):
@@ -251,6 +254,20 @@ class ServerGroup(db.Model, UserScopedMixin):
 
     name = db.Column(db.String(128), nullable=False)
     __table_args__ = (db.UniqueConstraint('user_id', 'name'),)
+
+    servers = db.relationship(
+        'Server',
+        back_populates='servergroup',
+        lazy='select',
+        cascade=CASCADE_STR
+    )
+
+    sharedservers = db.relationship(
+        'SharedServer',
+        back_populates='servergroup',
+        lazy='select',
+        cascade=CASCADE_STR
+    )
 
     @property
     def serialize(self):
@@ -276,6 +293,11 @@ class Server(db.Model, UserScopedMixin):
         db.ForeignKey('servergroup.id'),
         nullable=False
     )
+    servergroup = db.relationship(
+        'ServerGroup',
+        back_populates='servers',
+        lazy='joined'
+    )
     name = db.Column(db.String(128), nullable=False)
     host = db.Column(db.String(128), nullable=True)
     port = db.Column(
@@ -293,15 +315,11 @@ class Server(db.Model, UserScopedMixin):
     role = db.Column(db.String(64), nullable=True)
     comment = db.Column(db.String(1024), nullable=True)
     discovery_id = db.Column(db.String(128), nullable=True)
-    servers = db.relationship(
-        'ServerGroup',
-        backref=db.backref('server', cascade=CASCADE_STR),
-        lazy='joined'
-    )
     db_res = db.Column(db.Text(), nullable=True)
     db_res_type = db.Column(db.String(32), default='databases')
     passexec_cmd = db.Column(db.Text(), nullable=True)
     passexec_expiration = db.Column(db.Integer(), nullable=True)
+    passexec_name = db.Column(db.Text(), nullable=True)
     bgcolor = db.Column(db.String(10), nullable=True)
     fgcolor = db.Column(db.String(10), nullable=True)
     service = db.Column(db.Text(), nullable=True)
@@ -333,6 +351,9 @@ class Server(db.Model, UserScopedMixin):
     shared = db.Column(db.Boolean(), nullable=False)
     shared_username = db.Column(db.String(64), nullable=True)
     kerberos_conn = db.Column(db.Boolean(), nullable=False, default=0)
+    auth_method = db.Column(
+        db.String(32), nullable=False, default='password',
+        server_default='password')
     cloud_status = db.Column(db.Integer(), nullable=False, default=0)
     connection_params = db.Column(MutableDict.as_mutable(types.JSON))
     prepare_threshold = db.Column(db.Integer(), nullable=True)
@@ -530,6 +551,11 @@ class SharedServer(db.Model, UserScopedMixin):
         db.ForeignKey('servergroup.id'),
         nullable=False
     )
+    servergroup = db.relationship(
+        'ServerGroup',
+        back_populates='sharedservers',
+        lazy='joined'
+    )
     name = db.Column(db.String(128), nullable=False)
     host = db.Column(db.String(128), nullable=True)
     port = db.Column(
@@ -546,11 +572,6 @@ class SharedServer(db.Model, UserScopedMixin):
     role = db.Column(db.String(64), nullable=True)
     comment = db.Column(db.String(1024), nullable=True)
     discovery_id = db.Column(db.String(128), nullable=True)
-    servers = db.relationship(
-        'ServerGroup',
-        backref=db.backref('sharedserver', cascade=CASCADE_STR),
-        lazy='joined'
-    )
     bgcolor = db.Column(db.String(10), nullable=True)
     fgcolor = db.Column(db.String(10), nullable=True)
     service = db.Column(db.Text(), nullable=True)
@@ -584,9 +605,13 @@ class SharedServer(db.Model, UserScopedMixin):
     prepare_threshold = db.Column(db.Integer(), nullable=True)
     passexec_cmd = db.Column(db.Text(), nullable=True)
     passexec_expiration = db.Column(db.Integer(), nullable=True)
+    passexec_name = db.Column(db.Text(), nullable=True)
     kerberos_conn = db.Column(
         db.Boolean(), nullable=False, default=False
     )
+    auth_method = db.Column(
+        db.String(32), nullable=False, default='password',
+        server_default='password')
     tags = db.Column(types.JSON)
     post_connection_sql = db.Column(db.String(), nullable=True)
 

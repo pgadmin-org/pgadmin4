@@ -90,8 +90,8 @@ define('pgadmin.node.check_constraint', [
         },
       },
       canDrop: schemaChildTreeNode.isTreeItemOfChildOfSchema,
-      getSchema: function(){
-        return new CheckConstraintSchema();
+      getSchema: function(treeNodeInfo){
+        return new CheckConstraintSchema(treeNodeInfo);
       },
       // Below function will enable right click menu for creating check constraint.
       canCreate: function(itemData, item, data) {

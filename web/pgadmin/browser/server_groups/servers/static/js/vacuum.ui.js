@@ -34,6 +34,15 @@ export class VacuumTableSchema extends BaseUISchema {
             return {cell: 'numeric', controlProps: {decimals: 5}};
           case 'string':
             return {cell: 'text'};
+          case 'boolean':
+            return {
+              cell: 'select',
+              options: [
+                {label: gettext('true'), value: 'true'},
+                {label: gettext('false'), value: 'false'},
+              ],
+              controlProps: {allowClear: true},
+            };
           default:
             return {cell: ''};
           }

@@ -10,11 +10,14 @@
 # Azure implementation
 import config
 import secrets
-from pgadmin.misc.cloud.utils import _create_server, CloudProcessDesc
+from pgadmin.misc.cloud.utils import _create_server, CloudProcessDesc, \
+    write_session_through
 from pgadmin.misc.bgprocess.processes import BatchProcess
 from pgadmin import make_json_response
 from pgadmin.utils import PgAdminModule
+from pgadmin.utils.text_sanitize import sanitize_external_text
 from pgadmin.user_login_check import pga_login_required
+from pgadmin.utils.tls import ca_file_env
 import json
 from flask import session, current_app, request
 from flask_login import current_user
@@ -23,15 +26,6 @@ from pgacloud.utils.azure_cache import load_persistent_cache, \
     TokenCachePersistenceOptions
 import os
 
-
-from azure.mgmt.rdbms.postgresql_flexibleservers import \
-    PostgreSQLManagementClient
-from azure.identity import AzureCliCredential, DeviceCodeCredential,\
-    AuthenticationRecord
-from azure.mgmt.resource import ResourceManagementClient
-from azure.mgmt.subscription import SubscriptionClient
-from azure.mgmt.rdbms.postgresql_flexibleservers.models import \
-    NameAvailabilityRequest
 
 MODULE_NAME = 'azure'
 
@@ -78,6 +72,7 @@ def _save_azure_to_session(azure_obj):
     if 'azure' not in session:
         session['azure'] = {}
     session['azure']['state'] = azure_obj.to_state()
+    write_session_through()
 
 
 @blueprint.route('/verify_credentials/',
@@ -105,6 +100,9 @@ def verify_credentials():
     if cached_state is None or auth_type_changed or tenant_changed:
         # Drop any stale state — these creds don't match the cached ones.
         session['azure'].pop('state', None)
+        # Also drop the device code from any earlier attempt, so the wizard
+        # does not show it in place of the one for this attempt.
+        session['azure'].pop('azure_auth_code', None)
         azure = Azure(
             interactive_browser_credential=interactive_browser_credential,
             tenant_id=tenant_id,
@@ -116,7 +114,9 @@ def verify_credentials():
             session['azure']['azure_tenant_id'] = tenant_id
         if not status and 'double check your tenant name' in error:
             error = 'Authentication failed.Please double check tenant id.'
-    return make_json_response(success=status, errormsg=error)
+        write_session_through()
+    return make_json_response(
+        success=status, errormsg=sanitize_external_text(error))
 
 
 @blueprint.route('/get_azure_verification_codes/',
@@ -144,12 +144,12 @@ def check_cluster_name_availability():
         azure.check_cluster_name_availability(data['name'])
     if server_name_available:
         return make_json_response(success=server_name_available,
-                                  errormsg=error)
+                                  errormsg=sanitize_external_text(error))
     else:
         return make_json_response(
             status=410,
             success=0,
-            errormsg=error)
+            errormsg=sanitize_external_text(error))
 
 
 @blueprint.route('/subscriptions/',
@@ -263,6 +263,45 @@ def clear_session():
     return make_json_response(success=1)
 
 
+def _tls_transport():
+    """
+    Return an azure-core transport whose HTTPS connections honour
+    TLS_MIN_VERSION and TLS_GROUPS. The SDK's clients and device code
+    credential take it as their `transport` argument.
+    """
+    from azure.core.pipeline.transport import RequestsTransport
+    from pgadmin.utils.tls_requests import create_session
+    return RequestsTransport(session=create_session(), session_owner=False)
+
+
+def _azure_sdk():
+    """Defer heavy Azure SDK imports until required by user actions.
+    Repeat calls are cheap via sys.modules caching.
+    """
+    from types import SimpleNamespace
+    from azure.identity import (
+        AzureCliCredential, DeviceCodeCredential, AuthenticationRecord
+    )
+    from azure.mgmt.rdbms.postgresql_flexibleservers import (
+        PostgreSQLManagementClient
+    )
+    from azure.mgmt.rdbms.postgresql_flexibleservers.models import (
+        NameAvailabilityRequest
+    )
+    from azure.mgmt.resource import ResourceManagementClient
+    from azure.mgmt.subscription import SubscriptionClient
+
+    return SimpleNamespace(
+        AzureCliCredential=AzureCliCredential,
+        DeviceCodeCredential=DeviceCodeCredential,
+        AuthenticationRecord=AuthenticationRecord,
+        PostgreSQLManagementClient=PostgreSQLManagementClient,
+        ResourceManagementClient=ResourceManagementClient,
+        SubscriptionClient=SubscriptionClient,
+        NameAvailabilityRequest=NameAvailabilityRequest,
+    )
+
+
 class Azure:
     def __init__(self, interactive_browser_credential, tenant_id=None,
                  session_token=None, region='eastus'):
@@ -365,7 +404,8 @@ class Azure:
 
     def _azure_cli_auth(self):
         if self._cli_credentials is None:
-            self._cli_credentials = AzureCliCredential()
+            sdk = _azure_sdk()
+            self._cli_credentials = sdk.AzureCliCredential()
             self.list_subscriptions()
         return self._cli_credentials
 
@@ -376,13 +416,16 @@ class Azure:
                            'user_code': user_code,
                            'expires_at': expires_at}
         session['azure']['azure_auth_code'] = azure_auth_code
+        write_session_through()
 
     def _azure_interactive_auth(self):
+        sdk = _azure_sdk()
         if self.authentication_record_json is None:
-            _interactive_credential = DeviceCodeCredential(
+            _interactive_credential = sdk.DeviceCodeCredential(
                 tenant_id=self._tenant_id,
                 timeout=180,
                 prompt_callback=self._azure_interactive_auth_prompt_callback,
+                transport=_tls_transport(),
                 _cache=load_persistent_cache(TokenCachePersistenceOptions(
                     name=self.azure_cache_name, allow_unencrypted_storage=True)
                 )
@@ -390,12 +433,13 @@ class Azure:
             _auth_record = _interactive_credential.authenticate()
             self.authentication_record_json = _auth_record.serialize()
         else:
-            deserialized_auth_record = AuthenticationRecord.deserialize(
+            deserialized_auth_record = sdk.AuthenticationRecord.deserialize(
                 self.authentication_record_json)
-            _interactive_credential = DeviceCodeCredential(
+            _interactive_credential = sdk.DeviceCodeCredential(
                 tenant_id=self._tenant_id,
                 timeout=180,
                 prompt_callback=self._azure_interactive_auth_prompt_callback,
+                transport=_tls_transport(),
                 _cache=load_persistent_cache(TokenCachePersistenceOptions(
                     name=self.azure_cache_name, allow_unencrypted_storage=True)
                 ),
@@ -406,30 +450,46 @@ class Azure:
     def _get_azure_client(self, type):
         """ Create/cache/return an Azure client object """
         if type in self._clients:
-            return self._clients[type]
+            return self._clients[type], None
 
-        _, _credentials = self._get_azure_credentials()
+        status, _credentials = self._get_azure_credentials()
+        if not status:
+            return None, _credentials
+
+        try:
+            sdk = _azure_sdk()
+        except ImportError as e:
+            return None, str(e)
 
         if type == 'postgresql':
-            client = PostgreSQLManagementClient(_credentials,
-                                                self.subscription_id)
+            client = sdk.PostgreSQLManagementClient(
+                _credentials, self.subscription_id,
+                transport=_tls_transport())
         elif type == 'resource':
-            client = ResourceManagementClient(_credentials,
-                                              self.subscription_id)
+            client = sdk.ResourceManagementClient(
+                _credentials, self.subscription_id,
+                transport=_tls_transport())
         elif type == 'subscription':
-            client = SubscriptionClient(_credentials)
+            client = sdk.SubscriptionClient(
+                _credentials, transport=_tls_transport())
 
         self._clients[type] = client
-        return self._clients[type]
+        return self._clients[type], None
 
     def check_cluster_name_availability(self, cluster_name):
         """
         Checks whether given server name is available or not
         :param cluster_name
         """
-        postgresql_client = self._get_azure_client('postgresql')
+        try:
+            sdk = _azure_sdk()
+        except ImportError as e:
+            return False, str(e)
+        postgresql_client, error = self._get_azure_client('postgresql')
+        if postgresql_client is None:
+            return False, error
         res = postgresql_client.check_name_availability.execute(
-            NameAvailabilityRequest(
+            sdk.NameAvailabilityRequest(
                 name=cluster_name,
                 type='Microsoft.DBforPostgreSQL/flexibleServers'))
         res = res.__dict__
@@ -440,9 +500,12 @@ class Azure:
         List subscriptions
         :return:
         """
-        subscription_client = self._get_azure_client('subscription')
-        sub_list = subscription_client.subscriptions.list()
         subscriptions_list = []
+        subscription_client, error = self._get_azure_client('subscription')
+        if subscription_client is None:
+            current_app.logger.error(error)
+            return subscriptions_list
+        sub_list = subscription_client.subscriptions.list()
         for group in list(sub_list):
             subscriptions_list.append(
                 {'subscription_id': group.subscription_id,
@@ -456,9 +519,12 @@ class Azure:
         :return:
         """
         self.subscription_id = subscription_id
-        resource_client = self._get_azure_client('resource')
-        group_list = resource_client.resource_groups.list()
         resource_groups_list = []
+        resource_client, error = self._get_azure_client('resource')
+        if resource_client is None:
+            current_app.logger.error(error)
+            return resource_groups_list
+        group_list = resource_client.resource_groups.list()
         for group in list(group_list):
             resource_groups_list.append(
                 {'label': group.name,
@@ -473,10 +539,13 @@ class Azure:
         :return:
         """
         self.subscription_id = subscription_id
-        subscription_client = self._get_azure_client('subscription')
+        locations_list = []
+        subscription_client, error = self._get_azure_client('subscription')
+        if subscription_client is None:
+            current_app.logger.error(error)
+            return locations_list
         locations = subscription_client.subscriptions.list_locations(
             subscription_id=self.subscription_id)
-        locations_list = []
         for location in locations:
             locations_list.append(
                 {'label': location.display_name, 'value': location.name})
@@ -490,8 +559,10 @@ class Azure:
         else:
             self._available_capabilities_list = \
                 self._get_available_capabilities_list(region)
-            return self._available_capabilities_list[0][
-                'zone_redundant_ha_supported']
+            if self._available_capabilities_list:
+                return self._available_capabilities_list[0][
+                    'zone_redundant_ha_supported']
+            return False
 
     def list_azure_availability_zones(self, region):
         """
@@ -594,7 +665,10 @@ class Azure:
         :param region:
         :return: azure capabilities object
         """
-        postgresql_client = self._get_azure_client('postgresql')
+        postgresql_client, error = self._get_azure_client('postgresql')
+        if postgresql_client is None:
+            current_app.logger.error(error)
+            return []
         return postgresql_client.location_based_capabilities.execute(
             location_name=region)
 
@@ -785,6 +859,9 @@ def deploy_on_azure(data):
             env['AZURE_DATABASE_PASSWORD'] = data[
                 'db_details']['db_password']
 
+        # pgacloud's own HTTPS requests (such as the public IP lookup)
+        # verify against the same CA bundle as pgAdmin.
+        env.update(ca_file_env())
         p.set_env_variables(None, env=env)
         p.update_server_id(p.id, sid)
         p.start()
@@ -802,6 +879,7 @@ def deploy_on_azure(data):
         return False, None, str(e)
     finally:
         session['azure'].pop('state', None)
+        write_session_through()
 
 
 def clear_azure_session(pid=None):
@@ -812,6 +890,7 @@ def clear_azure_session(pid=None):
         cache_file_to_delete = session['azure_cache_files_list'][pid]
         delete_azure_cache(cache_file_to_delete)
         del session['azure_cache_files_list'][pid]
+        write_session_through()
 
     if 'azure' in session:
         if cache_file_to_delete is None and \
@@ -819,6 +898,7 @@ def clear_azure_session(pid=None):
             cache_file_to_delete = session['azure']['azure_cache_file_name']
             delete_azure_cache(cache_file_to_delete)
         session.pop('azure')
+        write_session_through()
 
 
 def delete_azure_cache(file_name):

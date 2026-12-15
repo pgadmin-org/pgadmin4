@@ -24,18 +24,20 @@ Click the *Tables* tab to continue.
 Tables tab for PostgreSQL version <= 14
 
 .. image:: images/publication_tables_14.png
-    :alt: Publication dialog definition tab
+    :alt: Publication dialog tables tab
     :align: center
 
 Tables tab for PostgreSQL version >= 15
 
 .. image:: images/publication_tables_15.png
-    :alt: Publication dialog definition tab
+    :alt: Publication dialog tables tab
     :align: center
 
 Use the *Tables* tab to set table properties for the publication:
 
 * Move the switch next to *All tables?* to *Yes* to replicate all the tables of the database, including tables created in the future.
+* With PostgreSQL 19 forward, use the *Except tables* field to list tables to leave out of an *All tables?* publication. Only the listed tables themselves are excluded, not their inheritance children; listing a partitioned table excludes all of its partitions. The list can be changed after the publication has been created.
+* With PostgreSQL 19 forward, move the switch next to *All sequences?* to *Yes* to replicate the data of all the sequences in the database, including sequences created in the future. It can be combined with *All tables?*, but not with *Tables* or *Tables In Schema*, and cannot be changed after the publication has been created.
 * Move the switch next to *Only table?* to *Yes* to replicate only the listed tables excluding all its descendant tables.
 * Specify a table or list of tables separated by a comma in *Tables* field to replicate all the listed table. With PostgreSQL 15 forward, specify a table or list of tables to replicate all the listed tables along with specific columns and/or WHERE clause to filter rows.
 * With PostgreSQL 15 forward, specify a schema or list of schemas separated by a comma in *Tables In Schema* field to replicate all the listed schemas. This field will be disabled if any columns are selected for tables.
@@ -49,6 +51,7 @@ Click the *Options* tab to continue.
 Use the *Options* tab to set option properties for the publication:
 
 * Use the *With* section to determine which DML operations will be published by the new publication to the subscribers. Move the switch next to *INSERT*, *UPDATE*, *DELETE*, or *TRUNCATE* to *No* if you do not want to replicate any of these DML operations from Publication to Subscription. By default, all the switches are set to *Yes* allowing all the DML operations.
+* With PostgreSQL 18 forward, use the *Publish generated columns* field to specify whether the generated columns present in the tables associated with the publication should be replicated. Select *None* (the default) to replicate no generated columns, or *Stored* to replicate stored generated columns.
 
 
 .. note:: A published table must have a “replica identity” configured in order to be able to replicate UPDATE and DELETE operations. You can change with ALTER TABLE statement. For more information on replica identity see `Logical Replication Publication <https://www.postgresql.org/docs/15/logical-replication-publication.html>`_.

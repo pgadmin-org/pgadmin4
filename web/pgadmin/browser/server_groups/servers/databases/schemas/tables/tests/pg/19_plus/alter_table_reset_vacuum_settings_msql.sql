@@ -1,0 +1,33 @@
+ALTER TABLE IF EXISTS public.table_vacuum_settings_18 RESET (
+    autovacuum_enabled,
+    autovacuum_analyze_scale_factor,
+    autovacuum_analyze_threshold,
+    autovacuum_freeze_max_age,
+    autovacuum_parallel_workers,
+    autovacuum_vacuum_cost_delay,
+    autovacuum_vacuum_cost_limit,
+    autovacuum_vacuum_insert_scale_factor,
+    autovacuum_vacuum_insert_threshold,
+    autovacuum_vacuum_max_threshold,
+    autovacuum_vacuum_scale_factor,
+    autovacuum_vacuum_threshold,
+    autovacuum_freeze_min_age,
+    autovacuum_freeze_table_age,
+    vacuum_max_eager_freeze_failure_rate,
+    vacuum_truncate
+);
+ALTER TABLE IF EXISTS public.table_vacuum_settings_18 RESET (
+    toast.autovacuum_enabled,
+    toast.autovacuum_freeze_max_age,
+    toast.autovacuum_vacuum_cost_delay,
+    toast.autovacuum_vacuum_cost_limit,
+    toast.autovacuum_vacuum_insert_scale_factor,
+    toast.autovacuum_vacuum_insert_threshold,
+    toast.autovacuum_vacuum_max_threshold,
+    toast.autovacuum_vacuum_scale_factor,
+    toast.autovacuum_vacuum_threshold,
+    toast.autovacuum_freeze_min_age,
+    toast.autovacuum_freeze_table_age,
+    toast.vacuum_max_eager_freeze_failure_rate,
+    toast.vacuum_truncate
+);

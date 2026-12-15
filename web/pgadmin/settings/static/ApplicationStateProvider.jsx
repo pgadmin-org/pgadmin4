@@ -31,7 +31,7 @@ export function ApplicationStateProvider({children}){
       'trans_id': transId,
       'tool_data': toolData
     };
-    getApiInstance({'Content-Encoding': 'gzip'}).post(
+    return getApiInstance({'Content-Encoding': 'gzip'}).post(
       url_for('settings.save_application_state'),
       JSON.stringify(data),
     ).catch((error)=>{console.error(error);});

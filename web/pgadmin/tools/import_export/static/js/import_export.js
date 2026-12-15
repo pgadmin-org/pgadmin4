@@ -90,13 +90,14 @@ define([
             return columnsList;
           }),
           isQueryExport: isQueryExport,
+          serverVersion: treeNodeInfo?.server?.version,
         }
       );
     },
 
     importExportCallBack: function(data) {
       if(data.errormsg) {
-        pgAdmin.Browser.notifier.alert(
+        pgAdmin.Browser.notifier.alertText(
           gettext('Error'),
           gettext(data.errormsg)
         );
@@ -161,7 +162,7 @@ define([
       })
         .then((res)=>{
           if (!res.data.success) {
-            pgAdmin.Browser.notifier.alert(
+            pgAdmin.Browser.notifier.alertText(
               gettext('Utility not found'),
               res.data.errormsg
             );

@@ -10,7 +10,7 @@ import _ from 'lodash';
 import { styled } from '@mui/material/styles';
 import React, { useContext, useEffect, useRef, useState }  from 'react';
 import QueryToolDataGrid, { GRID_ROW_SELECT_KEY } from '../QueryToolDataGrid';
-import {CONNECTION_STATUS, PANELS, QUERY_TOOL_EVENTS, MODAL_DIALOGS} from '../QueryToolConstants';
+import {CONNECTION_STATUS, PANELS, QUERY_TOOL_EVENTS, MODAL_DIALOGS, DEFAULT_RESULT_DOWNLOAD_FORMAT} from '../QueryToolConstants';
 import url_for from 'sources/url_for';
 import getApiInstance, { parseApiError } from '../../../../../../static/js/api_instance';
 import { QueryToolContext, QueryToolEventsContext } from '../QueryToolComponent';
@@ -32,6 +32,7 @@ import { usePgAdmin } from '../../../../../../static/js/PgAdminProvider';
 import pgAdmin from 'sources/pgadmin';
 import { connectServer, connectServerModal } from '../connectServer';
 import { useLatestFunc } from '../../../../../../static/js/custom_hooks';
+import { getClipboardExtra } from '../../../../../../static/js/clipboard';
 
 const StyledBox = styled('div')(({theme}) => ({
   display: 'flex',
@@ -52,6 +53,8 @@ export class ResultSetUtils {
     this.hasQueryCommitted = false;
     this.queryToolCtx = queryToolCtx;
     this.setLoaderText = null;
+    /* Counts executions, so a fetch can tell whether its result was replaced */
+    this.executionCount = 0;
   }
 
   static generateURLReconnectionFlag(baseUrl, transId, shouldReconnect) {
@@ -195,6 +198,7 @@ export class ResultSetUtils {
   async startExecution(query, explainObject, macroSQL, onIncorrectSQL, flags={
     isQueryTool: true, external: false, reconnect: false, executeCursor: false, refreshData: false,
   }) {
+    this.executionCount++;
     let startTime = new Date();
     this.eventBus.fireEvent(QUERY_TOOL_EVENTS.SET_MESSAGE, '');
     this.eventBus.fireEvent(QUERY_TOOL_EVENTS.TASK_START,
@@ -253,10 +257,20 @@ export class ResultSetUtils {
         }
       }
     } catch(e) {
+      /* After reconnecting, re-initialise the transaction and re-run the
+       * query. REINIT_QT_CONNECTION is handled by initializeQueryTool(password,
+       * explainObject, macroSQL, executeCursor, executeServerCursor, reexecute):
+       * executeServerCursor only resets the status bar's server cursor text
+       * (queryFinished sets it again if the re-run uses one), so it is false,
+       * and reexecute must be true or the Query Tool does not re-run. #10603
+       * The re-run rebuilds the query from the editor (or from macroSQL), so
+       * an external query without a macro, such as the toolbar's COMMIT or
+       * ROLLBACK, is not re-run: the editor's contents would run instead. */
+      const reexecute = !(flags.external && _.isEmpty(macroSQL));
       if(e?.response?.status == 428){
         connectServerModal(this.queryToolCtx.modal, e.response?.data?.result, async (passwordData)=>{
           await connectServer(this.api, this.queryToolCtx.modal, this.queryToolCtx.params.sid, this.queryToolCtx.params.user, passwordData, async ()=>{
-            await this.eventBus.fireEvent(QUERY_TOOL_EVENTS.REINIT_QT_CONNECTION, '', explainObject, macroSQL, flags.executeCursor, true);
+            await this.eventBus.fireEvent(QUERY_TOOL_EVENTS.REINIT_QT_CONNECTION, '', explainObject, macroSQL, flags.executeCursor, false, reexecute);
           });
         }, ()=>{
           /*This is intentional (SonarQube)*/
@@ -265,7 +279,7 @@ export class ResultSetUtils {
         let pgBrowser = window.pgAdmin.Browser;
         pgBrowser.set_master_password('', async (passwordData)=>{
           await connectServer(this.api, this.queryToolCtx.modal, this.queryToolCtx.params.sid, this.queryToolCtx.params.user, passwordData, async ()=>{
-            await this.eventBus.fireEvent(QUERY_TOOL_EVENTS.REINIT_QT_CONNECTION, '', explainObject, macroSQL, flags.executeCursor, true);
+            await this.eventBus.fireEvent(QUERY_TOOL_EVENTS.REINIT_QT_CONNECTION, '', explainObject, macroSQL, flags.executeCursor, false, reexecute);
           });
         }, ()=> {
           /*This is intentional (SonarQube)*/
@@ -390,13 +404,23 @@ export class ResultSetUtils {
     }
   }
 
-  getWindowRows(fromRownum, toRownum) {
+  async getWindowRows(fromRownum, toRownum) {
     let url = url_for('sqleditor.fetch_window', {
       'trans_id': this.transId,
       'from_rownum': fromRownum,
       'to_rownum': toRownum,
     });
-    return this.api.get(url);
+    const executionCount = this.executionCount;
+    const res = await this.api.get(url);
+    /* Another query ran whilst fetching, so these rows are no longer shown */
+    if(executionCount != this.executionCount) {
+      return null;
+    }
+    /* A failed fetch still returns HTTP 200, with the error in the result */
+    if(res.data?.data?.status != 'Success') {
+      throw new Error(res.data?.data?.result || gettext('Failed to fetch rows.'));
+    }
+    return res;
   }
 
   stopExecution() {
@@ -476,7 +500,8 @@ export class ResultSetUtils {
       });
   }
 
-  async saveResultsToFile(fileName, onProgress) {
+  async saveResultsToFile(fileName, onProgress, dataFormat=DEFAULT_RESULT_DOWNLOAD_FORMAT) {
+    const mimeTypes = {csv: 'text/csv', json: 'application/json', xml: 'application/xml'};
     try {
       await DownloadUtils.downloadFileStream({
         url: url_for('sqleditor.query_tool_download', {
@@ -484,8 +509,8 @@ export class ResultSetUtils {
         }),
         options: {
           method: 'POST',
-          body: JSON.stringify({filename: fileName, query_commited: this.hasQueryCommitted})
-        }}, fileName, 'text/csv', onProgress);
+          body: JSON.stringify({filename: fileName, query_commited: this.hasQueryCommitted, format: dataFormat})
+        }}, fileName, mimeTypes[dataFormat] ?? 'text/csv', onProgress);
       this.eventBus.fireEvent(QUERY_TOOL_EVENTS.TRIGGER_SAVE_RESULTS_END);
     } catch (error) {
       this.eventBus.fireEvent(QUERY_TOOL_EVENTS.TRIGGER_SAVE_RESULTS_END);
@@ -561,10 +586,15 @@ export class ResultSetUtils {
       cellType = 'oid';
       break;
     case 'json':
-    case 'json[]':
     case 'jsonb':
-    case 'jsonb[]':
       cellType = 'Json';
+      break;
+    case 'json[]':
+    case 'jsonb[]':
+      // These arrive as PostgreSQL array literals such as {"{\"a\": 1}"},
+      // which are not valid JSON, so edit them as text like every other
+      // array type rather than in the JSON editor (#9094).
+      cellType = 'string';
       break;
     case 'smallint':
     case 'smallint[]':
@@ -625,7 +655,8 @@ export class ResultSetUtils {
       'column_type_internal': columnTypeInternal,
       'pos': c.pos,
       'cell': cellType,
-      'can_edit': (c.name == 'oid') ? false : isEditable,
+      // Generated columns are computed by the server and can't be written.
+      'can_edit': (c.name == 'oid' || c.is_generated) ? false : isEditable,
       'not_null': c.not_null,
       'has_default_val': c.has_default_val,
       'is_array': arrayBracketIdx > -1 && arrayBracketIdx + 2 == columnTypeInternal.length,
@@ -696,8 +727,9 @@ export class ResultSetUtils {
     let copiedRowsObjects = [];
     if(fromClipboard) {
       try {
-        /* If the raw row objects are available, use to them identify null values */
-        copiedRowsObjects = JSON.parse(localStorage.getItem('copied-rows'));
+        /* If the raw row objects are available, use to them identify null values.
+         * There are none before the first copy or after a Markdown copy. */
+        copiedRowsObjects = JSON.parse(getClipboardExtra()?.rows ?? '[]');
       } catch {/* Suppress the error */}
     }
     for(const [recIdx, rec] of result?.entries()??[]) {
@@ -764,6 +796,10 @@ export class ResultSetUtils {
       };
       data.primary_keys = (_.isEmpty(data.primary_keys) && data.has_oids) ? data.oids : data.primary_keys;
       data.can_edit = !_.isEmpty(data.primary_keys);
+      /* View Data on a view reports can_insert false: rows can be edited
+       and deleted through it, but not added. The Query Tool doesn't send
+       the flag, so it follows can_edit. */
+      data.can_insert = data.can_edit && data.can_insert !== false;
       let procColumns = this.processColumns(data);
       onResultsAvailable(data, procColumns, this.processRows(result, procColumns));
       this.setStartData(null);
@@ -1044,7 +1080,7 @@ export function ResultSet() {
         eventBus.fireEvent(QUERY_TOOL_EVENTS.SET_CONNECTION_STATUS, CONNECTION_STATUS.TRANSACTION_STATUS_IDLE);
         eventBus.fireEvent(QUERY_TOOL_EVENTS.EXECUTION_END);
       } catch(e) {
-        pgAdmin.Browser.notifier.error(parseApiError(e));
+        pgAdmin.Browser.notifier.errorText(parseApiError(e));
       }
     });
 
@@ -1052,8 +1088,9 @@ export function ResultSet() {
       setLoaderText(null);
     });
 
-    eventBus.registerListener(QUERY_TOOL_EVENTS.TRIGGER_SAVE_RESULTS, async ()=>{
-      let extension = queryToolCtx.preferences?.sqleditor?.csv_field_separator === ',' ? '.csv': '.txt';
+    eventBus.registerListener(QUERY_TOOL_EVENTS.TRIGGER_SAVE_RESULTS, async (dataFormat=DEFAULT_RESULT_DOWNLOAD_FORMAT)=>{
+      const csvExtension = queryToolCtx.preferences?.sqleditor?.csv_field_separator === ',' ? '.csv': '.txt';
+      let extension = {csv: csvExtension, json: '.json', xml: '.xml'}[dataFormat] ?? csvExtension;
       let fileName = 'data-' + new Date().getTime() + extension;
       if(!queryToolCtx.params.is_query_tool) {
         fileName = queryToolCtx.params.node_name + extension;
@@ -1061,7 +1098,7 @@ export function ResultSet() {
       setLoaderText(gettext('Downloading results...'));
       await rsu.current.saveResultsToFile(fileName, (p)=>{
         setLoaderText(gettext('Downloading results(%s)...', p));
-      });
+      }, dataFormat);
       setLoaderText('');
     });
 
@@ -1150,11 +1187,18 @@ export function ResultSet() {
 
   const fetchWindow = async (fromRownum, toRownum, callback)=>{
     let res = [];
+    let newRows;
+    let stale = false;
     setLoaderText(gettext('Fetching rows...'));
     try {
       res = await rsu.current.getWindowRows(fromRownum, toRownum);
+      if(!res) {
+        /* A newer result owns the grid and its loader, so leave both alone */
+        stale = true;
+        return;
+      }
       resetSelectionAndChanges();
-      const newRows = rsu.current.processRows(res.data.data.result, columns);
+      newRows = rsu.current.processRows(res.data.data.result, columns);
       setRows([...newRows]);
       setQueryData((prev)=>({
         ...prev,
@@ -1172,9 +1216,11 @@ export function ResultSet() {
         }
       );
     } finally {
-      setLoaderText('');
+      if(!stale) {
+        setLoaderText('');
+      }
     }
-    callback?.();
+    callback?.(newRows);
   };
 
   useEffect(()=>{
@@ -1236,7 +1282,7 @@ export function ResultSet() {
           eventBus.fireEvent(QUERY_TOOL_EVENTS.WARN_SAVE_TEXT_CLOSE);
         }}
       />
-    ), {id: modalId});
+    ), {id: modalId, onClose: ()=>queryToolCtx.keepTabInCloseBatch()});
   };
   useEffect(()=>{
     let isDirty = _.size(dataChangeStore.updated) || _.size(dataChangeStore.added) || _.size(dataChangeStore.deleted);
@@ -1257,8 +1303,17 @@ export function ResultSet() {
     try {
       /* Convert the added info to actual rows */
       let added = {...dataChangeStore.added};
+      /* Strip read-only columns (expression/alias columns in Query Tool)
+       * from the new-row payload so the backend doesn't try to INSERT
+       * them into the base table. Issue #9939. */
+      let nonEditableKeys = new Set(
+        columns.filter((c)=>c.can_edit === false).map((c)=>c.key)
+      );
       Object.keys(added).forEach((clientPK)=>{
-        added[clientPK].data = _.find(rows, (r)=>rowKeyGetter(r)==clientPK);
+        let rowData = _.find(rows, (r)=>rowKeyGetter(r)==clientPK);
+        added[clientPK].data = _.omitBy(
+          rowData, (_v, k)=>nonEditableKeys.has(k)
+        );
       });
       let {data: respData} = await rsu.current.saveData({
         updated: dataChangeStore.updated,
@@ -1288,7 +1343,7 @@ export function ResultSet() {
       if(!respData.data.status) {
         pageDataOutOfSync.current = false;
         eventBus.fireEvent(QUERY_TOOL_EVENTS.SET_MESSAGE, respData.data.result);
-        pgAdmin.Browser.notifier.error(respData.data.result, 20000);
+        pgAdmin.Browser.notifier.errorText(respData.data.result, 20000);
         // If the transaction is not idle, notify the user that previous queries are not rolled back,
         // only the failed save queries.
         if (respData.data.transaction_status != CONNECTION_STATUS.TRANSACTION_STATUS_IDLE) {
@@ -1300,13 +1355,19 @@ export function ResultSet() {
       }
 
       pageDataOutOfSync.current = true;
-      if(_.size(dataChangeStore.added)) {
-        // Update the rows in a grid after addition
+      // Update the rows in a grid after addition/update.
+      // row_added holds the refetched row for an INSERT, and for an UPDATE
+      // the recalculated values of any generated columns (it is null for
+      // an UPDATE of a table without generated columns).
+      if(_.size(dataChangeStore.added) || _.size(dataChangeStore.updated)) {
         respData.data.query_results.forEach((qr)=>{
           if(!_.isNull(qr.row_added)) {
             let rowClientPK = Object.keys(qr.row_added)[0];
             setRows((prevRows)=>{
               let rowIdx = prevRows.findIndex((r)=>rowKeyGetter(r)==rowClientPK);
+              if(rowIdx < 0) {
+                return prevRows;
+              }
               return [
                 ...prevRows.slice(0, rowIdx),
                 {
@@ -1361,15 +1422,36 @@ export function ResultSet() {
     return [startColumnIdx, endColumnIdx, startRowIdx, endRowIdx];
   };
 
-  const copyDataFunc = (withHeaders=false)=>{
+  const copyDataFunc = (withHeaders=false, format='text')=>{
     const queryToolPref = queryToolCtx.preferences.sqleditor;
     let copyData = new CopyData({
       quoting: queryToolPref.results_grid_quoting,
       quote_char: queryToolPref.results_grid_quote_char,
       field_separator: queryToolPref.results_grid_field_separator,
+      quote_single_cell: queryToolPref.results_grid_quote_single_cell,
     });
+    const copyRowsAs = (copyRows, copyCols)=>{
+      if(format == 'markdown') {
+        copyData.copyRowsToMarkdown(copyRows, copyCols);
+      } else {
+        copyData.copyRowsToCsv(copyRows, copyCols, withHeaders);
+      }
+    };
     let copyRows=[], copyCols=[];
-    if(selectedRows.size > 0) {
+    if(allRowsSelect == 'ALL' && !queryToolCtx.server_cursor) {
+      /*
+       * Only the current page is loaded, so load every row into the grid, as
+       * editing the page range would, then select and copy them all.
+       */
+      eventBus.fireEvent(QUERY_TOOL_EVENTS.FETCH_WINDOW, 1, queryData?.rows_affected, (allRows)=>{
+        if(!allRows?.length) {
+          return;
+        }
+        setSelectedRows(new Set(allRows.map(rowKeyGetter)));
+        copyRowsAs(allRows, columns);
+      });
+      return;
+    } else if(selectedRows.size > 0) {
       copyCols = columns;
       copyRows = rows.filter((r)=>selectedRows.has(r[rsu.current.clientPK]));
     } else if(selectedColumns.size > 0) {
@@ -1389,7 +1471,7 @@ export function ResultSet() {
       copyRows = [{[selectedCell.current[1].key]: selectedCell.current[0][selectedCell.current[1].key]}];
     }
     if(copyRows.length > 0 && copyCols.length >0) {
-      copyData.copyRowsToCsv(copyRows, copyCols, withHeaders);
+      copyRowsAs(copyRows, copyCols);
     }
   };
 
@@ -1448,7 +1530,7 @@ export function ResultSet() {
     return ()=>{
       eventBus.deregisterListener(QUERY_TOOL_EVENTS.COPY_DATA, copyDataFunc);
     };
-  }, [selectedRows, selectedColumns, columns, rows]);
+  }, [selectedRows, selectedColumns, columns, rows, allRowsSelect, queryData, queryToolCtx]);
 
   useEffect(()=>{
     eventBus.registerListener(QUERY_TOOL_EVENTS.TRIGGER_DELETE_ROWS, triggerDeleteRows);
@@ -1459,6 +1541,9 @@ export function ResultSet() {
 
   useEffect(()=>{
     const triggerAddRows = (_rows, options)=>{
+      if(!queryData?.can_insert) {
+        return;
+      }
       let insPosn = 0;
       if(selectedRows.size > 0) {
         let selectedRowsSorted = Array.from(selectedRows);
@@ -1494,7 +1579,7 @@ export function ResultSet() {
     };
     eventBus.registerListener(QUERY_TOOL_EVENTS.TRIGGER_ADD_ROWS, triggerAddRows);
     return ()=>eventBus.deregisterListener(QUERY_TOOL_EVENTS.TRIGGER_ADD_ROWS, triggerAddRows);
-  }, [columns, selectedRows.size]);
+  }, [columns, selectedRows.size, queryData?.can_insert]);
 
   const gvColumnsSignature = React.useMemo(() => columns.map(c => c.key).join(','), [columns]);
 
@@ -1677,7 +1762,7 @@ export function ResultSet() {
       }
       {queryData && <>
         <ResultSetToolbar containerRef={containerRef} query={dataOutputQuery}
-          canEdit={queryData.can_edit} totalRowCount={queryData?.rows_affected}
+          canEdit={queryData.can_edit} canInsert={queryData.can_insert} totalRowCount={queryData?.rows_affected}
           pagination={queryData?.pagination ?? {}} allRowsSelect={allRowsSelect}
         />
         <Box
@@ -1707,6 +1792,7 @@ export function ResultSet() {
             onSelectedCellChange={setSelectedCell}
             onSelectedRangeChange={setSelectedRange}
             stripedRows={queryToolCtx.preferences?.sqleditor?.striped_rows}
+            fontScale={queryToolCtx.preferences?.sqleditor?.results_grid_font_size}
           />
         </Box>
       </>}

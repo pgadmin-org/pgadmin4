@@ -17,7 +17,7 @@ from flask_babel import gettext
 from pgadmin.browser.collection import CollectionNodeModule
 from pgadmin.browser.utils import PGChildNodeView
 from pgadmin.utils.ajax import make_json_response, internal_server_error, \
-    make_response as ajax_response, gone
+    make_response as ajax_response, gone, bad_request
 from pgadmin.utils.driver import get_driver
 from config import PG_DEFAULT_DRIVER
 from pgadmin.tools.schema_diff.node_registry import SchemaDiffRegistry
@@ -556,7 +556,12 @@ class EventTriggerView(PGChildNodeView, SchemaDiffObjectCompare):
         cascade, data = self.get_delete_data(self.cmd, etid, request)
 
         try:
-            for etid in data['ids']:
+            try:
+                ids = self.validate_object_ids(data['ids'])
+            except ValueError as e:
+                return bad_request(errormsg=str(e))
+
+            for etid in ids:
                 sql = render_template(
                     "/".join([self.template_path, self._DELETE_SQL]),
                     etid=etid
@@ -673,7 +678,7 @@ class EventTriggerView(PGChildNodeView, SchemaDiffObjectCompare):
                     data[arg] = old_data[arg]
             sql = render_template(
                 "/".join([self.template_path, self._UPDATE_SQL]),
-                data=data, o_data=old_data
+                data=data, o_data=old_data, conn=self.conn
             )
         else:
             sql = self._get_create_with_grant_sql(data)

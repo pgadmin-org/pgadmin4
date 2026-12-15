@@ -69,8 +69,12 @@ define('pgadmin.browser.utils',
   /* Minimum password length */
   pgAdmin['password_length_min'] = '{{password_length_min}}';
 
-  /* Enable server password exec command */
-  pgAdmin['enable_server_passexec_cmd'] = '{{enable_server_passexec_cmd}}';
+  /* Named server-mode password exec commands */
+  pgAdmin['server_passexec_commands'] = {{ server_passexec_commands|tojson }};
+
+  // Whether the server authentication method entra may be offered: server
+  // mode, and the login provider has On-Behalf-Of enabled.
+  pgAdmin['entra_obo_available'] = {{ entra_obo_available|tojson }};
 
   /* LLM/AI features enabled */
   pgAdmin['llm_enabled'] = '{{llm_enabled}}' == 'True';
@@ -90,6 +94,7 @@ define('pgadmin.browser.utils',
     pg_help_path: '{{ pg_help_path }}',
     app_name: '{{ app_name }}',
     app_version_int: '{{ app_version_int}}',
+    help_available: '{{ help_available }}' == 'True',
     pg_libpq_version: {{pg_libpq_version|e}},
     support_ssh_tunnel: '{{ support_ssh_tunnel }}' == 'True',
     logout_url: '{{logout_url}}',
@@ -117,11 +122,11 @@ define('pgadmin.browser.utils',
     userMenuInfo: {
       username: '{{username}}',
       auth_source: '{{auth_source}}',
-      gravatar: {% if config.SHOW_GRAVATAR_IMAGE %}'{{ username | gravatar }}'{% else %}''{% endif %},
+      gravatar: {% if config.SHOW_GRAVATAR_IMAGE %}'{{ gravatar_identifier | gravatar }}'{% else %}''{% endif %},
       menus: [
         {% if auth_only_internal %}
         {
-          label: '{{ _('Change Password') }}',
+          label: '{{ _('Change pgAdmin Password') }}',
           type: 'normal',
           callback: ()=>{
             pgAdmin.UserManagement.change_password(
@@ -163,7 +168,7 @@ define('pgadmin.browser.utils',
           label: '{{ _('Logout') }}',
           type: 'normal',
           callback: ()=>{
-            window.location="{{ logout_url }}";
+            pgBrowser.logout_user();
           }
         },
       ],

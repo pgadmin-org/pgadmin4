@@ -14,7 +14,6 @@ import SecLabelSchema from '../../../../../static/js/sec_label.ui';
 import { isEmptyString } from 'sources/validators';
 import { getPrivilegesForTableAndLikeObjects } from '../../../tables/static/js/table.ui';
 
-
 export default class ViewSchema extends BaseUISchema {
   constructor(getPrivilegeRoleSchema, nodeInfo, fieldOptions={}, initValues={}) {
     super({
@@ -24,7 +23,6 @@ export default class ViewSchema extends BaseUISchema {
     });
     this.getPrivilegeRoleSchema = getPrivilegeRoleSchema;
     this.nodeInfo = nodeInfo;
-    this.warningText = null;
     this.fieldOptions = {
       role: [],
       schema: [],
@@ -121,9 +119,37 @@ export default class ViewSchema extends BaseUISchema {
     ];
   }
 
+  /*
+   * Called by the dialog when Save is clicked, with the changes that will be
+   * saved. Whether a new definition can be applied with CREATE OR REPLACE
+   * VIEW, or the view has to be dropped and created again, depends on the
+   * columns the new query returns, so the server decides; this asks it
+   * through the msql endpoint and warns if the view will be dropped. If the
+   * server cannot be asked, the warning is shown anyway.
+   */
+  getWarningText(changes) {
+    if (
+      this.nodeInfo?.server?.server_type != 'pg' ||
+      // No need to check this when creating a view
+      _.isUndefined(this.origData?.oid) ||
+      _.isUndefined(changes.definition) ||
+      changes.definition === this.origData.definition
+    ) {
+      return null;
+    }
+
+    const warning = gettext(
+      'Changing the columns in a view requires dropping and re-creating the view. This may fail if other objects are dependent upon this view, or may cause procedural functions to fail if they are not modified to take account of the changes.'
+    ) + '<br><br><b>' + gettext('Do you wish to continue?') + '</b>';
+
+    return Promise.resolve()
+      .then(() => this.fieldOptions.willDropView(changes))
+      .then((willDrop) => (willDrop ? warning : null))
+      .catch(() => warning);
+  }
+
   validate(state, setError) {
     let errmsg = null;
-    let obj = this;
     if (isEmptyString(state.service)) {
 
       /* view definition validation*/
@@ -133,44 +159,6 @@ export default class ViewSchema extends BaseUISchema {
         return true;
       } else {
         setError('definition', null);
-      }
-
-      if (state.definition) {
-        if (!(
-          obj.nodeInfo.server.server_type == 'pg' &&
-          // No need to check this when creating a view
-          !_.isUndefined(obj.sessData.oid)
-        ) || (
-          state.definition === obj.origData.definition
-        )) {
-          obj.warningText = null;
-          return false;
-        }
-
-        let old_def = obj.origData.definition?.replace(
-            /\s/gi, ''
-          ).split('FROM'),
-          new_def = [];
-
-        if (!_.isUndefined(state.definition)) {
-          new_def = state.definition.replace(
-            /\s/gi, ''
-          ).split('FROM');
-        }
-
-        if ((old_def.length != new_def.length) || (
-          old_def.length > 1 && (
-            old_def[0] != new_def[0]
-          )
-        )) {
-          obj.warningText = gettext(
-            'Changing the columns in a view requires dropping and re-creating the view. This may fail if other objects are dependent upon this view, or may cause procedural functions to fail if they are not modified to take account of the changes.'
-          ) + '<br><br><b>' + gettext('Do you wish to continue?') +
-          '</b>';
-        } else {
-          obj.warningText = null;
-        }
-        return false;
       }
 
     } else {

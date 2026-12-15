@@ -15,6 +15,7 @@ from regression import parent_node_dict
 from pgadmin.utils import server_utils, does_utility_exist
 from pgadmin.browser.server_groups.servers.databases.tests import utils as \
     database_utils
+from psycopg.conninfo import conninfo_to_dict
 from unittest.mock import patch, MagicMock
 from config import PG_DEFAULT_DRIVER
 
@@ -1301,6 +1302,240 @@ class BackupCreateJobTest(BaseTestGenerator):
              expected_cmd_opts=['--globals-only'],
              not_expected_cmd_opts=[],
              expected_exit_code=[0, None]
+         )),
+        ('When backup an object the database is passed as a quoted '
+         'connection string via --dbname',
+         dict(
+             class_params=dict(
+                 sid=1,
+                 name='test_backup_server',
+                 port=5444,
+                 host='localhost',
+                 database='postgres',
+                 bfile='test_backup',
+                 username='postgres'
+             ),
+             params=dict(
+                 file='test_backup_file',
+                 format='plain',
+                 verbose=True,
+                 schemas=[],
+                 tables=[],
+                 database='targetdb'
+             ),
+             url=BACKUP_OBJECT_URL,
+             expected_cmd_opts=[],
+             # The bare name must never be an argument of its own.
+             not_expected_cmd_opts=['targetdb'],
+             expected_dbname="dbname=targetdb",
+             expected_exit_code=[0, None]
+         )),
+        ('When backup an object a connection-string value in the database '
+         'field is quoted as a literal database name',
+         dict(
+             class_params=dict(
+                 sid=1,
+                 name='test_backup_server',
+                 port=5444,
+                 host='localhost',
+                 database='postgres',
+                 bfile='test_backup',
+                 username='postgres'
+             ),
+             params=dict(
+                 file='test_backup_file',
+                 format='plain',
+                 verbose=True,
+                 schemas=[],
+                 tables=[],
+                 # If this reached --dbname unquoted, libpq would expand it
+                 # into a connection string and redirect the connection (and
+                 # PGPASSWORD) to an attacker-chosen server.
+                 database='host=127.0.0.1 port=5433 dbname=postgres'
+             ),
+             url=BACKUP_OBJECT_URL,
+             # storage-confined --file still present; injected value absent
+             expected_cmd_opts=['--file'],
+             not_expected_cmd_opts=[
+                 'host=127.0.0.1 port=5433 dbname=postgres', '--'],
+             # Quoted as the dbname value, which libpq never expands.
+             expected_dbname="dbname='host=127.0.0.1 port=5433 "
+                             "dbname=postgres'",
+             expected_exit_code=[0, None]
+         )),
+        ('When backup the server the maintenance database is passed '
+         'as a dbname connection string',
+         dict(
+             class_params=dict(
+                 sid=1,
+                 name='test_backup_server',
+                 port=5444,
+                 host='localhost',
+                 database='postgres',
+                 bfile='test_backup',
+                 username='postgres'
+             ),
+             params=dict(
+                 file='test_backup_server_file',
+                 verbose=True,
+                 type='server'
+             ),
+             url=BACKUP_SERVER_URL,
+             expected_cmd_opts=[],
+             not_expected_cmd_opts=[],
+             expected_database=True,
+             expected_exit_code=[0, None]
+         )),
+        ('When backup the globals the maintenance database is passed '
+         'as a dbname connection string',
+         dict(
+             class_params=dict(
+                 sid=1,
+                 name='test_backup_server',
+                 port=5444,
+                 host='localhost',
+                 database='postgres',
+                 bfile='test_backup',
+                 username='postgres'
+             ),
+             params=dict(
+                 file='test_backup_server_file',
+                 verbose=True,
+                 type='globals'
+             ),
+             url=BACKUP_SERVER_URL,
+             expected_cmd_opts=['--globals-only'],
+             not_expected_cmd_opts=[],
+             expected_database=True,
+             expected_exit_code=[0, None]
+         )),
+        ('When backup the object with option - Do not save Row security '
+         'policies, Data, Schema (>= v18)',
+         dict(
+             class_params=dict(
+                 sid=1,
+                 name='test_backup_server',
+                 port=5444,
+                 host='localhost',
+                 database='postgres',
+                 bfile='test_backup',
+                 username='postgres'
+             ),
+             params=dict(
+                 file='test_backup_file',
+                 format='custom',
+                 verbose=True,
+                 schemas=[],
+                 tables=[],
+                 database='postgres',
+                 no_policies=True,
+                 no_data=True,
+                 no_schema=True,
+             ),
+             url=BACKUP_OBJECT_URL,
+             expected_cmd_opts=['--no-policies', '--no-data', '--no-schema'],
+             not_expected_cmd_opts=[],
+             expected_exit_code=[0, None],
+             server_min_version=180000,
+             message='Backup object with --no-policies, --no-data, '
+                     '--no-schema is not supported by EPAS/PG server less '
+                     'than 18.0'
+         )),
+        ('When backup the object with option - statistics, sequence data '
+         'and only statistics (>= v18)',
+         dict(
+             class_params=dict(
+                 sid=1,
+                 name='test_backup_server',
+                 port=5444,
+                 host='localhost',
+                 database='postgres',
+                 bfile='test_backup',
+                 username='postgres'
+             ),
+             params=dict(
+                 file='test_backup_file',
+                 format='plain',
+                 verbose=True,
+                 schemas=[],
+                 tables=[],
+                 database='postgres',
+                 only_statistics=True,
+                 statistics=True,
+                 sequence_data=True,
+             ),
+             url=BACKUP_OBJECT_URL,
+             expected_cmd_opts=['--statistics-only', '--statistics',
+                                '--sequence-data'],
+             not_expected_cmd_opts=[],
+             expected_exit_code=[0, None],
+             server_min_version=180000,
+             message='Backup object with --statistics-only, --statistics, '
+                     '--sequence-data is not supported by EPAS/PG server less '
+                     'than 18.0'
+         )),
+        ('When backup the object with v18 options against an older server '
+         '(< v18)',
+         dict(
+             class_params=dict(
+                 sid=1,
+                 name='test_backup_server',
+                 port=5444,
+                 host='localhost',
+                 database='postgres',
+                 bfile='test_backup',
+                 username='postgres'
+             ),
+             params=dict(
+                 file='test_backup_file',
+                 format='custom',
+                 verbose=True,
+                 schemas=[],
+                 tables=[],
+                 database='postgres',
+                 no_policies=True,
+                 no_data=True,
+                 no_schema=True,
+                 only_statistics=True,
+                 statistics=True,
+                 sequence_data=True,
+             ),
+             url=BACKUP_OBJECT_URL,
+             expected_cmd_opts=[],
+             not_expected_cmd_opts=['--no-policies', '--no-data',
+                                    '--no-schema', '--statistics-only',
+                                    '--statistics', '--sequence-data'],
+             expected_exit_code=[0, None],
+             server_max_version=179999,
+             message='v18 backup options must not be emitted for EPAS/PG '
+                     'server less than 18.0'
+         )),
+        ('When backup the server with v18 options (>= v18)',
+         dict(
+             class_params=dict(
+                 sid=1,
+                 name='test_backup_server',
+                 port=5444,
+                 host='localhost',
+                 database='postgres',
+                 bfile='test_backup',
+                 username='postgres'
+             ),
+             params=dict(
+                 file='test_backup_server_file',
+                 type='server',
+                 format='plain',
+                 verbose=True,
+                 no_policies=True,
+                 sequence_data=True,
+             ),
+             url=BACKUP_SERVER_URL,
+             expected_cmd_opts=['--no-policies', '--sequence-data'],
+             not_expected_cmd_opts=[],
+             expected_exit_code=[0, None],
+             server_min_version=180000,
+             message='Backup server with --no-policies, --sequence-data is '
+                     'not supported by EPAS/PG server less than 18.0'
          ))
     ]
 
@@ -1336,6 +1571,10 @@ class BackupCreateJobTest(BaseTestGenerator):
         if ret_val is not None:
             self.skipTest(ret_val)
 
+    # These scenarios use made-up file names, so run without the server
+    # mode symbolic link protection (covered in test_backup_symlink_race).
+    @patch('pgadmin.misc.file_manager._refuses_leaf_symlinks',
+           return_value=False)
     @patch('pgadmin.tools.backup.Server')
     @patch('pgadmin.tools.backup.BackupMessage')
     @patch('pgadmin.tools.backup.filename_with_file_manager_path')
@@ -1343,7 +1582,8 @@ class BackupCreateJobTest(BaseTestGenerator):
     @patch('pgadmin.utils.driver.{0}.server_manager.ServerManager.'
            'export_password_env'.format(PG_DEFAULT_DRIVER))
     def runTest(self, export_password_env_mock, batch_process_mock,
-                filename_mock, backup_message_mock, server_mock):
+                filename_mock, backup_message_mock, server_mock,
+                gate_mock):
         class TestMockServer():
             def __init__(self, name, host, port, id, username,
                          maintenance_db):
@@ -1407,3 +1647,78 @@ class BackupCreateJobTest(BaseTestGenerator):
                     opt,
                     batch_process_mock.call_args_list[0][1]['args']
                 )
+        # For object backups the target database must be passed to --dbname
+        # as a quoted connection string, so that libpq neither expands it nor
+        # lets a service file's dbname override it.
+        if getattr(self, 'expected_dbname', None):
+            args = batch_process_mock.call_args_list[0][1]['args']
+            self.assertIn('--dbname', args)
+            # In server mode the client credential files follow the
+            # database in the string; see utility_conninfo().
+            self.assertEqual(
+                {k: v for k, v in conninfo_to_dict(
+                    args[args.index('--dbname') + 1]).items()
+                 if k not in ('passfile', 'sslcert', 'sslkey')},
+                conninfo_to_dict(self.expected_dbname))
+        # Server and globals backups pass the maintenance database to
+        # --database, which pg_dumpall expands in the same way, so it must
+        # be a dbname connection string (see
+        # test_backup_maintenance_db_conninfo.py for hostile names).
+        if getattr(self, 'expected_database', None):
+            args = batch_process_mock.call_args_list[0][1]['args']
+            self.assertIn('--database', args)
+            self.assertTrue(
+                args[args.index('--database') + 1].startswith('dbname='))
+
+
+class BackupCreateJobDatabaseRequiredTest(BaseTestGenerator):
+    """An object backup without a target database must be rejected up front,
+    before any job is created, rather than letting libpq pick a database."""
+
+    scenarios = [
+        ('When backup object with an empty database name',
+         dict(
+             params=dict(
+                 file='test_backup_file',
+                 format='custom',
+                 schemas=[],
+                 tables=[],
+                 database=''
+             ),
+             url=BACKUP_OBJECT_URL
+         )),
+        ('When backup object with a null database name',
+         dict(
+             params=dict(
+                 file='test_backup_file',
+                 format='custom',
+                 schemas=[],
+                 tables=[],
+                 database=None
+             ),
+             url=BACKUP_OBJECT_URL
+         )),
+        ('When backup object without a database name',
+         dict(
+             params=dict(
+                 file='test_backup_file',
+                 format='custom',
+                 schemas=[],
+                 tables=[]
+             ),
+             url=BACKUP_OBJECT_URL
+         )),
+    ]
+
+    @patch('pgadmin.tools.backup.BatchProcess')
+    def runTest(self, batch_process_mock):
+        self.server_id = parent_node_dict["server"][-1]["server_id"]
+        url = self.url.format(self.server_id)
+
+        response = self.tester.post(url,
+                                    data=json.dumps(self.params),
+                                    content_type='html/json')
+        self.assertEqual(response.status_code, 400)
+        self.assertEqual(json.loads(response.data)['errormsg'],
+                         'Database parameter is required.')
+        self.assertFalse(batch_process_mock.called)

@@ -82,6 +82,8 @@ define('pgadmin.node.foreign_data_wrapper', [
               ()=>getNodeAjaxOptions('get_handlers', this, treeNodeInfo, itemNodeData),
             fdwvalue:
               ()=>getNodeAjaxOptions('get_validators', this, treeNodeInfo, itemNodeData),
+            fdwconn:
+              ()=>getNodeAjaxOptions('get_connections', this, treeNodeInfo, itemNodeData),
           },
           {
             fdwowner: pgBrowser.serverInfo[treeNodeInfo.server._id].user.name,

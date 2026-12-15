@@ -76,6 +76,16 @@ def api_put(self):
                            follow_redirects=True)
 
 
+def assert_node_icon(self, response):
+    """
+    Asserts that the browser node in a create or update response carries
+    the icon expected by the scenario, if the scenario names one.
+    """
+    expected_icon = self.expected_data['test_result_data'].get('icon')
+    if expected_icon:
+        self.assertEqual(response.json['node']['icon'], expected_icon)
+
+
 def create_column(server, db_name, schema_name, table_name, col_name,
                   col_data_type='char'):
     """
@@ -111,8 +121,13 @@ def create_column(server, db_name, schema_name, table_name, col_name,
         utils.set_isolation_level(connection, old_isolation_level)
         connection.commit()
         # Get column position of newly added column
-        pg_cursor.execute("select attnum from pg_attribute where"
-                          " attname='%s'" % col_name)
+        pg_cursor.execute(
+            "SELECT a.attnum FROM pg_catalog.pg_attribute a "
+            "JOIN pg_catalog.pg_class c ON c.oid = a.attrelid "
+            "JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace "
+            "WHERE n.nspname=%s AND c.relname=%s AND a.attname=%s",
+            (schema_name, table_name, col_name,)
+        )
         col = pg_cursor.fetchone()
         col_pos = ''
         if col:
@@ -160,8 +175,13 @@ def create_identity_column(server, db_name, schema_name, table_name,
         utils.set_isolation_level(connection, old_isolation_level)
         connection.commit()
         # Get column position of newly added column
-        pg_cursor.execute("select attnum from pg_attribute where"
-                          " attname='%s'" % col_name)
+        pg_cursor.execute(
+            "SELECT a.attnum FROM pg_catalog.pg_attribute a "
+            "JOIN pg_catalog.pg_class c ON c.oid = a.attrelid "
+            "JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace "
+            "WHERE n.nspname=%s AND c.relname=%s AND a.attname=%s",
+            (schema_name, table_name, col_name,)
+        )
         col = pg_cursor.fetchone()
         col_pos = ''
         if col:
@@ -193,8 +213,10 @@ def verify_column(server, db_name, col_name):
                                              server['port'],
                                              server['sslmode'])
         pg_cursor = connection.cursor()
-        pg_cursor.execute("select * from pg_attribute where attname='%s'" %
-                          col_name)
+        pg_cursor.execute(
+            "select attnum from pg_catalog.pg_attribute where attname=%s",
+            (col_name,)
+        )
         col = pg_cursor.fetchone()
         connection.close()
         return col

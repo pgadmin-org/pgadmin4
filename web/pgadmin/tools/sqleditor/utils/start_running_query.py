@@ -10,7 +10,6 @@
 """Start executing the query in async mode."""
 
 import pickle
-import secrets
 from threading import Thread
 from flask import Response, current_app, copy_current_request_context
 from flask_babel import gettext
@@ -21,10 +20,12 @@ from pgadmin.tools.sqleditor.utils.apply_explain_plan_wrapper import \
 from pgadmin.tools.sqleditor.utils.constant_definition import TX_STATUS_IDLE, \
     TX_STATUS_INERROR
 from pgadmin.tools.sqleditor.utils.is_begin_required import is_begin_required
+from pgadmin.tools.sqleditor.utils.query_tool_preferences import \
+    get_display_bytea_as_hex
 from pgadmin.tools.sqleditor.utils.update_session_grid_transaction import \
     update_session_grid_transaction
 from pgadmin.utils.ajax import make_json_response, internal_server_error
-from pgadmin.utils.driver import get_driver
+from pgadmin.utils.driver import get_driver, new_conn_id
 from pgadmin.utils.exception import ConnectionLost, SSHTunnelConnectionLost,\
     CryptKeyMissing
 from pgadmin.utils.constants import ERROR_MSG_TRANS_ID_NOT_FOUND
@@ -35,7 +36,7 @@ class StartRunningQuery:
     def __init__(self, blueprint_object, logger):
         self.http_session = None
         self.blueprint_object = blueprint_object
-        self.connection_id = str(secrets.choice(range(1, 9999999)))
+        self.connection_id = None
         self.logger = logger
 
     def execute(self, sql, trans_id, http_session, connect=False):
@@ -86,13 +87,22 @@ class StartRunningQuery:
 
                 status, errmsg, _, _, _, response = \
                     query_tool_connection_check(trans_id)
-                # If database does not exist then show error msg
-                if not status:
-                    result = errmsg
                 # This is required for asking user to enter password
                 # when password is not saved for the server
                 if response is not None:
                     return response
+                # If the reconnect failed (e.g. the database no longer
+                # exists, or the user the connection was changed to cannot
+                # log in), show the error rather than running the query on
+                # the dead connection, which would only report it as lost.
+                if not status:
+                    return make_json_response(
+                        data={
+                            'status': False, 'result': errmsg,
+                            'can_edit': False, 'can_filter': False,
+                            'notifies': None,
+                        }
+                    )
             effective_sql_statement = apply_explain_plan_wrapper_if_needed(
                 manager, sql)
 
@@ -124,9 +134,14 @@ class StartRunningQuery:
 
     def __retrieve_connection_id(self, trans_obj):
         conn_id = trans_obj.conn_id
-        # if conn_id is None then we will have to create a new connection
-        if conn_id is not None:
-            self.connection_id = conn_id
+        # The Query Tool and View/Edit Data both set conn_id when they
+        # create the command. Should one arrive without it, open a new
+        # connection under an id that cannot match a live entry.
+        if conn_id is None:
+            # Imported here, as the package imports this module.
+            from pgadmin.tools.sqleditor import _CONN_ID_PREFIX
+            conn_id = new_conn_id(_CONN_ID_PREFIX)
+        self.connection_id = conn_id
 
     def __execute_query(self, conn, session_obj, sql, trans_id, trans_obj):
         # on successful connection set the connection id to the
@@ -151,6 +166,10 @@ class StartRunningQuery:
 
         trans_obj.set_thread_native_id(None)
 
+        # Read the preference here, in the request, rather than in the
+        # query thread.
+        bytea_as_hex = get_display_bytea_as_hex()
+
         @copy_current_request_context
         def asyn_exec_query(conn, sql, trans_obj, is_rollback_req,
                             app):
@@ -163,7 +182,8 @@ class StartRunningQuery:
                         conn.execute_void(sql)
                     else:
                         _, _ = conn.execute_async(
-                            sql, server_cursor=trans_obj.server_cursor)
+                            sql, server_cursor=trans_obj.server_cursor,
+                            bytea_as_hex=bytea_as_hex)
                         # If the transaction aborted for some reason and
                         # Auto RollBack is True then issue a rollback
                         # to cleanup.
@@ -186,8 +206,13 @@ class StartRunningQuery:
 
     @staticmethod
     def is_begin_required_for_sql_query(trans_obj, conn, sql):
-
-        return ((trans_obj.server_cursor and trans_obj.auto_commit) or (
+        # A server cursor needs a transaction to live in, but the toolbar's
+        # COMMIT or ROLLBACK ends one rather than needing one: a BEGIN
+        # ahead of it would only raise a warning when a transaction is
+        # already open, and would leave its command tag, not the COMMIT's
+        # or ROLLBACK's, as the message poll() reports. #8991
+        return ((trans_obj.server_cursor and trans_obj.auto_commit and
+                 sql not in ('COMMIT;', 'ROLLBACK;')) or (
             not trans_obj.auto_commit and
             conn.transaction_status() == TX_STATUS_IDLE and
             is_begin_required(sql)

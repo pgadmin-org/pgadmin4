@@ -15,6 +15,7 @@ from regression import parent_node_dict
 from pgadmin.utils import server_utils, does_utility_exist
 from pgadmin.browser.server_groups.servers.databases.tests import utils as \
     database_utils
+from psycopg.conninfo import conninfo_to_dict
 from unittest.mock import patch, MagicMock
 
 from config import PG_DEFAULT_DRIVER
@@ -486,6 +487,71 @@ class MaintenanceCreateJobTest(BaseTestGenerator):
              message='ANALYZE BUFFER_USAGE_LIMIT is not supported by '
                      'EPAS/PG server less than 16.0'
          )),
+        ('When maintaining object with VACUUM ONLY on table',
+         dict(
+             class_params=dict(
+                 sid=1,
+                 name='test_maintenance_server',
+                 port=5444,
+                 host='localhost',
+                 username='postgres'
+             ),
+             params=dict(
+                 database='postgres',
+                 op='VACUUM',
+                 schema='my_schema',
+                 table='my_table',
+                 only=True,
+                 verbose=True
+             ),
+             url=MAINTENANCE_URL,
+             expected_cmd_opts=['VACUUM (VERBOSE) ONLY my_schema.my_table;\n'],
+             server_min_version=180000,
+             message='VACUUM ONLY is not supported by EPAS/PG server '
+                     'less than 18.0'
+         )),
+        ('When maintaining object with ANALYZE ONLY on table',
+         dict(
+             class_params=dict(
+                 sid=1,
+                 name='test_maintenance_server',
+                 port=5444,
+                 host='localhost',
+                 username='postgres'
+             ),
+             params=dict(
+                 database='postgres',
+                 op='ANALYZE',
+                 schema='my_schema',
+                 table='my_table',
+                 only=True,
+                 verbose=True
+             ),
+             url=MAINTENANCE_URL,
+             expected_cmd_opts=['ANALYZE (VERBOSE) ONLY '
+                                'my_schema.my_table;\n'],
+             server_min_version=180000,
+             message='ANALYZE ONLY is not supported by EPAS/PG server '
+                     'less than 18.0'
+         )),
+        ('When maintaining database with ONLY, it is ignored',
+         dict(
+             class_params=dict(
+                 sid=1,
+                 name='test_maintenance_server',
+                 port=5444,
+                 host='localhost',
+                 username='postgres'
+             ),
+             params=dict(
+                 database='postgres',
+                 op='VACUUM',
+                 only=True,
+                 verbose=True
+             ),
+             url=MAINTENANCE_URL,
+             expected_cmd_opts=['VACUUM (VERBOSE);\n'],
+         )),
         ('When maintenance the object with the REINDEX SYSTEM',
          dict(
              class_params=dict(
@@ -537,7 +603,7 @@ class MaintenanceCreateJobTest(BaseTestGenerator):
                  verbose=True
              ),
              url=MAINTENANCE_URL,
-             expected_cmd_opts=['REINDEX (VERBOSE, CONCURRENTLY) DATABASE '
+             expected_cmd_opts=['REINDEX (VERBOSE) DATABASE CONCURRENTLY '
                                 'postgres;\n'],
              server_min_version=120000,
              message='REINDEX CONCURRENTLY is not supported by EPAS/PG server '
@@ -606,6 +672,29 @@ class MaintenanceCreateJobTest(BaseTestGenerator):
              url=MAINTENANCE_URL,
              expected_cmd_opts=['REINDEX (VERBOSE) SCHEMA my_schema;\n'],
          )),
+        ('When maintenance the object with the REINDEX CONCURRENTLY SCHEMA',
+         dict(
+             class_params=dict(
+                 sid=1,
+                 name='test_maintenance_server',
+                 port=5444,
+                 host='localhost',
+                 username='postgres'
+             ),
+             params=dict(
+                 database='postgres',
+                 schema='my_schema',
+                 op='REINDEX',
+                 reindex_concurrently=True,
+                 verbose=True
+             ),
+             url=MAINTENANCE_URL,
+             expected_cmd_opts=['REINDEX (VERBOSE) SCHEMA CONCURRENTLY '
+                                'my_schema;\n'],
+             server_min_version=120000,
+             message='REINDEX CONCURRENTLY SCHEMA is not supported by '
+                     'EPAS/PG server less than 12.0'
+         )),
         ('When maintenance the object with the REINDEX TABLE',
          dict(
              class_params=dict(
@@ -643,7 +732,7 @@ class MaintenanceCreateJobTest(BaseTestGenerator):
                  verbose=True
              ),
              url=MAINTENANCE_URL,
-             expected_cmd_opts=['REINDEX (VERBOSE, CONCURRENTLY) TABLE '
+             expected_cmd_opts=['REINDEX (VERBOSE) TABLE CONCURRENTLY '
                                 'my_schema.my_table;\n'],
              server_min_version=120000,
              message='REINDEX CONCURRENTLY TABLE is not supported by '
@@ -710,7 +799,7 @@ class MaintenanceCreateJobTest(BaseTestGenerator):
                  verbose=True
              ),
              url=MAINTENANCE_URL,
-             expected_cmd_opts=['REINDEX (VERBOSE, CONCURRENTLY) INDEX '
+             expected_cmd_opts=['REINDEX (VERBOSE) INDEX CONCURRENTLY '
                                 'my_schema.my_index;\n'],
              server_min_version=120000,
              message='REINDEX CONCURRENTLY is not supported by EPAS/PG server '
@@ -796,6 +885,174 @@ class MaintenanceCreateJobTest(BaseTestGenerator):
              url=MAINTENANCE_URL,
              expected_cmd_opts=['CLUSTER VERBOSE my_schema.my_table '
                                 'USING my_index;\n'],
+         )),
+        ('When maintaining the database with REPACK',
+         dict(
+             class_params=dict(
+                 sid=1,
+                 name='test_maintenance_server',
+                 port=5444,
+                 host='localhost',
+                 username='postgres'
+             ),
+             params=dict(
+                 database='postgres',
+                 op='REPACK',
+                 verbose=True
+             ),
+             url=MAINTENANCE_URL,
+             expected_cmd_opts=['REPACK (VERBOSE);\n'],
+         )),
+        ('When maintaining the database with REPACK USING INDEX',
+         dict(
+             class_params=dict(
+                 sid=1,
+                 name='test_maintenance_server',
+                 port=5444,
+                 host='localhost',
+                 username='postgres'
+             ),
+             params=dict(
+                 database='postgres',
+                 op='REPACK',
+                 repack_using_index=True,
+                 verbose=False
+             ),
+             url=MAINTENANCE_URL,
+             expected_cmd_opts=['REPACK USING INDEX;\n'],
+         )),
+        ('When maintaining a table with REPACK ANALYZE, CONCURRENTLY',
+         dict(
+             class_params=dict(
+                 sid=1,
+                 name='test_maintenance_server',
+                 port=5444,
+                 host='localhost',
+                 username='postgres'
+             ),
+             params=dict(
+                 database='postgres',
+                 schema='my_schema',
+                 table='my_table',
+                 op='REPACK',
+                 repack_analyze=True,
+                 repack_concurrently=True,
+                 verbose=True
+             ),
+             url=MAINTENANCE_URL,
+             expected_cmd_opts=['REPACK (VERBOSE, ANALYZE, CONCURRENTLY) '
+                                'my_schema.my_table;\n'],
+         )),
+        ('When maintaining a table with REPACK using its clustering index',
+         dict(
+             class_params=dict(
+                 sid=1,
+                 name='test_maintenance_server',
+                 port=5444,
+                 host='localhost',
+                 username='postgres'
+             ),
+             params=dict(
+                 database='postgres',
+                 schema='my_schema',
+                 table='my_table',
+                 op='REPACK',
+                 repack_using_index=True,
+                 verbose=False
+             ),
+             url=MAINTENANCE_URL,
+             expected_cmd_opts=['REPACK my_schema.my_table USING INDEX;\n'],
+         )),
+        ('When maintaining an index with REPACK',
+         dict(
+             class_params=dict(
+                 sid=1,
+                 name='test_maintenance_server',
+                 port=5444,
+                 host='localhost',
+                 username='postgres'
+             ),
+             params=dict(
+                 database='postgres',
+                 schema='my_schema',
+                 table='my_table',
+                 index='my_index',
+                 op='REPACK',
+                 repack_using_index=True,
+                 verbose=True
+             ),
+             url=MAINTENANCE_URL,
+             expected_cmd_opts=['REPACK (VERBOSE) my_schema.my_table '
+                                'USING INDEX my_index;\n'],
+         )),
+        ('When maintaining with VACUUM the REPACK options are ignored',
+         dict(
+             class_params=dict(
+                 sid=1,
+                 name='test_maintenance_server',
+                 port=5444,
+                 host='localhost',
+                 username='postgres'
+             ),
+             params=dict(
+                 database='postgres',
+                 op='VACUUM',
+                 repack_analyze=True,
+                 repack_concurrently=True,
+                 verbose=False
+             ),
+             url=MAINTENANCE_URL,
+             expected_cmd_opts=['VACUUM;\n'],
+         )),
+        ('When maintaining an object the database is passed as a quoted '
+         'connection string via --dbname (injection guard)',
+         dict(
+             class_params=dict(
+                 sid=1,
+                 name='test_maintenance_server',
+                 port=5444,
+                 host='localhost',
+                 username='postgres'
+             ),
+             params=dict(
+                 database='host=127.0.0.1 port=9999 dbname=postgres',
+                 op='VACUUM',
+                 vacuum_analyze=False,
+                 vacuum_freeze=False,
+                 vacuum_full=False,
+                 verbose=True
+             ),
+             url=MAINTENANCE_URL,
+             expected_cmd_opts=['VACUUM (VERBOSE);\n'],
+             # the bare value must never be an argument of its own
+             not_expected_cmd_opts=[
+                 'host=127.0.0.1 port=9999 dbname=postgres'],
+             expected_dbname="dbname='host=127.0.0.1 port=9999 "
+                             "dbname=postgres'",
+         )),
+        ('When maintenance rejects an empty database value up front '
+         '(prevents libpq falling back to a role-named database)',
+         dict(
+             class_params=dict(
+                 sid=1,
+                 name='test_maintenance_server',
+                 port=5444,
+                 host='localhost',
+                 username='postgres'
+             ),
+             params=dict(
+                 database='',
+                 op='VACUUM',
+                 vacuum_analyze=False,
+                 vacuum_freeze=False,
+                 vacuum_full=False,
+                 verbose=True
+             ),
+             url=MAINTENANCE_URL,
+             # An empty database must be rejected before the job is built:
+             # with an empty dbname, libpq would silently connect to a database
+             # named after the login role.
+             expected_status_code=400,
          ))
     ]
 
@@ -872,7 +1129,15 @@ class MaintenanceCreateJobTest(BaseTestGenerator):
         response = self.tester.post(url,
                                     data=json.dumps(self.params),
                                     content_type='html/json')
-        self.assertEqual(response.status_code, 200)
+
+        expected_status_code = getattr(self, 'expected_status_code', 200)
+        self.assertEqual(response.status_code, expected_status_code)
+
+        # A non-200 means the request was rejected up front, so the job must
+        # never have been built and BatchProcess must not have run.
+        if expected_status_code != 200:
+            self.assertFalse(batch_process_mock.called)
+            return
 
         self.assertTrue(message_mock.called)
         self.assertTrue(batch_process_mock.called)
@@ -881,3 +1146,20 @@ class MaintenanceCreateJobTest(BaseTestGenerator):
             for opt in self.expected_cmd_opts:
                 self.assertIn(opt,
                               batch_process_mock.call_args_list[0][1]['args'])
+        if getattr(self, 'not_expected_cmd_opts', None):
+            for opt in self.not_expected_cmd_opts:
+                self.assertNotIn(
+                    opt, batch_process_mock.call_args_list[0][1]['args'])
+        # The target database must be passed to --dbname as a quoted
+        # connection string, so that libpq neither expands it (which would
+        # redirect the connection) nor lets a service file's dbname win.
+        if getattr(self, 'expected_dbname', None):
+            _args = batch_process_mock.call_args_list[0][1]['args']
+            self.assertIn('--dbname', _args)
+            # In server mode the client credential files follow the
+            # database in the string; see utility_conninfo().
+            self.assertEqual(
+                {k: v for k, v in conninfo_to_dict(
+                    _args[_args.index('--dbname') + 1]).items()
+                 if k not in ('passfile', 'sslcert', 'sslkey')},
+                conninfo_to_dict(self.expected_dbname))

@@ -134,3 +134,34 @@ class IEMessageTest(BaseTestGenerator):
         else:
             storage_dir = import_export_obj.current_storage_dir
             self.assertEqual(self.expected_storage_dir, storage_dir)
+
+
+class IEMessageCommandTest(BaseTestGenerator):
+    """The command shown for a job names the file psql reads or writes,
+    with the storage directory hidden."""
+
+    scenarios = [
+        ('Export written through --output',
+         dict(args=['--dbname', 'dbname=postgres', '--quiet', '--output',
+                    '/storage/user/out.csv', '--command',
+                    'COPY public.t TO STDOUT WITH(FORMAT csv);'],
+              is_import=False, filename='/storage/user/out.csv',
+              stdin_file=None,
+              expected=' --quiet --output "<STORAGE_DIR>/out.csv" '
+                       '--command ')),
+        ('Import read from standard input',
+         dict(args=['--dbname', 'dbname=postgres', '--command',
+                    'COPY public.t FROM STDIN WITH(FORMAT csv);'],
+              is_import=True, filename='/storage/user/in.csv',
+              stdin_file='/storage/user/in.csv',
+              expected='FROM STDIN WITH(FORMAT csv);"" '
+                       '< "<STORAGE_DIR>/in.csv"')),
+    ]
+
+    def runTest(self):
+        msg = IEMessage(*self.args, sid=1, schema='public', table='t',
+                        is_import=self.is_import, database='postgres',
+                        filename=self.filename, storage='/storage/user',
+                        utility='psql', stdin_file=self.stdin_file)
+        self.assertIn(self.expected, msg._cmd)
+        self.assertNotIn('/storage/user', msg._cmd)

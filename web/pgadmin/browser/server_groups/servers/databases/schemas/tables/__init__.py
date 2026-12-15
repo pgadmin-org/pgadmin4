@@ -961,6 +961,8 @@ class TableView(BaseTableView, DataTypeReader, SchemaDiffTableCompare):
         partitions_sql = ''
         if self.is_table_partitioned(data):
             data['relkind'] = 'p'
+            if self._unlogged_unsupported(data, self.manager.version):
+                data['relpersistence'] = False
             # create partition scheme
             data['partition_scheme'] = self.get_partition_scheme(data)
             partitions_sql = self.get_partitions_sql(data)
@@ -1706,7 +1708,7 @@ class TableView(BaseTableView, DataTypeReader, SchemaDiffTableCompare):
         return sql
 
     @BaseTableView.check_precondition
-    def fetch_tables(self, sid, did, scid, tid=None, with_serial_cols=False):
+    def fetch_tables(self, sid, did, scid, tid=None, with_serial_cols=True):
         """
         This function will fetch the list of all the tables
         and will be used by schema diff.
@@ -1715,7 +1717,9 @@ class TableView(BaseTableView, DataTypeReader, SchemaDiffTableCompare):
         :param did: Database Id
         :param scid: Schema Id
         :param tid: Table Id
-        :param with_serial_cols:
+        :param with_serial_cols: when True (default), reverse-engineer
+            SERIAL columns back to ``serial`` / ``smallserial`` /
+            ``bigserial`` so emitted DDL is round-trippable. Issue #9896.
         :return: Table dataset
         """
 
@@ -1791,9 +1795,10 @@ class TableView(BaseTableView, DataTypeReader, SchemaDiffTableCompare):
                     table_dependencies.extend(result)
 
         # Remove the same table from the dependency list
-        for item in table_dependencies:
-            if 'oid' in item and item['oid'] == tid:
-                table_dependencies.remove(item)
+        table_dependencies = [
+            item for item in table_dependencies
+            if item.get('oid') != tid
+        ]
 
         return table_dependencies
 

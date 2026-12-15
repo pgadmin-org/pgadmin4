@@ -119,36 +119,25 @@ class ReverseEngineeredSQLTestCases(BaseTestGenerator):
             getattr(BaseTestGenerator, 'for_modules', []))
 
         for module in resql_module_list:
-            module_path = resql_module_list[module]
-            # Get the folder name based on server version number and
-            # their existence.
-            self.module_path = module_path
-            status, self.test_folder = self.get_test_folder(module_path)
-            if not status:
-                continue
+            self.module_path = resql_module_list[module]
 
-            # Iterate all the files in the test folder and check for
-            # the JSON files.
-            for filename in os.listdir(self.test_folder):
-                if filename.endswith(".json"):
-                    complete_file_name = os.path.join(self.test_folder,
-                                                      filename)
-                    with open(complete_file_name) as jsonfp:
-                        try:
-                            data = json.load(jsonfp)
-                        except Exception as e:
-                            print(
-                                "Unable to read the json file: {0}".format(
-                                    complete_file_name))
-                            traceback.print_exc()
-                            continue
+            for complete_file_name in self.get_test_json_files():
+                with open(complete_file_name) as jsonfp:
+                    try:
+                        data = json.load(jsonfp)
+                    except Exception as e:
+                        print(
+                            "Unable to read the json file: {0}".format(
+                                complete_file_name))
+                        traceback.print_exc()
+                        continue
 
-                        for key, scenarios in data.items():
-                            self.execute_test_case(scenarios)
+                    for key, scenarios in data.items():
+                        self.execute_test_case(scenarios)
 
-                        # Clear the parent ids stored for one json file.
-                        self.parent_ids.clear()
-                        self.all_object_ids.clear()
+                    # Clear the parent ids stored for one json file.
+                    self.parent_ids.clear()
+                    self.all_object_ids.clear()
 
         # Check the final status of the test case
         self.assertEqual(self.final_test_status, True)
@@ -234,6 +223,10 @@ class ReverseEngineeredSQLTestCases(BaseTestGenerator):
         :return:
         """
         object_id = None
+        # Each test file starts in the default test schema; a create
+        # scenario that names a schema switches to it (see
+        # check_schema_precondition).
+        self.schema_id = self.server_information['schema_id']
 
         for scenario in scenarios:
             skip_test_case = True
@@ -314,11 +307,11 @@ class ReverseEngineeredSQLTestCases(BaseTestGenerator):
                         print(scenario['name'] + "... FAIL")
 
                         if 'expected_sql_file' in scenario:
-                            print_msg = " - Expected SQL File: " + \
-                                        os.path.join(
-                                            self.test_folder,
-                                            scenario['expected_sql_file'])
-                            print(print_msg)
+                            _, output_file = self.get_test_file(
+                                scenario['expected_sql_file'])
+                            print(" - Expected SQL File: " +
+                                  str(output_file or
+                                      scenario['expected_sql_file']))
                         continue
                 elif 'type' in scenario and scenario['type'] == 'alter':
                     # Get the url and create the specific node.
@@ -362,6 +355,14 @@ class ReverseEngineeredSQLTestCases(BaseTestGenerator):
                         follow_redirects=True)
                     try:
                         self.assertEqual(delete_response.status_code, 200)
+                        # pgAdmin reports some failures, such as the
+                        # object not being found, as an HTTP 200 with
+                        # success set to 0.
+                        delete_data = json.loads(
+                            delete_response.data.decode('utf8'))
+                        self.assertNotEqual(
+                            delete_data.get('success'), 0,
+                            delete_data.get('errormsg'))
                     except Exception as e:
                         self.final_test_status = False
                         print(scenario['name'] + "... FAIL")
@@ -377,65 +378,59 @@ class ReverseEngineeredSQLTestCases(BaseTestGenerator):
                 print(scenario['name'] + "... FAIL")
                 raise
 
-    def get_test_folder(self, module_path):
+    def get_version_folders(self):
         """
-        This function will get the appropriate test folder based on
-        server version and their existence.
+        Return the version folders of the current module's tests that apply
+        to the server, highest version first.
 
-        :param module_path: Path of the module to be tested.
-        :return:
+        A folder named after the server type (pg, ppas) takes priority over
+        the 'tests' folder itself as the place to look for version folders.
         """
-        # Join the application path, module path and tests folder
-        tests_folder_path = os.path.join(self.apppath, module_path, 'tests')
-
-        # A folder name matching the Server Type (pg, ppas) takes priority so
-        # check whether that exists or not. If so, than check the version
-        # folder in it, else look directly in the 'tests' folder.
+        tests_folder_path = \
+            os.path.join(self.apppath, self.module_path, 'tests')
         absolute_path = os.path.join(tests_folder_path, self.server['type'])
         if not os.path.exists(absolute_path):
             absolute_path = tests_folder_path
 
-        # Iterate the version mapping directories.
+        folders = []
         for version_mapping in get_version_mapping_directories():
             if version_mapping['number'] > \
                     self.server_information['server_version']:
                 continue
-
             complete_path = os.path.join(absolute_path,
                                          version_mapping['name'])
+            if os.path.isdir(complete_path):
+                folders.append(complete_path)
+        return folders
 
-            if os.path.exists(complete_path):
-                return True, complete_path
+    def get_test_json_files(self):
+        """
+        Return the scenario (JSON) files to run for the current module.
 
-        return False, None
+        Every version folder that applies to the server contributes its
+        files, so a version folder only needs to hold what is new or
+        different for that version. A file in a higher version folder
+        replaces one of the same name in a lower folder.
+        """
+        files = {}
+        for folder in self.get_version_folders():
+            for filename in os.listdir(folder):
+                if filename.endswith(".json") and filename not in files:
+                    files[filename] = os.path.join(folder, filename)
+        return [files[filename] for filename in sorted(files)]
 
     def get_test_file(self, file_name):
         """
-        This function will get the appropriate test file based on
-        server version and their existence.
+        Return the expected output file from the highest version folder
+        that applies to the server and holds a file of that name, so a
+        higher folder can override just the expected output for a scenario
+        defined in a lower folder.
 
-        :param file_name: File containing expected output .
-        :return:
+        :param file_name: File containing expected output.
+        :return: (found, path)
         """
-        # Join the application path, module path and tests folder
-        tests_folder_path = \
-            os.path.join(self.apppath, self.module_path, 'tests')
-
-        # A folder name matching the Server Type (pg, ppas) takes priority so
-        # check whether that exists or not. If so, than check the version
-        # folder in it, else look directly in the 'tests' folder.
-        absolute_path = os.path.join(tests_folder_path, self.server['type'])
-        if not os.path.exists(absolute_path):
-            absolute_path = tests_folder_path
-
-        # Iterate the version mapping directories.
-        for version_mapping in get_version_mapping_directories():
-            if version_mapping['number'] > \
-                    self.server_information['server_version']:
-                continue
-            complete_path = os.path.join(absolute_path,
-                                         version_mapping['name'], file_name)
-
+        for folder in self.get_version_folders():
+            complete_path = os.path.join(folder, file_name)
             if os.path.exists(complete_path):
                 return True, complete_path
 
@@ -551,7 +546,7 @@ class ReverseEngineeredSQLTestCases(BaseTestGenerator):
             file_found, output_file = \
                 self.get_test_file(scenario['expected_sql_file'])
 
-            if os.path.exists(output_file):
+            if file_found:
                 fp = open(output_file, "r")
                 # Used rstrip to remove trailing \n
                 sql = fp.read().rstrip()
@@ -638,7 +633,10 @@ class ReverseEngineeredSQLTestCases(BaseTestGenerator):
     def check_schema_precondition(self, scenario):
         """
         This function will check the given schema is exist or not. If exist
-        then fetch the oid and if not then create it.
+        then fetch the oid and if not then create it. A create scenario
+        without a schema (a child object such as a constraint) keeps the
+        schema id of the previous one, so later steps still target the
+        schema its parent was created in.
 
         :param scenario:
         :return:
@@ -662,8 +660,6 @@ class ReverseEngineeredSQLTestCases(BaseTestGenerator):
                         self.connection,
                         scenario['data']['schema'])
                     self.schema_id = schema[0]
-            else:
-                self.schema_id = self.server_information['schema_id']
 
             if 'data' in scenario and 'schema_id' in scenario['data'] and \
                 scenario['data']['schema_id'] == \
@@ -848,11 +844,13 @@ class ReverseEngineeredSQLTestCases(BaseTestGenerator):
 
             # Fetch the lc_collate and lc_ctype
             pg_cursor.execute(
-                "SELECT datcollate as cname FROM pg_database WHERE datname = "
+                "SELECT datcollate as cname FROM pg_catalog.pg_database "
+                "WHERE datname = "
                 "'{0}'".format(db_name))
             lc_collate = ''.join(pg_cursor.fetchone())
             pg_cursor.execute(
-                "SELECT datctype as cname FROM pg_database WHERE datname = "
+                "SELECT datctype as cname FROM pg_catalog.pg_database "
+                "WHERE datname = "
                 "'{0}'".format(db_name))
             lc_ctype = ''.join(pg_cursor.fetchone())
             pg_cursor.close()

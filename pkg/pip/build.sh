@@ -9,6 +9,11 @@
 #
 #########################################################################
 
+# Stop at the first failure, including one on the left of a pipe. Without this
+# a failed yarn install or bundle still produced a wheel, just one with no
+# JavaScript in it (#10712).
+set -eo pipefail
+
 # Runtime checks
 if [ ! -d runtime ] && [ ! -d web ]; then
     echo This script must be run from the top-level directory of the source tree.
@@ -56,9 +61,13 @@ do
     tar cf - "${FILE}" | (cd ../pip-build/pgadmin4; tar xf -)
 done
 
-yarn set version berry
-yarn set version 4
-yarn install
+YARN_VERSION=$(node -p "require('./package.json').packageManager.split('@')[1]")
+if [ -z "${YARN_VERSION}" ]; then
+    echo "ERROR: Could not determine Yarn version from package.json packageManager field."
+    exit 1
+fi
+yarn set version "${YARN_VERSION}"
+yarn install --immutable
 yarn run bundle
 
 # Copy the commit_hash file, it doesn't show up in git ls-files
@@ -71,6 +80,21 @@ do
     # shellcheck disable=SC2164
     tar cf - "${FILE}" | (cd ../pip-build/pgadmin4; tar xf -)
 done
+
+BUNDLE=../pip-build/pgadmin4/pgadmin/static/js/generated/app.bundle.js
+if [ ! -f "${BUNDLE}" ] || [ ! -s "${BUNDLE}" ]; then
+    echo "ERROR: The JavaScript bundle is missing or empty in the wheel tree."
+    exit 1
+fi
+
+# Remove the JavaScript build configuration from the tree we're shipping. None
+# of it is used at runtime (only the bundle under pgadmin/static/js/generated
+# is), and leaving yarn.lock in place means vulnerability scanners report the
+# entire build-time dependency tree against the installed package. This happens
+# before the SBOM is generated so that the SBOM describes what actually ships.
+echo Removing the JavaScript build configuration...
+(cd ../pip-build/pgadmin4 && rm -rf jest.config.js babel.* package.json \
+    .yarn* yarn* webpack.* .editorconfig .eslint*)
 
 cd ../docs || exit
 for FILE in $(git ls-files)

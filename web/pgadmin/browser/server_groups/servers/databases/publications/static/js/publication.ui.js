@@ -37,6 +37,18 @@ export class DefaultWithSchema extends BaseUISchema {
       id: 'publish_via_partition_root', label: gettext('Publish via root?'),
       type: 'switch', group: gettext('With'),
       min_version: 130000,
+    },{
+      id: 'publish_generated_columns', label: gettext('Publish generated columns'),
+      type: 'select', group: gettext('With'),
+      mode: ['create','edit', 'properties'],
+      options: [
+        {label: gettext('None'), value: 'none'},
+        {label: gettext('Stored'), value: 'stored'},
+      ],
+      controlProps: { allowClear: false },
+      min_version: 180000,
+      helpMessage: gettext('Specifies whether the stored generated columns present in the tables associated with the publication should be replicated.'),
+      helpMessageMode: ['edit', 'create'],
     },
     ];
   }
@@ -165,12 +177,15 @@ export default class PublicationSchema extends BaseUISchema {
       pubtable_names: '',
       pubschema: undefined,
       all_table: false,
+      all_sequences: false,
+      except_tables: [],
       evnt_insert:true,
       evnt_delete:true,
       evnt_update:true,
       evnt_truncate:true,
       only_table: undefined,
       publish_via_partition_root: false,
+      publish_generated_columns: 'none',
       ...initValues,
     });
 
@@ -191,8 +206,7 @@ export default class PublicationSchema extends BaseUISchema {
   }
 
   isAllTable(state) {
-    let allTable = state.all_table;
-    if(allTable){
+    if(state.all_table || state.all_sequences){
       state.pubtable = [];
       state.pubtable_names = '';
       state.pubschema = undefined;
@@ -202,9 +216,8 @@ export default class PublicationSchema extends BaseUISchema {
   }
 
   isTable(state) {
-    let allTable = state.all_table,
-      table = state.pubtable;
-    if(allTable){
+    let table = state.pubtable;
+    if(state.all_table || state.all_sequences){
       state.only_table = false;
       return true;
     }
@@ -267,9 +280,31 @@ export default class PublicationSchema extends BaseUISchema {
       group: gettext('Tables'), mode: ['edit', 'properties', 'create'], deps: ['name'],
       readonly: (state)  => {return !obj.isNew(state);},
     },{
+      id: 'all_sequences', label: gettext('All sequences?'), type: 'switch',
+      group: gettext('Tables'), mode: ['edit', 'properties', 'create'], deps: ['name'],
+      readonly: (state)  => {return !obj.isNew(state);},
+      min_version: 190000,
+      helpMessageMode: ['edit', 'create'],
+      helpMessage: gettext('Publish all sequences in the database, including sequences created in the future. Cannot be combined with a list of tables or schemas.'),
+    },{
+      id: 'except_tables', label: gettext('Except tables'), type: 'select',
+      controlProps: { allowClear: true, multiple: true },
+      options: this.fieldOptions.allTables,
+      group: gettext('Tables'), mode: ['edit', 'properties', 'create'],
+      deps: ['all_table'],
+      disabled: (state) => !state.all_table,
+      depChange: (state) => {
+        if(!state.all_table) {
+          return {except_tables: []};
+        }
+      },
+      min_version: 190000,
+      helpMessageMode: ['edit', 'create'],
+      helpMessage: gettext('Tables to exclude from an all tables publication. Only the listed tables are excluded, not their inheritance children; listing a partitioned table excludes all of its partitions.'),
+    },{
       id: 'only_table', label: gettext('Only table?'), type: 'switch',
       group: gettext('Tables'), mode: ['edit', 'create'],
-      deps: ['name', 'pubtable', 'all_table'], readonly: (state)  => {
+      deps: ['name', 'pubtable', 'all_table', 'all_sequences'], readonly: (state)  => {
         if(obj.isNew(state))
           return obj.isTable(state);
         else
@@ -280,7 +315,7 @@ export default class PublicationSchema extends BaseUISchema {
     },{
       id: 'pubschema', label: gettext('Tables in Schema'), type: 'select',
       controlProps: { allowClear: true, multiple: true, creatable: true },
-      options: this.fieldOptions.allSchemas, deps: ['all_table','pubtable'], 
+      options: this.fieldOptions.allSchemas, deps: ['all_table', 'all_sequences', 'pubtable'],
       disabled: (state)=>{return obj.isColumn(state) || obj.isAllTable(state);},
       group: this.version < 150000 ? null : gettext('Tables'), mode: ['edit', 'create', 'properties'],
       min_version: 150000, 
@@ -288,7 +323,7 @@ export default class PublicationSchema extends BaseUISchema {
     {
       id: 'pubtable_names', label: gettext('Tables'), type: 'text', 
       group: gettext('Tables'), mode: ['properties'],
-      deps: ['all_table'], disabled: obj.isAllTable,
+      deps: ['all_table', 'all_sequences'], disabled: obj.isAllTable,
     },
     {
       id: 'pubtable', label: this.version < 150000 ? gettext('Tables') : gettext(''), 
@@ -296,7 +331,7 @@ export default class PublicationSchema extends BaseUISchema {
       controlProps: this.version < 150000 ? { allowClear: true, multiple: true, creatable: true } : null,
       options: this.version < 150000 ? this.fieldOptions.allTables : [],
       group: gettext('Tables'), mode: ['edit', 'create'],
-      deps: ['all_table'], disabled: obj.isAllTable, schema: this.version < 150000 ? null : this.paramSchema,
+      deps: ['all_table', 'all_sequences'], disabled: obj.isAllTable, schema: this.version < 150000 ? null : this.paramSchema,
       uniqueCol: this.version < 150000 ? null : ['table_name'], 
       canAdd: this.version < 150000 ? null : (state)=> !obj.isConnected(state),
       canDelete: this.version<150000?null : (state)=> !obj.isConnected(state),

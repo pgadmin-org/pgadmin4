@@ -12,6 +12,12 @@ notes for it.
    :maxdepth: 1
 
 
+   release_notes_9_21
+   release_notes_9_20
+   release_notes_9_19
+   release_notes_9_18
+   release_notes_9_17
+   release_notes_9_16
    release_notes_9_15
    release_notes_9_14
    release_notes_9_13
