@@ -124,3 +124,20 @@ class TestPartitionedForeignKeyConstraints(BaseTestGenerator):
             for tpl in (nodes_tpl, props_tpl):
                 cursor.execute(tpl.render(tid=table_oids['fk_pr2a']))
                 self.assertEqual(1, len(cursor.fetchall()))
+
+            # Creating an unnamed FK to a partitioned table should resolve to
+            # the parent constraint, not one of its per-partition copies
+            cursor.execute("""
+                ALTER TABLE fk_child ADD COLUMN parent_id2 int;
+                ALTER TABLE fk_child
+                    ADD FOREIGN KEY (parent_id2) REFERENCES fk_parent (id);
+            """)
+            connection.commit()
+
+            oid_tpl = file_as_template(os.path.join(
+                os.path.dirname(__file__), "..", "12_plus",
+                "get_oid_with_transaction.sql"
+            ))
+            cursor.execute(oid_tpl.render(tid=table_oids['fk_child']))
+            row = cursor.fetchone()
+            self.assertEqual('fk_child_parent_id2_fkey', row[1])
