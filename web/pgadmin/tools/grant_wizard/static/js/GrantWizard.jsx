@@ -21,6 +21,7 @@ import getApiInstance from '../../../../static/js/api_instance';
 import SchemaView from '../../../../static/js/SchemaView';
 import PropTypes from 'prop-types';
 import PrivilegeSchema from './privilege_schema.ui';
+import { skipSchemasOnSelectAll } from './select_rows';
 import { usePgAdmin } from '../../../../static/js/PgAdminProvider';
 
 export default function GrantWizard({ sid, did, nodeInfo, nodeData, onClose }) {
@@ -240,6 +241,9 @@ export default function GrantWizard({ sid, did, nodeInfo, nodeData, onClose }) {
         case 'Package':
           object_type = 'package';
           break;
+        case 'Schema':
+          object_type = 'schema';
+          break;
         default:
           break;
         }
@@ -284,7 +288,10 @@ export default function GrantWizard({ sid, did, nodeInfo, nodeData, onClose }) {
             data={tableData}
             hasSelectRow={true}
             selectedRows={selectedRows}
-            setSelectedRows={setSelectedRows}
+            setSelectedRows={(updater) => setSelectedRows((prev) => {
+              const next = _.isFunction(updater) ? updater(prev) : updater;
+              return skipSchemasOnSelectAll(prev, next, tableData);
+            })}
           />
         </Box>
         <FormFooterMessage type={MESSAGE_TYPE.ERROR} message={errMsg} onClose={onErrClose} />

@@ -35,6 +35,18 @@ to scroll through the list of all accessible objects.
     * The schema in which the object resides in the *Schema* field
     * The object name in the *Name* field.
 
+* Schemas are listed too, with the object type *Schema*, when the wizard is
+  opened from a database or schema node. Select a schema row to grant
+  privileges on the schema itself: *USAGE* lets a role access the objects in
+  the schema (it still needs privileges on the objects themselves), and
+  *CREATE* lets it create objects there. Granting privileges on the objects in
+  a schema does not grant *USAGE* on the schema, so select the schema row as
+  well when the role needs to reach those objects. The *USAGE* privilege also
+  applies to any sequences you select, and a privilege is only applied to
+  the object types it is valid for.
+  The *Select All Rows* checkbox does not select the schema rows; tick those
+  individually.
+
 Click the *Next* button to continue, or the *X* button to close the wizard
 without modifying privileges.
 
