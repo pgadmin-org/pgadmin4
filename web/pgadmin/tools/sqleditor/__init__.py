@@ -47,7 +47,8 @@ from pgadmin.utils import PgAdminModule
 from pgadmin.utils import get_storage_directory, str_to_bool
 from pgadmin.utils.ajax import make_json_response, bad_request, \
     success_return, internal_server_error, service_unavailable, gone
-from pgadmin.utils.driver import get_driver
+from pgadmin.utils.driver import get_driver, new_conn_id, \
+    release_conn_by_id
 from pgadmin.utils.driver.abstract import BaseDriver
 from pgadmin.utils.crypto import encrypt
 from pgadmin.utils.master_password import get_crypt_key
@@ -94,6 +95,12 @@ _NODES_SQL = 'nodes.sql'
 # part-way through on Windows (#9915).
 DOWNLOAD_BATCH_SIZE = 2000
 sqleditor_close_session_lock = Lock()
+# Query Tool connection ids. A prefix keeps a newly chosen id from matching
+# a numeric id that another tool still generates, or a numeric entry left in
+# the connection manager. The suffix is a UUID4 in hex, so two Query Tool
+# connections cannot pick the same id either. Transaction ids stay numeric.
+_CONN_ID_PREFIX = 'qt_'
+_CONN_ID_AC_PREFIX = 'qtac_'
 # SQLAutoComplete objects, keyed by _auto_complete_key(). Each one holds a
 # live connection belonging to the session that created it, so the key must
 # include the session as well as the client-chosen transaction id; otherwise
@@ -287,8 +294,9 @@ def initialize_viewdata(trans_id, cmd_type, obj_type, sgid, sid, did, obj_id):
     else:
         kwargs['encpass'] = None
 
-    # Create asynchronous connection using random connection id.
-    conn_id = str(secrets.choice(range(1, 9999999)))
+    # Create the asynchronous connection with an id that cannot collide
+    # with a numeric id already held by the connection manager.
+    conn_id = new_conn_id(_CONN_ID_PREFIX)
     try:
         manager = get_driver(PG_DEFAULT_DRIVER).connection_manager(sid)
         # default_conn is same connection which is created when user connect to
@@ -610,13 +618,15 @@ def _has_custom_credentials(manager, **kwargs):
 
 
 def _init_sqleditor(trans_id, connect, sgid, sid, did, dbname=None, **kwargs):
-    # Create asynchronous connection using random connection id.
-    conn_id = kwargs['conn_id'] if 'conn_id' in kwargs else str(
-        secrets.choice(range(1, 9999999)))
+    # Reuse a connection id the caller already opened, so this session
+    # keeps that connection. Otherwise mint one that cannot collide with
+    # a numeric id.
     if 'conn_id' in kwargs:
-        kwargs.pop('conn_id')
+        conn_id = kwargs.pop('conn_id')
+    else:
+        conn_id = new_conn_id(_CONN_ID_PREFIX)
 
-    conn_id_ac = str(secrets.choice(range(1, 9999999)))
+    conn_id_ac = new_conn_id(_CONN_ID_AC_PREFIX)
     server = get_server(sid)
     if server is None:
         return True, internal_server_error(
@@ -927,40 +937,28 @@ def close_sqleditor_session(trans_id):
     # connection about to be released.
     auto_complete_objects.pop(_auto_complete_key(trans_id), None)
 
-    if 'gridData' in session and str(trans_id) in session['gridData']:
-        cmd_obj_str = session['gridData'][str(trans_id)]['command_obj']
-        # Use pickle.loads function to get the command object
-        cmd_obj = pickle.loads(cmd_obj_str)
+    if 'gridData' not in session or str(trans_id) not in session['gridData']:
+        return
 
-        # if connection id is None then no need to release the connection
-        if cmd_obj.conn_id is not None:
-            manager = get_driver(
-                PG_DEFAULT_DRIVER).connection_manager(cmd_obj.sid)
-            if manager is not None:
-                conn = manager.connection(
-                    did=cmd_obj.did, conn_id=cmd_obj.conn_id)
+    cmd_obj_str = session['gridData'][str(trans_id)]['command_obj']
+    # Use pickle.loads function to get the command object
+    cmd_obj = pickle.loads(cmd_obj_str)
 
-                # Release the connection
-                if conn.connected():
-                    conn.cancel_transaction(cmd_obj.conn_id, cmd_obj.did)
-                    manager.release(did=cmd_obj.did, conn_id=cmd_obj.conn_id)
-                    # Check if all the connections of the adhoc server is
-                    # closed then delete the server from the pgadmin database.
-                    check_and_delete_adhoc_server(cmd_obj.sid)
+    manager = get_driver(PG_DEFAULT_DRIVER).connection_manager(cmd_obj.sid)
+    if manager is None:
+        return
 
-        # Close the auto complete connection
-        if hasattr(cmd_obj, 'conn_id_ac') and cmd_obj.conn_id_ac is not None:
-            manager = get_driver(
-                PG_DEFAULT_DRIVER).connection_manager(cmd_obj.sid)
-            if manager is not None:
-                conn = manager.connection(
-                    did=cmd_obj.did, conn_id=cmd_obj.conn_id_ac)
+    # if connection id is None then no need to release the connection
+    release_conn_by_id(manager, cmd_obj.conn_id, cmd_obj.did)
+    # A command stored by an older version, or a View/Edit Data command,
+    # has no autocomplete connection id.
+    if hasattr(cmd_obj, 'conn_id_ac'):
+        release_conn_by_id(manager, cmd_obj.conn_id_ac, cmd_obj.did)
 
-                # Release the connection
-                if conn.connected():
-                    conn.cancel_transaction(cmd_obj.conn_id_ac, cmd_obj.did)
-                    manager.release(did=cmd_obj.did,
-                                    conn_id=cmd_obj.conn_id_ac)
+    # Check if all the connections of the adhoc server are closed, then
+    # delete the server. Done after both releases, so a disconnected
+    # entry that was just removed is not still counted as open.
+    check_and_delete_adhoc_server(cmd_obj.sid)
 
 
 def check_transaction_status(trans_id, auto_comp=False):
@@ -2700,12 +2698,17 @@ def get_new_connection_data(sgid=None, sid=None):
             conn = manager.connection()
             connected = conn.connected()
             group_name = server.servergroup.name
+            # The group the Object Explorer lists the server under, which
+            # for a shared server is the owner's, not the one in this
+            # user's overlay.
+            group_id = server.servergroup_id
             # A user who does not own a shared server is shown their own
             # view of it, never the owner's credentials.
             server = driver._manager_source(server)
             server_group_data[group_name].append({
                 'label': server.name,
                 "value": server.id,
+                'sgid': group_id,
                 'image': server_icon_and_background(connected, manager,
                                                     server),
                 'fgcolor': server.fgcolor,

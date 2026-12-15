@@ -18,4 +18,7 @@ ALTER FOREIGN TABLE public."FT1_$%{}[]()&*^!@""'`\/#"
 COMMENT ON FOREIGN TABLE public."FT1_$%{}[]()&*^!@""'`\/#"
     IS 'Test Comment';
 
+COMMENT ON COLUMN public."FT1_$%{}[]()&*^!@""'`\/#".col1
+    IS 'col1 comment';
+
 GRANT ALL ON TABLE public."FT1_$%{}[]()&*^!@""'`\/#" TO PUBLIC, enterprisedb;

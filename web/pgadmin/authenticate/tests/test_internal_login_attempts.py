@@ -28,7 +28,8 @@ from pgadmin.authenticate.registry import AuthSourceRegistry
 from pgadmin.model import db, User
 from pgadmin.utils.constants import INTERNAL, KERBEROS, LDAP
 from pgadmin.utils.route import BaseTestGenerator
-from regression.python_test_utils.test_utils import login_tester_account
+from regression.python_test_utils.test_utils import login_tester_account, \
+    load_ldap_auth_source
 from regression.python_test_utils.user_utils import add_user
 
 USERNAME = 'login-attempts-user@example.com'
@@ -127,8 +128,9 @@ class InternalLoginAttemptsTestCase(BaseTestGenerator):
 
     def runTest(self):
         # The auth sources are registered in server mode only, so they are
-        # looked up here rather than when the module is imported.
-        ldap = AuthSourceRegistry._registry[LDAP]
+        # looked up here rather than when the module is imported. LDAP is
+        # only registered at start when it is configured, so load it here.
+        ldap = load_ldap_auth_source().LDAPAuthentication
         kerberos = AuthSourceRegistry._registry[KERBEROS]
         with ExitStack() as stack:
             stack.enter_context(patch.object(

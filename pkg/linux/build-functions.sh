@@ -276,6 +276,7 @@ _build_runtime() {
 
     cp "${SOURCEDIR}/runtime/package.json" "${BUNDLEDIR}/resources/app"
     cp "${SOURCEDIR}/runtime/.yarnrc.yml" "${BUNDLEDIR}/resources/app"
+    cp "${SOURCEDIR}/runtime/yarn.lock" "${BUNDLEDIR}/resources/app"
 
     # Install the runtime node_modules
     pushd "${BUNDLEDIR}/resources/app" > /dev/null || exit
@@ -285,10 +286,17 @@ _build_runtime() {
             exit 1
         fi
         yarn set version "${YARN_VERSION}"
+        # Install from the committed lockfile, failing if it does not match
+        # package.json. 'yarn workspaces focus' has no --immutable option and
+        # silently re-resolves anything the lockfile does not cover, so a full
+        # immutable install (without running build scripts, such as the
+        # electron download) checks the lockfile first, and the focused
+        # install then drops the dev dependencies.
+        yarn install --immutable --mode=skip-build
         yarn workspaces focus --production
 
-        # remove the yarn cache
-        rm -rf .yarn .yarn*
+        # remove the yarn cache and lockfile
+        rm -rf .yarn .yarn* yarn.lock
     popd > /dev/null || exit
 
     # Create the icon

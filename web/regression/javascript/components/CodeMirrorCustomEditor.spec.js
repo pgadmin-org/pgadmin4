@@ -381,6 +381,33 @@ describe('CodeMirrorCustomEditorView', ()=>{
     expect(editor.state.doc.toString()).toEqual('select 1;');
   });
 
+  // Electron focuses the menu bar on an Alt release when the last Alt
+  // keydown was left unhandled, so the editor cancels the (auto-repeated)
+  // Alt keydowns that follow an Alt+click until Alt is released. #7773
+  describe.each([
+    ['plain Alt press', [], false],
+    ['Alt held after Alt+click', ['altMouseDown'], true],
+    ['Alt held after a click without Alt', ['mouseDown'], false],
+    ['Alt pressed again after release', ['altMouseDown', 'altUp'], false],
+    ['Alt pressed again after blur', ['altMouseDown', 'blur'], false],
+  ])('Alt keydown with %s', (_label, steps, prevented)=>{
+    it(`is ${prevented ? '' : 'not '}cancelled`, ()=>{
+      const dom = editor.contentDOM;
+      const actions = {
+        altMouseDown: ()=>dom.dispatchEvent(new MouseEvent('mousedown', {bubbles: true, altKey: true})),
+        mouseDown: ()=>dom.dispatchEvent(new MouseEvent('mousedown', {bubbles: true})),
+        altUp: ()=>dom.dispatchEvent(new KeyboardEvent('keyup', {bubbles: true, key: 'Alt'})),
+        blur: ()=>dom.dispatchEvent(new FocusEvent('blur')),
+      };
+      steps.forEach((s)=>actions[s]());
+      const keydown = new KeyboardEvent('keydown', {
+        bubbles: true, cancelable: true, key: 'Alt', altKey: true, repeat: true,
+      });
+      dom.dispatchEvent(keydown);
+      expect(keydown.defaultPrevented).toBe(prevented);
+    });
+  });
+
   describe('replaceSelection', ()=>{
     it('keeps the replaced selection selected', ()=>{
       cmRerender({value: 'select 1;'});

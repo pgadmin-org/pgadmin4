@@ -83,13 +83,45 @@ class TestExplainPlanTemplates(BaseTestGenerator):
                                       'SELECT * FROM places'
             )
         ),
+        (
+            'PostgreSQL 19 enables I/O for Explain Analyze',
+            dict(
+                template_path='sqleditor/sql/#190000#/explain_plan.sql',
+                input_parameters=dict(sql='SELECT 1', format='json',
+                                      analyze=True, io=True),
+                expected_return_value='EXPLAIN '
+                                      '(FORMAT JSON, ANALYZE true, IO true) '
+                                      'SELECT 1'
+            )
+        ),
+        (
+            'PostgreSQL 19 omits I/O for plain Explain',
+            dict(
+                template_path='sqleditor/sql/#190000#/explain_plan.sql',
+                input_parameters=dict(sql='SELECT 1', format='json',
+                                      analyze=False, io=True),
+                expected_return_value='EXPLAIN '
+                                      '(FORMAT JSON, ANALYZE false) SELECT 1'
+            )
+        ),
+        (
+            'PostgreSQL 18 ignores I/O',
+            dict(
+                template_path='sqleditor/sql/#180000#/explain_plan.sql',
+                input_parameters=dict(sql='SELECT 1', format='json',
+                                      analyze=True, io=True),
+                expected_return_value='EXPLAIN '
+                                      '(FORMAT JSON, ANALYZE true) SELECT 1'
+            )
+        ),
     ]
 
     def setUp(self):
-        self.loader = VersionedTemplateLoader(FakeApp())
+        self.app = FakeApp()
+        self.app.jinja_env.loader = VersionedTemplateLoader(self.app)
 
     def runTest(self):
-        with FakeApp().app_context():
+        with self.app.app_context():
             result = render_template(self.template_path,
                                      **self.input_parameters)
             self.assertEqual(

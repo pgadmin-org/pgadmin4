@@ -118,3 +118,20 @@ export function getBaseLayers(provider) {
 
   return layers;
 }
+
+function coordinateValues(geoJSON) {
+  if (geoJSON?.type === 'GeometryCollection') {
+    return (geoJSON.geometries ?? []).flatMap(coordinateValues);
+  }
+  return [geoJSON?.coordinates ?? []].flat(Infinity);
+}
+
+// Returns true when a GeoJSON geometry has at least one coordinate and every
+// coordinate is a finite number. Leaflet cannot compute bounds for an empty
+// geometry (POLYGON EMPTY, LINESTRING EMPTY, an empty collection and so on),
+// and throws on a NaN coordinate (POINT EMPTY in WKB), so such geometries
+// must be left off the map rather than handed to it.
+export function hasRenderableCoordinates(geoJSON) {
+  const values = coordinateValues(geoJSON);
+  return values.length > 0 && values.every(Number.isFinite);
+}

@@ -11,7 +11,7 @@ import BaseUISchema from 'sources/SchemaView/base_schema.ui';
 import _ from 'lodash';
 import { isEmptyString } from 'sources/validators';
 export default class CheckConstraintSchema extends BaseUISchema {
-  constructor() {
+  constructor(nodeInfo) {
     super({
       name: undefined,
       oid: undefined,
@@ -21,6 +21,8 @@ export default class CheckConstraintSchema extends BaseUISchema {
       convalidated: true,
       conenforced: true,
     });
+
+    this.nodeInfo = nodeInfo;
   }
 
   get idAttribute() {
@@ -40,6 +42,23 @@ export default class CheckConstraintSchema extends BaseUISchema {
       return !_.isUndefined(state.oid);
     }
     return !this.isNew(state);
+  }
+
+  // PostgreSQL 19 and later can change whether an existing check
+  // constraint is enforced.
+  canAlterEnforced() {
+    let version = this.top?.getServerVersion?.() ?? this.getServerVersion();
+    return (version ?? 0) >= 190000;
+  }
+
+  getOrigData(state) {
+    if(this.inTable && this.top) {
+      return _.find(
+        this.top.origData['check_constraint'],
+        (r) => r.oid == state.oid
+      ) || {};
+    }
+    return this.origData || {};
   }
 
   get baseFields() {
@@ -85,22 +104,38 @@ export default class CheckConstraintSchema extends BaseUISchema {
       readonly: obj.isReadonly,
     },{
       // PostgreSQL 18 cannot change whether an existing check constraint
-      // is enforced, so the switch is only editable for a new one.
+      // is enforced, so there the switch is only editable for a new one.
       id: 'conenforced', label: gettext('Enforced?'), type: 'switch', cell: 'switch',
       group: gettext('Definition'), mode: ['properties', 'create', 'edit'],
-      min_version: 180000, readonly: obj.isReadonly,
+      min_version: 180000, readonly: (state)=>{
+        return obj.isReadonly(state) && !obj.canAlterEnforced();
+      },
     },{
       id: 'convalidated', label: gettext('Don\'t validate?'), type: 'switch', cell: 'switch',
       group: gettext('Definition'), min_version: 90200,
       deps: ['conenforced'],
-      depChange: (state)=>{
+      depChange: (state, source)=>{
         // A NOT ENFORCED check constraint is never validated.
         if(state.conenforced === false) {
           return {convalidated: true};
         }
+        if(!obj.isNew(state) && _.last(source) === 'conenforced') {
+          let origData = obj.getOrigData(state);
+          // Switching enforcement back restores the original validation,
+          // and enforcing a check constraint that was not enforced
+          // validates it.
+          return {
+            convalidated: origData.conenforced === false ?
+              false : origData.convalidated,
+          };
+        }
       },
       readonly: (state)=>{
         if(state.conenforced === false) {
+          return true;
+        }
+        // Enforcing an existing check constraint also validates it.
+        if(!obj.isNew(state) && obj.getOrigData(state).conenforced === false) {
           return true;
         }
         // If we are in table edit mode then

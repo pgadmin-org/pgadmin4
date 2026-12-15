@@ -92,28 +92,32 @@ class Driver(BaseDriver):
                 pga_user = self._current_pga_user()
                 for server in servers:
                     server = self._manager_source(server)
-                    manager = managers[str(server.id)] = \
-                        ServerManager(server)
+                    manager = ServerManager(server)
                     manager.pga_user = pga_user
-                    if server.id in session_managers:
-                        saved = session_managers[server.id]
-                        if self._saved_state_is_stale(
-                                saved, server, pga_user):
-                            # The persisted blob was serialized under
-                            # this numeric id by whatever Server row
-                            # held it before (e.g. the configuration
-                            # database was reset or restored without
-                            # restarting pgAdmin), so it no longer
-                            # describes this row. Restoring it would
-                            # hand the new row the previous row's
-                            # password/connection state. The same goes
-                            # for state saved by a different pgAdmin
-                            # user on this browser session. Drop it and
-                            # let the manager start clean.
-                            manager.update_session()
-                        else:
-                            manager._restore(saved)
-                            manager.update_session()
+                    # Held until the manager is restored, so that a
+                    # request on another thread that finds it in
+                    # managers waits for that in connection_manager().
+                    with manager.restore_lock:
+                        managers[str(server.id)] = manager
+                        if server.id in session_managers:
+                            saved = session_managers[server.id]
+                            if self._saved_state_is_stale(
+                                    saved, server, pga_user):
+                                # The persisted blob was serialized under
+                                # this numeric id by whatever Server row
+                                # held it before (e.g. the configuration
+                                # database was reset or restored without
+                                # restarting pgAdmin), so it no longer
+                                # describes this row. Restoring it would
+                                # hand the new row the previous row's
+                                # password/connection state. The same goes
+                                # for state saved by a different pgAdmin
+                                # user on this browser session. Drop it and
+                                # let the manager start clean.
+                                manager.update_session()
+                            else:
+                                manager._restore(saved)
+                                manager.update_session()
             return managers
 
         return {}
@@ -319,7 +323,12 @@ class Driver(BaseDriver):
                 manager = managers[str(sid)]
                 pga_user = self._current_pga_user()
                 manager_source = self._manager_source(server_data)
-                with connection_restore_lock:
+                # This manager's lock, not connection_restore_lock: the
+                # reconnect below can wait for the connection timeout of
+                # a server that cannot be reached (for example after a
+                # VPN change), and must not hold up requests for other
+                # servers whilst it does.
+                with manager.restore_lock:
                     if self._manager_is_stale(
                             manager, manager_source, pga_user):
                         # The id has been reused by an unrelated Server

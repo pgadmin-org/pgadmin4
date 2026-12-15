@@ -336,6 +336,7 @@ REM Main build sequence Ends
 
     COPY "%WD%\runtime\package.json" "%BUILDROOT%\runtime\resources\app\" > nul || EXIT /B 1
     COPY "%WD%\runtime\.yarnrc.yml" "%BUILDROOT%\runtime\resources\app\" > nul || EXIT /B 1
+    COPY "%WD%\runtime\yarn.lock" "%BUILDROOT%\runtime\resources\app\" > nul || EXIT /B 1
 
     CD "%BUILDROOT%\runtime\resources\app\"
 
@@ -346,10 +347,18 @@ REM Main build sequence Ends
         EXIT /B 1
     )
     CALL yarn set version %YARN_VERSION% || EXIT /B 1
+    REM Install from the committed lockfile, failing if it does not match
+    REM package.json. 'yarn workspaces focus' has no --immutable option and
+    REM silently re-resolves anything the lockfile does not cover, so a full
+    REM immutable install (without running build scripts, such as the
+    REM electron download) checks the lockfile first, and the focused
+    REM install then drops the dev dependencies.
+    CALL yarn install --immutable --mode=skip-build || EXIT /B 1
     CALL yarn workspaces focus --production || EXIT /B 1
 
-    ECHO Removing yarn cache...
+    ECHO Removing yarn cache and lockfile...
     RD /Q /S "%BUILDROOT%\runtime\resources\app\.yarn" 1> nul 2>&1
+    DEL /q "%BUILDROOT%\runtime\resources\app\yarn.lock" 1> nul 2>&1
 
     ECHO Downloading Electron to %TMPDIR%...
     REM Get a fresh copy of electron.
@@ -548,14 +557,20 @@ REM must be unique, which the script checks.
 REM Sign the components that we build ourselves: the runtime executable, and
 REM the PostgreSQL and Kerberos utilities and libraries obtained from the
 REM winpgbuild project, all of which are staged into the runtime directory by
-REM :CREATE_RUNTIME_ENV. The Electron, Python and VC++ runtime components are
-REM deliberately left alone, as they are third party binaries that we do not
-REM build, and signing them would replace any signature of their own. Names
-REM are matched as patterns as some of the libraries include version numbers,
-REM and some of them are optional.
+REM :CREATE_RUNTIME_ENV. Names are matched as patterns as some of the
+REM libraries include version numbers, and some of them are optional. These are
+REM named rather than found, because the runtime executable is Electron's with
+REM its resources rewritten by rcedit, which would break any signature it had.
+REM
+REM Then sign everything else in the Python and runtime directories that has no
+REM signature of its own: see :SIGN_UNSIGNED.
 :SIGN_COMPONENTS
     IF "%PGADMIN_WINDOWS_CSC%" == "" (
         ECHO Skipping code signing ^(PGADMIN_WINDOWS_CSC is not set^)...
+        REM Still list what would be signed, so that an unsigned build, such
+        REM as the one in CI, runs the listing script too.
+        ECHO Finding unsigned files in the Python and runtime directories...
+        powershell -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "%WD%\pkg\win32\list-unsigned.ps1" -OutDir "%TMPDIR%\unsigned" -ListOnly "%BUILDROOT%\python" "%BUILDROOT%\runtime" || EXIT /B 1
         EXIT /B 0
     )
 
@@ -582,6 +597,52 @@ REM and some of them are optional.
         EXIT /B 1
     )
     CALL :SIGN_FILES !COMPONENTS! || EXIT /B 1
+    ENDLOCAL
+
+    CALL :SIGN_UNSIGNED || EXIT /B 1
+
+    EXIT /B 0
+
+
+REM Sign the executables and libraries in the Python and runtime directories
+REM that have no signature of their own: the extension modules and libraries
+REM that pip installs from wheels, and anything Electron ships unsigned.
+REM Their authors do not sign them, and Windows' Smart App Control
+REM refuses to load unsigned native code that Microsoft's reputation service
+REM does not recognise, which a new build of a wheel can easily be (#11095).
+REM Anything already signed, such as Python's own files from python.org, keeps
+REM its signature. pkg\win32\list-unsigned.ps1 finds the files and splits them
+REM into batches that sign-files.bat can take, each costing one PIN prompt.
+:SIGN_UNSIGNED
+    CALL :LIST_UNSIGNED || EXIT /B 1
+
+    ECHO Signing the unsigned files in the Python and runtime directories...
+    FOR %%b IN ("%TMPDIR%\unsigned\batch-*.txt") DO (
+        CALL :SIGN_LIST "%%~b" || EXIT /B 1
+    )
+
+    ECHO Checking that no unsigned files remain...
+    powershell -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "%WD%\pkg\win32\list-unsigned.ps1" -OutDir "%TMPDIR%\unsigned-check" -FailIfAny "%BUILDROOT%\python" "%BUILDROOT%\runtime" || EXIT /B 1
+
+    EXIT /B 0
+
+
+REM Write the batches of unsigned files to %TMPDIR%\unsigned. See
+REM :SIGN_UNSIGNED.
+:LIST_UNSIGNED
+    ECHO Finding unsigned files in the Python and runtime directories...
+    IF EXIST "%TMPDIR%\unsigned" RD /S /Q "%TMPDIR%\unsigned" || EXIT /B 1
+    powershell -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "%WD%\pkg\win32\list-unsigned.ps1" -OutDir "%TMPDIR%\unsigned" "%BUILDROOT%\python" "%BUILDROOT%\runtime" || EXIT /B 1
+
+    EXIT /B 0
+
+
+REM Sign the files listed, one per line, in the file named by the argument.
+:SIGN_LIST
+    SETLOCAL EnableDelayedExpansion
+    SET "FILES="
+    FOR /F "usebackq delims=" %%f IN ("%~1") DO SET "FILES=!FILES! "%%f""
+    CALL :SIGN_FILES !FILES! || EXIT /B 1
     ENDLOCAL
 
     EXIT /B 0

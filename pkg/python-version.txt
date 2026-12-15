@@ -27,5 +27,5 @@
 # any given tag only carries the CPython releases that were current when it was
 # cut.
 
-PYTHON_VERSION=3.15.2
-PYTHON_BUILD_STANDALONE_TAG=20261110
+PYTHON_VERSION=3.15.3
+PYTHON_BUILD_STANDALONE_TAG=20261208

@@ -163,16 +163,9 @@ ALTER TABLE IF EXISTS {{conn|qtIdent(data.schema, data.name)}}
 {% endif %}
 {% if o_data.autovacuum_custom and data.autovacuum_custom == false %}
 ALTER TABLE IF EXISTS {{conn|qtIdent(data.schema, data.name)}} RESET (
-    autovacuum_enabled,
-    autovacuum_analyze_scale_factor,
-    autovacuum_analyze_threshold,
-    autovacuum_freeze_max_age,
-    autovacuum_vacuum_cost_delay,
-    autovacuum_vacuum_cost_limit,
-    autovacuum_vacuum_scale_factor,
-    autovacuum_vacuum_threshold,
-    autovacuum_freeze_min_age,
-    autovacuum_freeze_table_age
+    autovacuum_enabled{% for opt in o_data.vacuum_table %},
+    {{ opt.name }}{% endfor %}
+
 );
 {% else %}
 {% if (data.autovacuum_enabled in ('t', 'f') and data.autovacuum_enabled != o_data.autovacuum_enabled) or has_vacuum_set %}
@@ -219,16 +212,9 @@ ALTER TABLE IF EXISTS {{conn|qtIdent(data.schema, data.name)}} RESET (
 {% endif %}
 {% if o_data.toast_autovacuum and data.toast_autovacuum == false %}
 ALTER TABLE IF EXISTS {{conn|qtIdent(data.schema, data.name)}} RESET (
-    toast.autovacuum_enabled,
-    toast.autovacuum_freeze_max_age,
-    toast.autovacuum_vacuum_cost_delay,
-    toast.autovacuum_vacuum_cost_limit,
-    toast.autovacuum_vacuum_scale_factor,
-    toast.autovacuum_vacuum_threshold,
-    toast.autovacuum_freeze_min_age,
-    toast.autovacuum_freeze_table_age,
-    toast.autovacuum_analyze_threshold,
-    toast.autovacuum_analyze_scale_factor
+    toast.autovacuum_enabled{% for opt in o_data.vacuum_toast %},
+    toast.{{ opt.name }}{% endfor %}
+
 );
 {% else %}
 {% if (data.toast_autovacuum_enabled in ('t', 'f') and data.toast_autovacuum_enabled != o_data.toast_autovacuum_enabled) or has_vacuum_toast_set %}

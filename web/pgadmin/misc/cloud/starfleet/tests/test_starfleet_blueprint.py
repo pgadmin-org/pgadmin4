@@ -32,7 +32,8 @@ def _fake_client_class(routes, mint_error=None):
 
         def __init__(self, api_url=None, client_id=None,
                      client_secret=None, token=None, expires_at=None,
-                     http=None, ca_certs=None, tenant_id=None, refresh=None):
+                     http=None, ca_certs=None, tenant_id=None, refresh=None,
+                     ssl_context=None):
             self.api_url = api_url
             self.ca_certs = ca_certs
             self.token = token

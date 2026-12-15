@@ -9,6 +9,6 @@ AND NOT EXISTS (
     WHERE relnamespace=typnamespace
         AND relname = substring(typname FROM 2)::name
         AND relkind != 'c'))
-{% if not show_system_objects %}
+{% if not show_sys_objects %}
  {{ CATALOG.VALID_TYPE_CATALOGS(server_type) }}
 {% endif %}

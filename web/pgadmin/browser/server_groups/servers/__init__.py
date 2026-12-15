@@ -3038,7 +3038,7 @@ class ServerNode(PGChildNodeView):
 
     def clear_sshtunnel_password(self, gid, sid):
         """
-        This function is used to remove sshtunnel password stored into
+        This function is used to remove the SSH tunnel password stored into
         the pgAdmin's db file.
 
         :param gid:

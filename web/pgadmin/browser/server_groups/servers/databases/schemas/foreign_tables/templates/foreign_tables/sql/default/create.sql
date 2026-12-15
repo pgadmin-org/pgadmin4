@@ -4,6 +4,18 @@
 {% set is_columns = [] %}
 {% if data %}
 CREATE FOREIGN TABLE{% if add_not_exists_clause %} IF NOT EXISTS{% endif %} {{ conn|qtIdent(data.basensp, data.name) }}(
+{### LIKE is accepted from PostgreSQL 18; get_sql() only sets like_relation on such servers. ###}
+{% if data.like_relation %}
+{% set ns = namespace(has_local_cols=false) %}
+{% for c in data.columns or [] %}{% if (not c.inheritedfrom or c.inheritedfrom =='' or  c.inheritedfrom == None or  c.inheritedfrom == 'None' ) %}{% set ns.has_local_cols = true %}{% endif %}{% endfor %}
+    LIKE {{ data.like_relation }}{% if data.like_comments %}
+ INCLUDING COMMENTS{% endif %}{% if data.like_constraints %}
+ INCLUDING CONSTRAINTS{% endif %}{% if data.like_default_value %}
+ INCLUDING DEFAULTS{% endif %}{% if data.like_generated %}
+ INCLUDING GENERATED{% endif %}{% if data.like_statistics %}
+ INCLUDING STATISTICS{% endif %}{% if ns.has_local_cols %},{% endif %}
+
+{% endif %}
 {% if data.columns %}
 {% for c in data.columns %}
 {% if (not c.inheritedfrom or c.inheritedfrom =='' or  c.inheritedfrom == None or  c.inheritedfrom == 'None' ) %}
@@ -15,7 +27,7 @@ CREATE FOREIGN TABLE{% if add_not_exists_clause %} IF NOT EXISTS{% endif %} {{ c
 {% if c.attnotnull %} NOT NULL{% endif %}
 {% if c.defval is defined and c.defval is not none and c.defval != '' and c.colconstype != 'g' %} DEFAULT {{c.defval}}{% endif %}
 {% if c.colconstype == 'g' and c.genexpr and c.genexpr != '' %}
- GENERATED ALWAYS AS {{c.genexpr}} STORED{% endif %}
+ GENERATED ALWAYS AS ({{c.genexpr}}) {% if c.attgenerated == 'v' %}VIRTUAL{% else %}STORED{% endif %}{% endif %}
 {% if c.collname %} COLLATE {{c.collname}}{% endif %}
 {% if not loop.last %},
 {% endif %}
@@ -80,11 +92,6 @@ COMMENT ON COLUMN {{conn|qtIdent(data.basensp, data.name, c.name)}}
 {#===========================================#}
 {% if data.columns and data.columns|length > 0 %}
 {% for c in data.columns %}
-{% if c.description %}
-
-COMMENT ON COLUMN {{conn|qtIdent(data.basensp, data.name, c.name)}}
-    IS {{c.description|qtLiteral(conn)}};
-{% endif %}
 {###  Add variables to column ###}
 {% if c.attoptions and c.attoptions|length > 0 %}
 

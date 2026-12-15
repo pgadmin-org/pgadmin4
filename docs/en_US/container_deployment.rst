@@ -130,6 +130,13 @@ When TLS is enabled, a certificate and key must be provided. Typically these
 should be stored on the host file system and mounted from the container. The
 expected paths are /certs/server.cert and /certs/server.key
 
+The listener requires TLS 1.3 by default. To also accept TLS 1.2 clients, set
+*PGADMIN_CONFIG_TLS_MIN_VERSION* to ``'TLSv1.2'``, including the quotes, as
+described under *PGADMIN_CONFIG_* below. For example, with *docker run*:
+``-e "PGADMIN_CONFIG_TLS_MIN_VERSION='TLSv1.2'"``, or in Docker
+Compose map syntax: ``PGADMIN_CONFIG_TLS_MIN_VERSION: "'TLSv1.2'"``. The same
+setting also governs pgAdmin's outbound HTTPS and LDAP connections.
+
 **PGADMIN_LISTEN_ADDRESS**
 
 *Default: [::]*

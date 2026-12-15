@@ -14,7 +14,7 @@ Supported Database Servers
 
 Bundled PostgreSQL Utilities
 ****************************
-**psql**, **pg_dump**, **pg_dumpall**, **pg_restore**: 18.7
+**psql**, **pg_dump**, **pg_dumpall**, **pg_restore**: 19.0
 
 
 New features

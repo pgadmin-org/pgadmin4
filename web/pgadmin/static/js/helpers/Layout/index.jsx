@@ -445,7 +445,7 @@ export class LayoutDocker {
   }
 
   isTabOpen(panelId) {
-    return Boolean(this.layoutObj.find(panelId));
+    return Boolean(this.layoutObj?.find(panelId));
   }
 
   isTabVisible(panelId) {
@@ -523,7 +523,7 @@ export class LayoutDocker {
     // Add each missing tab next to a sibling from its original panel group,
     // keeping the position it has in the default layout.
     missingNonClosableTabs.forEach((tab) => {
-      const sibling = this.findSiblingTab(tab.id, flatDefault, flatCurrent);
+      const sibling = this.findSiblingPlacement(tab.id, (id) => flatCurrent.some(t => t.id === id));
       if (sibling) {
         this.openTab({
           id: tab.id,
@@ -549,32 +549,36 @@ export class LayoutDocker {
     });
   }
 
-  findSiblingTab(tabId, flatDefault, flatCurrent) {
-    // Find which panel group this tab belongs to in the default layout
-    const findPanelTabs = (box, targetId) => {
-      for (const child of box.children) {
-        if (child.children) {
-          const result = findPanelTabs(child, targetId);
-          if (result) return result;
-        } else if (child.tabs) {
-          const hasTarget = child.tabs.some(t => t.id === targetId);
-          if (hasTarget) return child.tabs.map(t => t.id);
-        }
-      }
-      return null;
-    };
+  /**
+   * Finds an open tab that shares a panel group with the given tab in the
+   * default layout.
+   * @param {string} tabId - id of the tab to find a sibling for.
+   * @param {function} isOpen - predicate telling whether a tab id is open.
+   * @returns {string|undefined} id of the open sibling, if any.
+   */
+  findSiblingTab(tabId, isOpen) {
+    const siblingIds = this.findDefaultTab(tabId)?.panel.tabs.map(t => t.id);
+    return siblingIds?.find(id => id !== tabId && isOpen(id));
+  }
 
-    const siblingIds = findPanelTabs(this.defaultLayout.dockbox, tabId);
+  /**
+   * Finds the open sibling and dock direction needed to restore a default
+   * tab at its original position within its panel group.
+   * @param {string} tabId - id of the tab to place.
+   * @param {function} isOpen - predicate telling whether a tab id is open.
+   * @returns {{id: string, direction: string}|null}
+   */
+  findSiblingPlacement(tabId, isOpen) {
+    const siblingIds = this.findDefaultTab(tabId)?.panel.tabs.map(t => t.id);
     if (!siblingIds) return null;
 
-    const currentIds = flatCurrent.map(t => t.id);
     const tabIdx = siblingIds.indexOf(tabId);
 
     // Prefer the nearest preceding sibling from the default layout and insert
     // after it, so the added tab keeps its default position instead of
     // landing before the sibling (e.g. first in the panel).
     for (let i = tabIdx - 1; i >= 0; i--) {
-      if (currentIds.includes(siblingIds[i])) {
+      if (isOpen(siblingIds[i])) {
         return {id: siblingIds[i], direction: 'after-tab'};
       }
     }
@@ -582,11 +586,140 @@ export class LayoutDocker {
     // No preceding sibling in the current layout: insert before the nearest
     // following sibling that exists.
     for (let i = tabIdx + 1; i < siblingIds.length; i++) {
-      if (currentIds.includes(siblingIds[i])) {
+      if (isOpen(siblingIds[i])) {
         return {id: siblingIds[i], direction: 'middle'};
       }
     }
     return null;
+  }
+
+  /**
+   * Finds a tab in the default layout along with its holding panel and parent box.
+   * @param {string} tabId - id of the tab to look for.
+   * @returns {{tab: object, panel: object, parent: object}|null}
+   */
+  findDefaultTab(tabId) {
+    const search = (box) => {
+      for (const child of box?.children ?? []) {
+        if (child.children) {
+          const result = search(child);
+          if (result) return result;
+        } else {
+          const tab = child.tabs?.find(t => t.id === tabId);
+          if (tab) return {tab, panel: child, parent: box};
+        }
+      }
+      return null;
+    };
+    return search(this.defaultLayout?.dockbox);
+  }
+
+  /**
+   * Works out where a closed default tab should be docked: next to an open
+   * tab of its original panel group, or else beside the neighbouring panel
+   * it sat next to in the default layout.
+   * @param {string} tabId - id of the closed tab.
+   * @returns {{refTabId: string, direction: string}|null} an open tab to dock
+   * against and the rc-dock direction, or null when nothing relevant is open.
+   */
+  findDefaultDockPosition(tabId) {
+    const isOpen = (id) => this.isTabOpen(id);
+    const siblingId = this.findSiblingTab(tabId, isOpen);
+    if (siblingId) {
+      return {refTabId: siblingId, direction: 'middle'};
+    }
+
+    const collectIds = (box) => [
+      ...(box.tabs?.map(t => t.id) ?? []),
+      ...(box.children ?? []).flatMap(collectIds),
+    ];
+    const findAdjacent = (box) => {
+      const children = box?.children ?? [];
+      for (let i = 0; i < children.length; i++) {
+        const child = children[i];
+        if (child.tabs?.some(t => t.id === tabId)) {
+          for (const adjIdx of [i - 1, i + 1]) {
+            const openId = collectIds(children[adjIdx] ?? {}).find(isOpen);
+            if (openId) {
+              const isAfter = i > adjIdx;
+              const direction = box.mode === 'vertical'
+                ? (isAfter ? 'bottom' : 'top')
+                : (isAfter ? 'right' : 'left');
+              return {refTabId: openId, direction};
+            }
+          }
+        } else if (child.children) {
+          const res = findAdjacent(child);
+          if (res) return res;
+        }
+      }
+      return null;
+    };
+    return findAdjacent(this.defaultLayout?.dockbox);
+  }
+
+  /**
+   * Re-opens a closed default tab where it originally was, keeping the size
+   * and other properties of the panel that held it.
+   * @param {string} tabId - id of the default tab to re-open.
+   * @param {string} fallbackTabId - tab whose panel is used when the original
+   * position can't be worked out.
+   */
+  reopenDefaultTab(tabId, fallbackTabId) {
+    const defaultTab = this.findDefaultTab(tabId);
+    if (!defaultTab || this.isTabOpen(tabId)) return;
+
+    const {tab, panel, parent: defaultParent} = defaultTab;
+    const newTab = LayoutDocker.getPanel({id: tab.id, content: tab.content, ...tab.internal});
+    const dockPos = this.findDefaultDockPosition(tabId);
+    const target = this.find(dockPos?.refTabId ?? fallbackTabId);
+    const refPanel = target && ('tabs' in target ? target : target.parent);
+    if (!refPanel) return;
+
+    // Side directions need a panel target in a linear box, and can't split
+    // maximised/floating/windowed panels; other cases join the target's group.
+    if (!['left', 'right', 'top', 'bottom'].includes(dockPos?.direction)
+      || !['horizontal', 'vertical'].includes(refPanel.parent?.mode)) {
+      this.layoutObj.dockMove(newTab, refPanel, 'middle');
+      return;
+    }
+
+    const dockMode = ['left', 'right'].includes(dockPos.direction) ? 'horizontal' : 'vertical';
+    const wasSameAxis = refPanel.parent?.mode === dockMode;
+    const defaultRefTab = this.findDefaultTab(dockPos.refTabId);
+    const defaultRefSize = (
+      defaultRefTab?.parent === defaultParent
+      && typeof defaultRefTab.panel.size === 'number'
+      && defaultRefTab.panel.size >= 0
+    ) ? defaultRefTab.panel.size : 200;
+    const hasChangeLayout = typeof this.layoutObj.changeLayout === 'function';
+
+    if (hasChangeLayout) {
+      this._suppressLayoutChange = true;
+    }
+    try {
+      this.layoutObj.dockMove({
+        ..._.pick(panel, ['size', 'minWidth', 'minHeight', 'maxWidth', 'maxHeight', 'maximizable']),
+        tabs: [newTab],
+      }, refPanel, dockPos.direction);
+    } finally {
+      this._suppressLayoutChange = false;
+    }
+
+    // rc-dock's dockPanelToPanel resets both panels to 200 on perpendicular
+    // splits (or copies refPanel.size on same-axis splits), so restore the
+    // default sizes afterwards and emit a single layout change with them.
+    const reopenedPanel = this.find(tab.id)?.parent;
+    const updatedRefPanel = this.find(dockPos.refTabId)?.parent;
+    if (reopenedPanel && typeof panel.size === 'number' && panel.size >= 0) {
+      reopenedPanel.size = panel.size;
+    }
+    if (!wasSameAxis && updatedRefPanel) {
+      updatedRefPanel.size = defaultRefSize;
+    }
+    if (hasChangeLayout) {
+      this.layoutObj.changeLayout(this.layoutObj.getLayout(), tab.id, dockPos.direction);
+    }
   }
 
   saveLayout(l) {
@@ -760,7 +893,7 @@ export function getDefaultGroup() {
   };
 }
 
-export default function Layout({groups, noContextGroups, getLayoutInstance, layoutId, savedLayout, resetToTabPanel, enableToolEvents=false, isLayoutVisible=true, className, ...props}) {
+export default function Layout({groups, noContextGroups, getLayoutInstance, layoutId, savedLayout, resetToTabPanel, enableToolEvents=false, isLayoutVisible=true, className, allowAddPanel=false, ...props}) {
   const [[contextPos, contextPanelId, contextExtraMenus], setContextPos] = React.useState([null, null, null]);
   const defaultGroups = React.useMemo(()=>({
     'dialogs': getDialogsGroup(),
@@ -854,6 +987,25 @@ export default function Layout({groups, noContextGroups, getLayoutInstance, layo
           }
         });
       }
+
+      // Closed default tabs that can be re-opened, e.g. the Scratch Pad
+      const closedTabs = allowAddPanel ? flatDefaultLayout.filter(
+        (t) => t.internal?.closable && !layoutDockerObj.isTabOpen(t.id)
+      ) : [];
+      if(closedTabs.length > 0) {
+        ret.push({
+          type: 'separator',
+        }, {
+          label: gettext('Add Panel'),
+          getMenuItems: () => closedTabs.map((tab) => ({
+            label: tab.internal?.title || tab.id,
+            callback: () => {
+              layoutDockerObj.reopenDefaultTab(tab.id, panelId);
+              layoutDockerObj.focus(tab.id);
+            }
+          }))
+        });
+      }
     }
     return ret;
   };
@@ -882,7 +1034,7 @@ export default function Layout({groups, noContextGroups, getLayoutInstance, layo
   const flatDefaultLayout = useMemo(()=>{
     const flat = [];
     const flattenLayout = (box)=>{
-      box.children.forEach((child)=>{
+      box?.children?.forEach((child)=>{
         if(child.children) {
           flattenLayout(child);
         }
@@ -891,7 +1043,7 @@ export default function Layout({groups, noContextGroups, getLayoutInstance, layo
         }
       });
     };
-    flattenLayout(props.defaultLayout.dockbox);
+    flattenLayout(props.defaultLayout?.dockbox);
     return flat;
   }, [props.defaultLayout]);
 
@@ -926,6 +1078,9 @@ export default function Layout({groups, noContextGroups, getLayoutInstance, layo
             saveTab={saveTab}
             groups={defaultGroups}
             onLayoutChange={(l, currentTabId, direction)=>{
+              if(layoutDockerObj._suppressLayoutChange) {
+                return;
+              }
               if(Object.values(LAYOUT_EVENTS).indexOf(direction) > -1) {
                 layoutDockerObj.eventBus.fireEvent(LAYOUT_EVENTS[direction.toUpperCase()], currentTabId);
                 layoutDockerObj.saveLayout(l);
@@ -959,7 +1114,8 @@ Layout.propTypes = {
   resetToTabPanel: PropTypes.string,
   enableToolEvents: PropTypes.bool,
   isLayoutVisible: PropTypes.bool,
-  className: PropTypes.string
+  className: PropTypes.string,
+  allowAddPanel: PropTypes.bool
 };
 
 

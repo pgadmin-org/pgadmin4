@@ -31,6 +31,47 @@ def _writable_columns(data, columns_info):
     }
 
 
+def _has_update_rules(conn, command_obj):
+    """
+    True if the table being updated has a rule on UPDATE (other than a
+    view's own _RETURN rule). For a view that is its base table, which the
+    UPDATE is rewritten onto. An UPDATE ... RETURNING is rejected by
+    PostgreSQL on a table with such a rule unless the rule is unconditional
+    and has a RETURNING list, so the save can't ask for the saved row.
+
+    If the check itself fails, play it safe and report that there are rules.
+    It runs in a savepoint of its own: a failed statement would otherwise
+    leave the save's transaction aborted for the UPDATE that follows.
+    """
+    query = (
+        "SELECT EXISTS (SELECT 1 FROM pg_catalog.pg_rewrite r "
+        "JOIN pg_catalog.pg_class c ON c.oid = r.ev_class "
+        "JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace "
+        "WHERE {} AND r.ev_type = '2' AND r.rulename <> '_RETURN')"
+    )
+    if _is_view_command(command_obj):
+        base_oid = getattr(command_obj, '_base_oid', None)
+        if base_oid is None:
+            return True
+        query = query.format("c.oid = %(oid)s::oid")
+        params = {'oid': base_oid}
+    else:
+        query = query.format("n.nspname = %(nsp)s AND c.relname = %(rel)s")
+        params = {'nsp': command_obj.nsp_name,
+                  'rel': command_obj.object_name}
+
+    savepoint = 'save_data_rules'
+    status, _ = conn.execute_void('SAVEPOINT {};'.format(savepoint))
+    if not status:
+        return True
+
+    status, res = conn.execute_scalar(query, params)
+    if not status:
+        conn.execute_void('ROLLBACK TO SAVEPOINT {};'.format(savepoint))
+    conn.execute_void('RELEASE SAVEPOINT {};'.format(savepoint))
+    return not status or bool(res)
+
+
 def _is_view_command(command_obj):
     """
     True for a ViewCommand/MViewCommand target, matched by object_type
@@ -217,15 +258,26 @@ def save_changed_data(changed_data, columns_info, conn, command_obj,
         elif of_type == 'updated':
             list_of_sql[of_type] = []
 
-            # Generated columns are recalculated by the server, so ask the
-            # UPDATE to return their new values for the grid. Only real
-            # (editable) table columns are listed: aliased or duplicate
-            # columns don't match a column name in the table.
+            # The server can change a row beyond the columns that were
+            # edited: it recalculates generated columns, and triggers can
+            # set any column. Ask the UPDATE to return the row as saved, for
+            # the grid to show. Only the columns of the result set are
+            # returned, so the user can already read them, and only real
+            # (editable) table columns are listed: aliased or repeated
+            # columns don't match a column name in the table. Issue #9598.
             returning_cols = [
                 col_name for col_name, col_info in columns_info.items()
-                if col_info.get('is_generated', False) and
-                col_info.get('is_editable', True)
+                if col_info.get('is_editable', True) and
+                col_info.get('display_name', col_name) == col_name
             ]
+            # Without a rule that allows it, RETURNING would make the UPDATE
+            # fail: keep to the generated columns, as before.
+            if returning_cols and changed_data[of_type] and \
+                    _has_update_rules(conn, command_obj):
+                returning_cols = [
+                    col_name for col_name in returning_cols
+                    if columns_info[col_name].get('is_generated', False)
+                ]
 
             for each_row in changed_data[of_type]:
                 data = changed_data[of_type][each_row]['data']
@@ -380,7 +432,7 @@ def save_changed_data(changed_data, columns_info, conn, command_obj,
 
                 row_added = None
                 # Check if we need result data (INSERT with select_sql or
-                # UPDATE returning generated columns)
+                # UPDATE returning the saved row)
                 needs_result = (
                     ('select_sql' in item and item['select_sql']) or
                     item.get('returning_cols', False)
@@ -430,7 +482,7 @@ def save_changed_data(changed_data, columns_info, conn, command_obj,
                     if 'rows' in sel_res and len(sel_res['rows']) > 0:
                         row_added = {
                             item['client_row']: sel_res['rows'][0]}
-                # For UPDATE returning generated columns: use result directly
+                # For UPDATE returning the saved row: use result directly
                 elif item.get('returning_cols', False):
                     if 'rows' in res and len(res['rows']) > 0:
                         row_added = {

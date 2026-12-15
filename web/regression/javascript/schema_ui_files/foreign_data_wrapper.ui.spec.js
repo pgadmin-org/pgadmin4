@@ -8,6 +8,7 @@
 //////////////////////////////////////////////////////////////
 
 
+import _ from 'lodash';
 import BaseUISchema from 'sources/SchemaView/base_schema.ui';
 import ForeignDataWrapperSchema from '../../../pgadmin/browser/server_groups/servers/databases/foreign_data_wrappers/static/js/foreign_data_wrapper.ui';
 import {genericBeforeEach, getCreateView, getEditView, getPropertiesView} from '../genericFunctions';
@@ -26,6 +27,7 @@ describe('ForeignDataWrapperSchema', ()=>{
       role: ()=>[],
       fdwhan: ()=>[],
       fdwvalue: ()=>[],
+      fdwconn: ()=>[],
     },
     {
       fdwowner: 'postgres'
@@ -48,6 +50,11 @@ describe('ForeignDataWrapperSchema', ()=>{
 
   it('properties', async ()=>{
     await getPropertiesView(createSchemaObj(), getInitData);
+  });
+
+  it('connection function needs PostgreSQL 19', ()=>{
+    let field = _.find(createSchemaObj().fields, (f)=>f.id=='fdwconn');
+    expect(field.min_version).toBe(190000);
   });
 });
 

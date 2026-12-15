@@ -49,4 +49,41 @@ describe('ImportExportSchema', ()=>{
     });
   });
 
+  describe('PostgreSQL 18 and 19 COPY options', ()=>{
+    const schemaFor = (serverVersion)=>new ImportExportSchema({columns: ()=>[], serverVersion: serverVersion});
+    const optionValues = (schema, id)=>schema.fields.find((f)=>f.id == id).options.map((o)=>o.value);
+
+    it.each([
+      [170000, ['stop', 'ignore'], ['default', 'verbose']],
+      [180000, ['stop', 'ignore'], ['default', 'verbose', 'silent']],
+      [190000, ['stop', 'ignore', 'set_null'], ['default', 'verbose', 'silent']],
+    ])('offers the options supported by server version %i', (version, onError, logVerbosity)=>{
+      const schema = schemaFor(version);
+      expect(optionValues(schema, 'on_error')).toEqual(onError);
+      expect(optionValues(schema, 'log_verbosity')).toEqual(logVerbosity);
+    });
+
+    describe('header_lines', ()=>{
+      const field = ()=>schemaFor(190000).fields.find((f)=>f.id == 'header_lines');
+      const csvImport = {is_import: true, format: 'csv', header: true};
+
+      it('requires PostgreSQL 19', ()=>{
+        expect(field().min_version).toBe(190000);
+      });
+
+      it.each([
+        ['csv import with header', csvImport, false],
+        ['header off', {...csvImport, header: false}, true],
+        ['text format', {...csvImport, format: 'text'}, true],
+        ['binary format', {...csvImport, format: 'binary'}, true],
+        ['export', {...csvImport, is_import: false}, true],
+      ])('disabled for %s', (_desc, state, disabled)=>{
+        expect(field().disabled(state)).toBe(disabled);
+        expect(field().depChange({...state, header_lines: 3})).toEqual(
+          disabled ? {header_lines: null} : undefined
+        );
+      });
+    });
+  });
+
 });

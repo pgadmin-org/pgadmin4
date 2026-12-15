@@ -24,8 +24,10 @@ import os
 import pickle
 import secrets
 import string
+import tempfile
 import time
 import config
+from contextlib import contextmanager
 from uuid import uuid4
 from threading import Lock
 from flask import current_app, request, flash, redirect, has_request_context
@@ -43,6 +45,11 @@ from werkzeug.security import safe_join
 from werkzeug.exceptions import InternalServerError
 
 from pgadmin.utils.ajax import make_json_response
+
+try:
+    import fcntl
+except ImportError:  # Windows
+    fcntl = None
 
 
 def _calc_hmac(body, secret):
@@ -132,6 +139,66 @@ def _open_session_file(path):
     return os.fdopen(fd, 'wb')
 
 
+# Name of the file, in the session directory, that processes lock whilst
+# they read, merge and rewrite a session file. It is not a session.
+_SESSION_WRITE_LOCK = '.lock'
+
+_MISSING = object()
+
+
+def _unchanged(old, new):
+    """Return True if `new` still equals `old`.
+
+    A value that cannot be compared, or that has no equality beyond
+    identity, counts as changed, so the process holding it keeps it
+    (the last write wins, as it did before session merging).
+    """
+    if old is _MISSING or new is _MISSING:
+        return old is new
+    try:
+        return bool(old == new)
+    except Exception:
+        return False
+
+
+def _merge_session_data(ours, base, theirs, nested=True):
+    """Merge another process's session changes into `ours`, in place.
+
+    `base` is the session as this process last read or wrote it on disk,
+    `ours` is the session as this process holds it now, and `theirs` is
+    what is on disk now. A key this process has not changed since `base`
+    takes the stored value (or is removed, if the stored copy removed
+    it); a key it has changed keeps its own value, so where both sides
+    changed the same key the last write wins.
+
+    Where both copies hold a dict under a key, the merge is repeated one
+    level down, entry by entry, so two processes adding or removing
+    different entries of a mapping such as `gridData` (keyed by
+    transaction id) both keep their change. The dict held in `ours` is
+    updated in place, so code still holding a reference to it sees the
+    merged entries.
+    """
+    for key in list(dict.fromkeys(list(base) + list(ours) + list(theirs))):
+        old = base.get(key, _MISSING)
+        mine = ours.get(key, _MISSING)
+        other = theirs.get(key, _MISSING)
+
+        if nested and isinstance(mine, dict) and isinstance(other, dict):
+            _merge_session_data(
+                mine, old if isinstance(old, dict) else {}, other,
+                nested=False)
+            continue
+
+        if not _unchanged(old, mine):
+            # Changed by this process: keep it.
+            continue
+
+        if other is _MISSING:
+            ours.pop(key, None)
+        elif not _unchanged(mine, other):
+            ours[key] = other
+
+
 sess_lock = Lock()
 LAST_CHECK_SESSION_FILES = None
 
@@ -151,6 +218,24 @@ class ManagedSession(CallbackDict, SessionMixin):
         self.force_write = False
         self.hmac_digest = hmac_digest
         self.permanent = True
+        # The file-HMAC header and the plaintext of the session file as
+        # this process last read or wrote it. The header changes on every
+        # write, so a different header on disk means another process has
+        # written the session since; the plaintext is the common base for
+        # merging that process's changes with this one's.
+        self.disk_header = None
+        self.disk_plaintext = None
+
+    def synced(self, header, plaintext):
+        'Record the session file contents this session now matches'
+        self.disk_header = header
+        self.disk_plaintext = plaintext
+
+    def disk_data(self):
+        'Return the session data as this process last read or wrote it'
+        if self.disk_plaintext is None:
+            return {}
+        return pickle.loads(self.disk_plaintext)[2]
 
     def sign(self, secret):
         if not self.hmac_digest:
@@ -182,6 +267,10 @@ class SessionManager():
     def put(self, session):
         'Store a managed session'
         raise NotImplementedError
+
+    def refresh(self, session):
+        'Bring a cached session up to date with the store'
+        pass
 
 
 class CachingSessionManager(SessionManager):
@@ -240,9 +329,13 @@ class CachingSessionManager(SessionManager):
         with (sess_lock):
             if sid in self._cache:
                 session = self._cache[sid]
-                if self.is_session_ready(session) and\
-                        session.hmac_digest != digest:
-                    session = None
+                if self.is_session_ready(session):
+                    if session.hmac_digest != digest:
+                        session = None
+                    else:
+                        # Another process may have written the session
+                        # since this one cached it.
+                        self.parent.refresh(session)
 
                 # reset order in Dict
                 del self._cache[sid]
@@ -346,6 +439,32 @@ class FileBackedSessionManager(SessionManager):
         if fname is None or not os.path.exists(fname):
             return self.new_session()
 
+        stored = self._read(fname, sid)
+        if stored is None:
+            return self.new_session()
+        header, plaintext, randval, hmac_digest, data = stored
+
+        if not data:
+            return self.new_session()
+
+        # Cookie-binding check: the cookie's digest must match the file's
+        # stored digest. Prevents using one session's file with another's
+        # cookie even when both are server-written.
+        if hmac_digest != digest:
+            return self.new_session()
+
+        session = ManagedSession(
+            data, sid=sid, randval=randval, hmac_digest=hmac_digest
+        )
+        session.synced(header, plaintext)
+        return session
+
+    def _read(self, fname, sid):
+        """Read, verify and decrypt a session file, as get() describes.
+
+        Returns (header, plaintext, randval, hmac_digest, data), or None if
+        the file is missing, empty or fails verification.
+        """
         try:
             with open(fname, 'rb') as f:
                 header = f.read(_HMAC_HEX_LEN)
@@ -354,14 +473,14 @@ class FileBackedSessionManager(SessionManager):
                 # 0-byte placeholder from new_session(), or pre-fix legacy
                 # file shorter than the header. Silently invalidate; one-time
                 # re-login on upgrade is acceptable and expected.
-                return self.new_session()
+                return None
             expected = _compute_file_hmac(self.secret, body)
             if not hmac.compare_digest(header, expected):
                 logger.warning(
                     "session file rejected: bad file-HMAC for sid=%s",
                     sid[:8] if sid else '<empty>',
                 )
-                return self.new_session()
+                return None
             # Body integrity verified — decrypt before deserializing.
             try:
                 plaintext = _derive_session_fernet(
@@ -376,30 +495,108 @@ class FileBackedSessionManager(SessionManager):
                     "session file rejected: legacy unencrypted body for "
                     "sid=%s", sid[:8] if sid else '<empty>',
                 )
-                return self.new_session()
+                return None
             randval, hmac_digest, data = pickle.loads(plaintext)
         except (pickle.UnpicklingError, EOFError, OSError, MemoryError,
                 ValueError, TypeError):
             # Narrow catch: silently invalidate corrupted/unreadable files.
             # Programming errors (AttributeError, NameError, etc.) propagate
             # so they surface in tests rather than being masked.
-            return self.new_session()
+            return None
 
-        if not data:
-            return self.new_session()
+        return header, plaintext, randval, hmac_digest, data
 
-        # Cookie-binding check: the cookie's digest must match the file's
-        # stored digest. Prevents using one session's file with another's
-        # cookie even when both are server-written.
-        if hmac_digest != digest:
-            return self.new_session()
+    def _merge_stored(self, session, fname):
+        """Merge into `session` whatever another process has written to its
+        file since this process last read or wrote it.
 
-        return ManagedSession(
-            data, sid=sid, randval=randval, hmac_digest=hmac_digest
-        )
+        Only the header is read when nothing has changed, which is always
+        the case when a single process uses the session directory.
+        """
+        try:
+            with open(fname, 'rb') as f:
+                header = f.read(_HMAC_HEX_LEN)
+        except OSError:
+            return
+        if len(header) != _HMAC_HEX_LEN or header == session.disk_header:
+            return
+
+        stored = self._read(fname, session.sid)
+        if stored is None:
+            return
+        header, plaintext, randval, hmac_digest, data = stored
+        if hmac_digest != session.hmac_digest or randval != session.randval:
+            return
+
+        _merge_session_data(session, session.disk_data(), data)
+        session.synced(header, plaintext)
+
+    def refresh(self, session):
+        """Bring a cached session up to date with changes other processes
+        have written, keeping this process's own changes."""
+        fname = safe_join(self.path, session.sid)
+        if fname is None:
+            return
+        # Taking the stored values is not a change this process needs to
+        # write back.
+        modified = session.modified
+        self._merge_stored(session, fname)
+        session.modified = modified
+
+    @contextmanager
+    def _write_lock(self):
+        """Stop other processes rewriting session files meanwhile.
+
+        The lock file is opened on each call because flock() locks belong
+        to the open file, which forked workers would otherwise share.
+        Without fcntl (Windows) there is no lock between processes.
+        """
+        if fcntl is None:
+            yield
+            return
+        fd = os.open(os.path.join(self.path, _SESSION_WRITE_LOCK),
+                     os.O_RDWR | os.O_CREAT, 0o600)
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX)
+            yield
+        finally:
+            os.close(fd)
+
+    def _write(self, fname, header, body):
+        """Write a session file so that a reader in another process sees
+        either the old or the new contents, never a partial file."""
+        if fcntl is None:
+            # No lock between processes on Windows, so several processes
+            # cannot share a session directory safely there anyway; keep
+            # writing in place, as replacing a file that another handle has
+            # open fails on Windows.
+            with _open_session_file(fname) as f:
+                f.write(header)
+                f.write(body)
+            return
+
+        # mkstemp() creates the file with mode 0o600, as
+        # _open_session_file() does.
+        fd, tmp = tempfile.mkstemp(dir=self.path, prefix='.tmp-')
+        try:
+            with os.fdopen(fd, 'wb') as f:
+                f.write(header)
+                f.write(body)
+            os.replace(tmp, fname)
+        except BaseException:
+            try:
+                os.unlink(tmp)
+            except OSError:
+                pass
+            raise
 
     def put(self, session):
-        """Store a managed session"""
+        """Store a managed session.
+
+        If another process has written the session since this one read it,
+        its changes are merged in first (see _merge_session_data()), under
+        a lock that stops a third process writing in between.
+        """
         current_time = time.time()
         if not session.hmac_digest:
             session.sign(self.secret)
@@ -421,17 +618,20 @@ class FileBackedSessionManager(SessionManager):
         if fname is None:
             raise InternalServerError('Failed to update the session')
 
-        plaintext = pickle.dumps(
-            (session.randval, session.hmac_digest, dict(session)), -1
-        )
-        # Encrypt-then-MAC: Fernet wrap first, then HMAC over the
-        # ciphertext. pickle.loads on a tampered or unauthenticated body
-        # is therefore unreachable on the read path.
-        body = _derive_session_fernet(self.secret).encrypt(plaintext)
-        header = _compute_file_hmac(self.secret, body)
-        with _open_session_file(fname) as f:
-            f.write(header)
-            f.write(body)
+        with self._write_lock():
+            self._merge_stored(session, fname)
+
+            plaintext = pickle.dumps(
+                (session.randval, session.hmac_digest, dict(session)), -1
+            )
+            # Encrypt-then-MAC: Fernet wrap first, then HMAC over the
+            # ciphertext. pickle.loads on a tampered or unauthenticated body
+            # is therefore unreachable on the read path.
+            body = _derive_session_fernet(self.secret).encrypt(plaintext)
+            header = _compute_file_hmac(self.secret, body)
+            self._write(fname, header, body)
+
+        session.synced(header, plaintext)
 
 
 class ManagedSessionInterface(SessionInterface):
@@ -549,8 +749,17 @@ def cleanup_session_files():
         for root, dirs, files in os.walk(
                 current_app.config['SESSION_DB_PATH']):
             for file_name in files:
+                if file_name == _SESSION_WRITE_LOCK:
+                    # Not a session, and removing it whilst another process
+                    # holds it would let a third take the lock as well.
+                    continue
                 absolute_file_name = os.path.join(root, file_name)
-                st = os.stat(absolute_file_name)
+                try:
+                    st = os.stat(absolute_file_name)
+                except FileNotFoundError:
+                    # A temporary file renamed over its session file by
+                    # put() since the directory was listed.
+                    continue
 
                 # Get the last modified time of the session file
                 last_modified_time = \

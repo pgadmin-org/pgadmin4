@@ -527,6 +527,14 @@ jobs:
                   fetch "yum/${name}-x86_64/repodata/repomd.xml.asc" >/dev/null || {
                       echo "  not yet: yum/${name}"; return 1; }
               done
+              # The acceptance test starts from the repository RPMs, which
+              # sit beside the repositories rather than in them, so the
+              # repodata above being served says nothing about them.
+              listing=$(fetch 'yum/') || { echo "  not yet: yum/"; return 1; }
+              for name in redhat fedora; do
+                  grep -Eq "\"pgadmin4-${name}-repo-[0-9.-]+\.noarch\.rpm\"" <<< "${listing}" || {
+                      echo "  not yet: yum/pgadmin4-${name}-repo"; return 1; }
+              done
           }
 
           # Up to two and a half hours: two sync intervals and some slack. The

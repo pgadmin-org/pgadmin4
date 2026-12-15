@@ -40,9 +40,6 @@ const StyledReactDataGrid = styled(DataGrid)(({theme})=>({
       '& .rdg-cell-value': {
         height: '100%',
       },
-      '&.rdg-cell-copied[aria-selected=false][role="gridcell"]': {
-        backgroundColor: 'inherit',
-      }
     },
     '& .rdg-header-row .rdg-cell': {
       padding: 0,
@@ -98,12 +95,12 @@ export function CustomRow({inTest=false, ...props}) {
       gridUtils.onItemEnter?.(props.row);
     }
   };
-  const isRowSelected = props.selectedCellIdx >= 0;
+  const isRowSelected = props.activeCellIdx >= 0;
   useEffect(()=>{
     if(isRowSelected) {
       gridUtils.onItemSelect?.(props.rowIdx);
     }
-  }, [props.selectedCellIdx]);
+  }, [props.activeCellIdx]);
   if(inTest) {
     return <div data-test='test-div' tabIndex={-1} onKeyDown={handleKeyDown}></div>;
   }
@@ -122,16 +119,15 @@ export function CustomRow({inTest=false, ...props}) {
 
   return (
     <Row {...props} onKeyDown={handleKeyDown} onCellClick={onCellClick} onCellDoubleClick={onCellDoubleClick}
-      selectCell={(row, column)=>props.selectCell(row, column)} aria-selected={isRowSelected}/>
+      aria-selected={isRowSelected}/>
   );
 }
 CustomRow.propTypes = {
   inTest: PropTypes.bool,
   row: PropTypes.object,
-  selectedCellIdx: PropTypes.number,
+  activeCellIdx: PropTypes.number,
   onRowClick: PropTypes.func,
   rowIdx: PropTypes.number,
-  selectCell: PropTypes.func,
 };
 
 export default function PgReactDataGrid({gridRef, className, hasSelectColumn=true, onItemEnter, onItemSelect,

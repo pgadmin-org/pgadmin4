@@ -18,37 +18,30 @@ ALTER MATERIALIZED VIEW IF EXISTS {{ conn|qtIdent(o_data.schema, view_name ) }}
 
 {% endif %}
 {# ===== Alter Table owner ===== #}
-{% if data.owner and data.owner != o_data.owner %}
+{% if data.owner and data.owner != o_data.owner and not data.recreate %}
 ALTER TABLE IF EXISTS {{ conn|qtIdent(view_schema, view_name) }}
   OWNER TO {{ conn|qtIdent(data.owner) }};
 
 {% endif %}
 {# ===== First Drop and then create mat view ===== #}
-{% if def and def != o_data.definition.rstrip(';') %}
+{% if data.recreate %}
 DROP MATERIALIZED VIEW IF EXISTS {{ conn|qtIdent(view_schema, view_name) }};
 CREATE MATERIALIZED VIEW IF NOT EXISTS {{ conn|qtIdent(view_schema, view_name) }}
-{% if data.amname and data.amname != o_data.amname %}
-USING {{ data.amname }}
+{% set amname = data.amname or o_data.amname %}
+{% if amname and amname != o_data.default_amname %}
+USING {{ conn|qtIdent(amname) }}
 {% endif %}
-{% if data.fillfactor or o_data.fillfactor or data.toast_tuple_target or o_data.toast_tuple_target %}
+{% if data.recreate_options %}
 WITH(
-{% if data.fillfactor %}
-    FILLFACTOR = {{ data.fillfactor }}{% if data.toast_tuple_target or o_data.toast_tuple_target or (data['vacuum_data'] is defined and data['vacuum_data']['changed']|length > 0) %},{% endif %}
-{% elif o_data.fillfactor %}
-    FILLFACTOR = {{ o_data.fillfactor }}{% if data.toast_tuple_target or o_data.toast_tuple_target or (data['vacuum_data'] is defined and data['vacuum_data']['changed']|length > 0) %},{% endif %}
-{% endif %}
-{% if data.toast_tuple_target %}
-    TOAST_TUPLE_TARGET = {{ data.toast_tuple_target }}{% if (data['vacuum_data'] is defined and data['vacuum_data']['changed']|length > 0) %},{% endif %}
-{% elif o_data.toast_tuple_target %}
-    TOAST_TUPLE_TARGET = {{ o_data.toast_tuple_target }}{% if (data['vacuum_data'] is defined and data['vacuum_data']['changed']|length > 0) %},{% endif %}
-{% endif %}
+{% for opt in data.recreate_options %}
+    {{ opt.name }} = {{ opt.value }}{% if not loop.last %},{% endif %}
 
-{% if data['vacuum_data']['changed']|length > 0 %}
-{% for field in data['vacuum_data']['changed'] %} {{ field.name }} = {{ field.value|lower }}{% if not loop.last  %},
-{% endif %}
 {% endfor %}
-{% endif %}
 )
+{% endif %}
+{% set spcname = data.spcname or o_data.spcname %}
+{% if spcname %}
+TABLESPACE {{ conn|qtIdent(spcname) }}
 {% endif %}
  AS
 {{ def }}
@@ -58,15 +51,37 @@ WITH(
  WITH {{ 'DATA' if o_data.with_data else 'NO DATA' }};
 
 {% endif %}
-{% if o_data.owner and not data.owner %}
+{% set owner = data.owner or o_data.owner %}
+{% if owner %}
 ALTER TABLE IF EXISTS {{ conn|qtIdent(view_schema, view_name) }}
-  OWNER TO {{ conn|qtIdent(o_data.owner) }};
+  OWNER TO {{ conn|qtIdent(owner) }};
 
 {% endif %}
 {% if o_data.comment and not data.comment  %}
 COMMENT ON MATERIALIZED VIEW {{ conn|qtIdent(view_schema, view_name) }}
     IS {{ o_data.comment|qtLiteral(conn) }};
 {% endif %}
+{# ===== Restore what dropping the view removed ===== #}
+{% for ext in data.recreate_extensions %}
+
+ALTER MATERIALIZED VIEW {{ conn|qtIdent(view_schema, view_name) }}
+    DEPENDS ON EXTENSION {{ conn|qtIdent(ext) }};
+{% endfor %}
+{% for r in data.recreate_seclabels %}
+
+{{ SECLABEL.SET(conn, 'MATERIALIZED VIEW', view_name, r.provider, r.label, view_schema) }}
+{% endfor %}
+{% for grantee in data.recreate_revoke %}
+
+{{ PRIVILEGE.UNSETALL(conn, 'TABLE', grantee, view_name, view_schema) }}
+{% endfor %}
+{% for priv in data.recreate_acl %}
+
+{{ PRIVILEGE.SET(conn, 'TABLE', priv.grantee, view_name, priv.without_grant, priv.with_grant, view_schema) }}{% endfor %}
+{% for index_sql in data.recreate_indexes %}
+
+{{ index_sql }}
+{% endfor %}
 {% else %}
 {# ======= Alter Tablespace ========= #}
 {%- if data.spcname and o_data.spcname != data.spcname  -%}
@@ -110,32 +125,18 @@ REFRESH MATERIALIZED VIEW {{ conn|qtIdent(view_schema, view_name) }} WITH{{ ' NO
 {# ===== Check for Autovacuum options ===== #}
 {% if data.autovacuum_custom is defined and data.autovacuum_custom == False %}
 ALTER MATERIALIZED VIEW IF EXISTS {{ conn|qtIdent(view_schema, view_name) }} RESET(
-  autovacuum_enabled,
-  autovacuum_vacuum_threshold,
-  autovacuum_analyze_threshold,
-  autovacuum_vacuum_scale_factor,
-  autovacuum_analyze_scale_factor,
-  autovacuum_vacuum_cost_delay,
-  autovacuum_vacuum_cost_limit,
-  autovacuum_freeze_min_age,
-  autovacuum_freeze_max_age,
-  autovacuum_freeze_table_age
+  autovacuum_enabled{% for opt in o_data.vacuum_table %},
+  {{ opt.name }}{% endfor %}
+
 );
 
 {% endif %}
 
 {% if data.toast_autovacuum is defined and data.toast_autovacuum == False %}
 ALTER MATERIALIZED VIEW IF EXISTS {{ conn|qtIdent(view_schema, view_name) }} RESET(
-  toast.autovacuum_enabled,
-  toast.autovacuum_vacuum_threshold,
-  toast.autovacuum_analyze_threshold,
-  toast.autovacuum_vacuum_scale_factor,
-  toast.autovacuum_analyze_scale_factor,
-  toast.autovacuum_vacuum_cost_delay,
-  toast.autovacuum_vacuum_cost_limit,
-  toast.autovacuum_freeze_min_age,
-  toast.autovacuum_freeze_max_age,
-  toast.autovacuum_freeze_table_age
+  toast.autovacuum_enabled{% for opt in o_data.vacuum_toast %},
+  toast.{{ opt.name }}{% endfor %}
+
 );
 
 {% endif %}{#-- toast_endif ends --#}
@@ -181,6 +182,7 @@ ALTER MATERIALIZED VIEW IF EXISTS {{ conn|qtIdent(view_schema, view_name) }} RES
 COMMENT ON MATERIALIZED VIEW {{ conn|qtIdent(view_schema, view_name) }}
   IS {{ data.comment|qtLiteral(conn) }};
 {% endif %}
+{% if not data.recreate %}
 {# ============= The SQL generated below will change privileges ============= #}
 {% if data.datacl %}
 {% if 'deleted' in data.datacl %}
@@ -237,4 +239,5 @@ ALTER MATERIALIZED VIEW {{ conn|qtIdent(view_schema, view_name) }}
 {% endif %}
 {% endfor %}
 {% endif %}
+{% endif %}{# ===== End of changes not needed after recreating ===== #}
 {% endif %}

@@ -65,6 +65,7 @@ export default class ColumnSchema extends BaseUISchema {
       seqcycle: undefined,
       colconstype: 'n',
       genexpr: undefined,
+      attgenerated: undefined,
       srid: null,
       geometry: null,
     });
@@ -740,6 +741,27 @@ export default class ColumnSchema extends BaseUISchema {
       min_version: 120000, deps: ['colconstype'], visible: this.isTypeGenerated,
       readonly: function(state) {
         return !this.isNew(state);
+      },
+    },{
+      // PostgreSQL 18 added virtual generated columns, computed when read
+      // rather than stored, and made VIRTUAL the default. Follow that for a
+      // new generated column, but use STORED, the only kind older versions
+      // support, below 18. An existing column shows the kind it has.
+      id: 'attgenerated', label: gettext('Kind'), type: 'select',
+      mode: ['properties', 'create', 'edit'], group: gettext('Constraints'),
+      controlProps: {allowClear: false},
+      options: [
+        {label: gettext('STORED'), value: 's'},
+        {label: gettext('VIRTUAL'), value: 'v'},
+      ],
+      min_version: 180000, deps: ['colconstype'], visible: this.isTypeGenerated,
+      readonly: function(state) {
+        return !this.isNew(state);
+      },
+      depChange: (state)=>{
+        if (obj.isNew(state) && state.colconstype == 'g' && !state.attgenerated) {
+          return {attgenerated: obj.getServerVersion() >= 180000 ? 'v' : 's'};
+        }
       },
     },{
       id: 'is_pk', label: gettext('Primary key?'),

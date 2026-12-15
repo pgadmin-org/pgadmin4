@@ -315,6 +315,107 @@ class ImportJobTest(BaseTestGenerator):
                  )
              )
          )),
+        ('When importing a table with csv, on_error and silent '
+         'log_verbosity',
+         dict(
+             params=dict(
+                 filename='test_import_export',
+                 format='csv',
+                 is_import=True,
+                 delimiter="|",
+                 quote="'",
+                 escape="'",
+                 on_error='ignore',
+                 log_verbosity='silent',
+                 columns=[],
+                 not_null_columns=[],
+                 null_columns=[],
+                 force_quote_columns=[]
+             ),
+             server_min_version=180000,
+             skip_msg="LOG_VERBOSITY silent supported by PG/EPAS 18 and "
+                      "above.",
+             url=import_export_url,
+             expected_params=dict(
+                 expected_cmd_opts=['--command', 'COPY', 'FROM', 'WITH',
+                                    'FORMAT csv', 'ON_ERROR ignore',
+                                    'LOG_VERBOSITY silent'],
+                 not_expected_cmd_opts=['FORCE_QUOTE_COLUMNS'],
+                 expected_exit_code=[0, None]
+             ),
+             export_options=dict(
+                 params=dict(
+                     filename='test_import_export',
+                     format='csv',
+                     is_import=False,
+                     delimiter="|",
+                     quote="'",
+                     escape="'",
+                     columns=[],
+                     not_null_columns=[],
+                     null_columns=[],
+                     force_quote_columns=[]
+                 ),
+                 url=import_export_url,
+                 expected_params=dict(
+                     expected_cmd_opts=['--command', 'COPY', 'TO'],
+                     not_expected_cmd_opts=[],
+                     expected_exit_code=[0, None]
+                 )
+             )
+         )),
+        ('When importing a table with csv, set_null on_error and header '
+         'lines',
+         dict(
+             params=dict(
+                 filename='test_import_export',
+                 format='csv',
+                 is_import=True,
+                 header=True,
+                 header_lines=2,
+                 delimiter="|",
+                 quote="'",
+                 escape="'",
+                 on_error='set_null',
+                 log_verbosity='verbose',
+                 columns=[],
+                 not_null_columns=[],
+                 null_columns=[],
+                 force_quote_columns=[]
+             ),
+             server_min_version=190000,
+             skip_msg="ON_ERROR set_null and HEADER <integer> supported by "
+                      "PG/EPAS 19 and above.",
+             url=import_export_url,
+             expected_params=dict(
+                 expected_cmd_opts=['--command', 'COPY', 'FROM', 'WITH',
+                                    'FORMAT csv', 'HEADER 2',
+                                    'ON_ERROR set_null',
+                                    'LOG_VERBOSITY verbose'],
+                 not_expected_cmd_opts=['FORCE_QUOTE_COLUMNS'],
+                 expected_exit_code=[0, None]
+             ),
+             export_options=dict(
+                 params=dict(
+                     filename='test_import_export',
+                     format='csv',
+                     is_import=False,
+                     delimiter="|",
+                     quote="'",
+                     escape="'",
+                     columns=[],
+                     not_null_columns=[],
+                     null_columns=[],
+                     force_quote_columns=[]
+                 ),
+                 url=import_export_url,
+                 expected_params=dict(
+                     expected_cmd_opts=['--command', 'COPY', 'TO'],
+                     not_expected_cmd_opts=[],
+                     expected_exit_code=[0, None]
+                 )
+             )
+         )),
         ('When importing a table with binary, encoding',
          dict(
              params=dict(

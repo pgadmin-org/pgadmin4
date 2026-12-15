@@ -58,6 +58,7 @@ import CustomEditorView from '../CustomEditorView';
 import breakpointGutter, { breakpointEffect } from '../extensions/breakpointGutter';
 import activeLineExtn from '../extensions/activeLineMarker';
 import currentQueryHighlighterExtn from '../extensions/currentQueryHighlighter';
+import altClickMenuGuard from '../extensions/altClickMenuGuard';
 import { autoCompleteCompartment, eolCompartment, indentNewLine, eol } from '../extensions/extraStates';
 import { OS_EOL } from '../../../../../tools/sqleditor/static/js/components/QueryToolConstants';
 import { useTheme } from '@mui/material';
@@ -176,6 +177,7 @@ const defaultExtensions = [
   // shortcut (#9570). Omitting it keeps that fix while restoring the block
   // selection that was lost. #9864 #10029
   rectangularSelection(),
+  altClickMenuGuard,
   EditorState.allowMultipleSelections.of(true),
   indentOnInput(),
   syntaxHighlighting,

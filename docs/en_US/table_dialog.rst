@@ -521,7 +521,9 @@ for the table and the associated toast table:
 * Changing *Autovacuum enabled?* to *Not set* will reset autovacuum_enabled.
 
 Provide a custom value in the *Value* column for each metric listed in the
-*Label* column.
+*Label* column. The parameters listed depend on the version of the server; for
+example, *VACUUM maximum threshold* is only offered for PostgreSQL 18 and
+later.
 
 Click the *Security* tab to continue.
 

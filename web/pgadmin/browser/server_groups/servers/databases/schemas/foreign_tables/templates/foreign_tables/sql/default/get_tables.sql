@@ -15,7 +15,7 @@ FROM
     pg_catalog.pg_class c, pg_catalog.pg_namespace n
 WHERE
     c.relnamespace=n.oid AND c.relkind IN ('r', 'f')
-{% if not show_system_objects %}
+{% if not show_sys_objects %}
 {{ CATALOG.VALID_CATALOGS(server_type) }}
 {% endif %}
 {% if foid %}

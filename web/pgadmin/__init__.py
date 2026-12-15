@@ -32,7 +32,6 @@ from flask_mail import Mail
 from flask_paranoid import Paranoid
 from flask_security import Security, SQLAlchemyUserDatastore, current_user
 from flask_security.utils import login_user, logout_user
-from flask_migrate import Migrate
 from werkzeug.datastructures import ImmutableDict
 from werkzeug.local import LocalProxy
 from werkzeug.utils import find_modules
@@ -296,6 +295,15 @@ def login_password_crypt_key(user, form, server_mode):
     return None
 
 
+def _loaded_by_flask_cli():
+    """Return True if the 'flask' command line tool is loading the app."""
+    import click
+    from flask.cli import FlaskGroup
+
+    ctx = click.get_current_context(silent=True)
+    return ctx is not None and isinstance(ctx.find_root().command, FlaskGroup)
+
+
 def create_app(app_name=None):
     # Configuration settings
     import config
@@ -493,7 +501,16 @@ def create_app(app_name=None):
 
     # Create database connection object and mailer
     db.init_app(app)
-    Migrate(app, db)
+
+    # Flask-Migrate pulls in Alembic, about 110ms of imports, and is only
+    # needed when a schema migration actually runs, so db_upgrade()
+    # registers it on demand rather than paying for it on every start. The
+    # 'flask db' commands used to create new migrations need it registered
+    # up front, so do that only when the flask command line tool is loading
+    # the app.
+    if _loaded_by_flask_cli():
+        from flask_migrate import Migrate
+        Migrate(app, db)
 
     ##########################################################################
     # Upgrade the schema (if required)

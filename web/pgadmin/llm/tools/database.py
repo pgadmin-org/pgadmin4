@@ -16,13 +16,12 @@ to prevent any data modification.
 Uses pgAdmin's SQL template infrastructure for version-aware queries.
 """
 
-import secrets
 from typing import Optional
 
 import sqlparse
 from flask import render_template
 
-from pgadmin.utils.driver import get_driver
+from pgadmin.utils.driver import get_driver, new_conn_id
 from pgadmin.utils.compile_template_name import compile_template_path
 from pgadmin.llm.models import Tool
 import config
@@ -37,6 +36,10 @@ INDEXES_TEMPLATE_PATH = 'indexes/sql'
 
 # Application name prefix for LLM connections
 LLM_APP_NAME_PREFIX = 'pgAdmin 4 - LLM'
+
+# Connection id prefix for the single-use connection each tool call opens.
+# See new_conn_id().
+_CONN_ID_PREFIX = 'llm_'
 
 
 # Statement keywords permitted at the start of an LLM-supplied query.
@@ -412,7 +415,7 @@ def execute_readonly_query(
     _validate_readonly_query(query)
 
     # Generate unique connection ID for this LLM query
-    conn_id = f"llm_{secrets.choice(range(1, 9999999))}"
+    conn_id = new_conn_id(_CONN_ID_PREFIX)
 
     manager = None
     conn = None
@@ -470,7 +473,7 @@ def get_database_schema(sid: int, did: int) -> dict:
     Returns:
         Dictionary containing schema information organized by schema name
     """
-    conn_id = f"llm_{secrets.choice(range(1, 9999999))}"
+    conn_id = new_conn_id(_CONN_ID_PREFIX)
     manager = None
 
     try:
@@ -598,7 +601,7 @@ def get_table_columns(
     Returns:
         Dictionary containing column information
     """
-    conn_id = f"llm_{secrets.choice(range(1, 9999999))}"
+    conn_id = new_conn_id(_CONN_ID_PREFIX)
     manager = None
 
     try:
@@ -709,7 +712,7 @@ def get_table_info(
     Returns:
         Dictionary containing comprehensive table information
     """
-    conn_id = f"llm_{secrets.choice(range(1, 9999999))}"
+    conn_id = new_conn_id(_CONN_ID_PREFIX)
     manager = None
 
     try:

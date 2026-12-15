@@ -538,6 +538,12 @@ def utils():
     shared_storage_list, \
         restricted_shared_storage_list = get_shared_storage_list()
 
+    # The documentation is not built in a development checkout, so links
+    # to it fall back to the online copy.
+    help_bp = current_app.blueprints.get('help')
+    help_available = bool(help_bp and help_bp.static_folder and os.path.isfile(
+        os.path.join(help_bp.static_folder, 'index.html')))
+
     response = make_response(
         render_template(
             'browser/js/utils.js',
@@ -546,6 +552,7 @@ def utils():
             pg_help_path=pg_help_path,
             app_name=config.APP_NAME,
             app_version_int=config.APP_VERSION_INT,
+            help_available=help_available,
             pg_libpq_version=pg_libpq_version,
             support_ssh_tunnel=config.SUPPORT_SSH_TUNNEL,
             logout_url=get_logout_url(),

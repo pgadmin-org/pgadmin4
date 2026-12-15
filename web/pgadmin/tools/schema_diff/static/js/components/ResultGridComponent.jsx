@@ -813,7 +813,7 @@ export function ResultGridComponent({ gridData, allRowIds, filterParams, selecte
             rowHeight={28}
             onItemSelect={rowSelection}
             enableCellSelect={false}
-            rowKeyGetter={rowKeyGetter}
+            getRowKey={rowKeyGetter}
             direction={'vertical-lr'}
             noRowsText={gettext('No difference found')}
             noRowsIcon={<InfoIcon className='ResultGridComponent-noRowsIcon' />}

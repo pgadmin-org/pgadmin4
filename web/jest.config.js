@@ -3,6 +3,7 @@ const webpackShimAlias = require('./webpack.shim').resolveAlias;
 const webpackAliasToJestModules = ()=>{
   const ret = {
     '\\.svg\\?svgr$': '<rootDir>/regression/javascript/__mocks__/svg.js',
+    '\\.svg$': '<rootDir>/regression/javascript/__mocks__/file.js',
     'react-dom/server': 'react-dom/server.edge',
   };
   Object.keys(webpackShimAlias).forEach((an)=>{
@@ -52,7 +53,9 @@ module.exports = {
   ],
   'testEnvironment': 'jsdom',
   'transformIgnorePatterns': [
-    '[/\\\\]node_modules[/\\\\](?!react-dnd|react-checkbox-tree|dnd-core|@react-dnd|react-resize-detector|react-data-grid|marked|domhandler|domelementtype|htmlparser2|@tanstack[/\\\\](?:react-table|table-core|react-store|store)[/\\\\]).+\\.(js|jsx|mjs|cjs|ts|tsx)$',
+    // Transform node_modules by default so ESM-only dependency bumps do not
+    // break Jest; only exclude Jest and Babel runtime packages.
+    '[/\\\\]node_modules[/\\\\](?:@jest|jest(?:-[^/\\\\]+)?|@babel|babel-[^/\\\\]+|pretty-format|expect)[/\\\\].+\\.(js|jsx|mjs|cjs|ts|tsx)$',
     '^.+\\.module\\.(css|sass|scss)$'
   ]
 };

@@ -10,7 +10,7 @@ ALTER FOREIGN TABLE IF EXISTS {{conn|qtIdent(data.schema, data.table)}}
  COLLATE {{data.collspcname}}{% endif %}{% if data.attnotnull %}
  NOT NULL{% endif %}{% if data.defval is defined and data.defval is not none and data.defval != '' and data.colconstype != 'g' %}
  DEFAULT {{data.defval}}{% endif %}{% if data.colconstype == 'g' and data.genexpr and data.genexpr != '' %}
- GENERATED ALWAYS AS ({{data.genexpr}}) STORED{% endif %}{% endif %};
+ GENERATED ALWAYS AS ({{data.genexpr}}) {% if data.attgenerated == 'v' %}VIRTUAL{% else %}STORED{% endif %}{% endif %}{% endif %};
 {###  Add comments ###}
 {% if data and data.description and data.description != None %}
 

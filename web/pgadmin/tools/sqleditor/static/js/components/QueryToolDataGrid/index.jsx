@@ -98,9 +98,6 @@ const StyledPgReactDataGrid = styled(PgReactDataGrid)(({stripedRows, headerLineH
     outlineColor: theme.palette.primary.main,
     backgroundColor: theme.palette.primary.light,
     color: theme.otherVars.qtDatagridSelectFg,
-    '&.rdg-cell-copied[aria-selected=false][role="gridcell"]': {
-      backgroundColor: theme.palette.primary.light + '!important',
-    }
   },
   ... (stripedRows && {'& .rdg-row.rdg-row-even': {
     backgroundColor: theme.palette.grey[400],
@@ -134,16 +131,16 @@ function CustomRow(props) {
     }
   }), [props.rowIdx]);
 
-  if(!props.isRowSelected && props.selectedCellIdx > 0) {
-    dataGridExtras.onSelectedCellChange?.([props.row, props.viewportColumns?.find(columns => columns.idx === props.selectedCellIdx)]);
-  } else if(props.selectedCellIdx == 0) {
+  if(!props.isRowSelected && props.activeCellIdx > 0) {
+    const activeColumn = props.mapViewportColumns(props.activeCellIdx, {type: 'ROW', row: props.row},
+      (column, isCellActive)=>(isCellActive ? column : undefined)).find(Boolean);
+    dataGridExtras.onSelectedCellChange?.([props.row, activeColumn]);
+  } else if(props.activeCellIdx == 0) {
     dataGridExtras.onSelectedCellChange?.(null);
   }
+  /* Enter on a cell opens its editor in the grid's onCellKeyDown */
   const handleKeyDown = (e)=>{
     if (e.target.role == 'gridcell') dataGridExtras.handleShortcuts(e);
-    if(e.code === 'Enter' && !props.isRowSelected && props.selectedCellIdx > 0) {
-      props.selectCell(props.row, props.viewportColumns?.find(columns => columns.idx === props.selectedCellIdx), true);
-    }
   };
   return (
     <RowInfoContext.Provider value={rowInfoValue}>
@@ -155,10 +152,9 @@ function CustomRow(props) {
 CustomRow.propTypes = {
   rowIdx: PropTypes.number,
   isRowSelected: PropTypes.bool,
-  selectedCellIdx: PropTypes.number,
+  activeCellIdx: PropTypes.number,
   row: PropTypes.object,
-  viewportColumns: PropTypes.array,
-  selectCell: PropTypes.func,
+  mapViewportColumns: PropTypes.func,
 };
 
 function SelectAllHeaderRenderer({isCellSelected}) {
@@ -243,27 +239,49 @@ SelectableHeaderRenderer.propTypes = {
   isCellSelected: PropTypes.bool,
 };
 
+/* react-data-grid calls renderCell, renderEditCell and renderHeaderCell as
+ * plain functions, and its compiled components memoise those calls, so a
+ * renderer that calls hooks directly loses them on some renders and React
+ * throws "Rendered fewer hooks than expected". Render such components as
+ * elements instead, as react-data-grid's own SelectColumn does.
+ */
+function asRenderer(Component) {
+  const render = (props)=><Component {...props} />;
+  return render;
+}
+
+const renderers = {
+  TextFormatter: asRenderer(Formatters.TextFormatter),
+  NumberFormatter: asRenderer(Formatters.NumberFormatter),
+  BinaryFormatter: asRenderer(Formatters.BinaryFormatter),
+  TextEditor: asRenderer(Editors.TextEditor),
+  NumberEditor: asRenderer(Editors.NumberEditor),
+  CheckboxEditor: asRenderer(Editors.CheckboxEditor),
+  JsonTextEditor: asRenderer(Editors.JsonTextEditor),
+  SelectAllHeaderRenderer: asRenderer(SelectAllHeaderRenderer),
+};
+
 function setEditorFormatter(col) {
   // If grid is editable then add editor else make it readonly
   if (col.cell == 'oid' && col.name == 'oid') {
     col.renderEditCell = null;
-    col.renderCell = Formatters.TextFormatter;
+    col.renderCell = renderers.TextFormatter;
   } else if (col.cell == 'Json') {
-    col.renderEditCell = Editors.JsonTextEditor;
-    col.renderCell = Formatters.TextFormatter;
+    col.renderEditCell = renderers.JsonTextEditor;
+    col.renderCell = renderers.TextFormatter;
   } else if (['number', 'oid'].indexOf(col.cell) != -1 || ['xid', 'real'].indexOf(col.type) != -1) {
-    col.renderCell = Formatters.NumberFormatter;
-    col.renderEditCell = Editors.NumberEditor;
+    col.renderCell = renderers.NumberFormatter;
+    col.renderEditCell = renderers.NumberEditor;
   } else if (col.cell == 'boolean') {
-    col.renderEditCell = Editors.CheckboxEditor;
-    col.renderCell = Formatters.TextFormatter;
+    col.renderEditCell = renderers.CheckboxEditor;
+    col.renderCell = renderers.TextFormatter;
   } else if (col.cell == 'binary') {
     // We do not support editing binary data in SQL editor and data grid.
     col.renderEditCell = null;
-    col.renderCell = Formatters.BinaryFormatter;
+    col.renderCell = renderers.BinaryFormatter;
   } else {
-    col.renderEditCell = Editors.TextEditor;
-    col.renderCell = Formatters.TextFormatter;
+    col.renderEditCell = renderers.TextEditor;
+    col.renderCell = renderers.TextFormatter;
   }
 }
 
@@ -351,10 +369,10 @@ RowNumColFormatter.propTypes = {
  * so a cell range left over from earlier is cleared rather than kept
  * alongside the selected rows.
  */
-export function onCellMouseDown({column, selectCell}, e) {
+export function onCellMouseDown({column, setActivePosition}, e) {
   if(column.key == ROWNUM_KEY && e.shiftKey) {
     e.preventGridDefault();
-    selectCell();
+    setActivePosition();
   }
 }
 
@@ -376,7 +394,7 @@ function formatColumns(columns, dataChangeStore, selectedColumns, onColumnSelect
   }
 
   let rowNumCol = retColumns[0];
-  rowNumCol.renderHeaderCell = SelectAllHeaderRenderer;
+  rowNumCol.renderHeaderCell = renderers.SelectAllHeaderRenderer;
   rowNumCol.renderCell = (props)=>{
     return <RowNumColFormatter {...props} rowKeyGetter={rowKeyGetter} dataChangeStore={dataChangeStore} onSelectedColumnsChange={onSelectedColumnsChange} />;
   };
@@ -435,7 +453,7 @@ export function getColumnWidth(column, rows, measureText, columnWidthBy, maxColu
 
 export default function QueryToolDataGrid({columns, rows, totalRowCount, dataChangeStore,
   onSelectedCellChange, selectedColumns, onSelectedColumnsChange, columnWidthBy, startRowNum, maxColumnDataDisplayLength,
-  fontScale, ...props}) {
+  fontScale, rowKeyGetter, ...props}) {
   const [readyColumns, setReadyColumns] = useState([]);
   const gridSizes = useMemo(()=>getGridSizes(fontScale), [fontScale]);
   const [lastSelectedColumn, setLastSelectedColumn] = useState(null);
@@ -501,12 +519,12 @@ export default function QueryToolDataGrid({columns, rows, totalRowCount, dataCha
 
   useEffect(()=>{
     let initCols = initialiseColumns(columns, rows, totalRowCount, columnWidthBy, maxColumnDataDisplayLength, gridSizes.fontSize);
-    setReadyColumns(formatColumns(initCols, dataChangeStore, selectedColumns, onColumnSelected, onSelectedColumnsChangeWrapped, props.rowKeyGetter));
+    setReadyColumns(formatColumns(initCols, dataChangeStore, selectedColumns, onColumnSelected, onSelectedColumnsChangeWrapped, rowKeyGetter));
   }, [columns, gridSizes.fontSize]);
 
   useEffect(()=>{
     setReadyColumns((prevCols)=>{
-      return formatColumns(prevCols, dataChangeStore, selectedColumns, onColumnSelected, onSelectedColumnsChangeWrapped, props.rowKeyGetter);
+      return formatColumns(prevCols, dataChangeStore, selectedColumns, onColumnSelected, onSelectedColumnsChangeWrapped, rowKeyGetter);
     });
   }, [dataChangeStore, selectedColumns]);
 
@@ -526,24 +544,25 @@ export default function QueryToolDataGrid({columns, rows, totalRowCount, dataCha
         renderers={{
           renderRow: renderCustomRow,
         }}
+        getRowKey={rowKeyGetter}
         enableRangeSelection={true}
         rangeLeftBoundaryColIdx={0}
         onCellMouseDown={onCellMouseDown}
-        onCellKeyDown={({column, rowIdx, selectCell, mode}, e)=>{
+        onCellKeyDown={({column, rowIdx, setActivePosition, mode}, e)=>{
           /* Enter should not be propagated to editor and should
           only be used to open the editor */
-          if(mode == 'SELECT' && e.code == 'Enter') {
+          if(mode == 'ACTIVE' && column && e.code == 'Enter') {
             e.preventGridDefault();
             e.preventDefault();
             e.stopPropagation();
-            selectCell({
+            setActivePosition({
               idx: column.idx,
               rowIdx
-            }, true);
+            }, {enableEditor: true});
           }
 
           // This is needed to prevent Codemirror from triggering copy.
-          if(mode == 'SELECT' && (e.ctrlKey || e.metaKey) && e.key !== 'Control' && e.keyCode == 67) {
+          if(mode == 'ACTIVE' && (e.ctrlKey || e.metaKey) && e.key !== 'Control' && e.keyCode == 67) {
             e.preventDefault();
             e.stopPropagation();
             handleCopy();

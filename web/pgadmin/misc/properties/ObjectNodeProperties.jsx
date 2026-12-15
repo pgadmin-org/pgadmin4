@@ -52,9 +52,26 @@ export default function ObjectNodeProperties({panelId, node, treeNodeInfo, nodeD
 
   const treeNodeId = objToString(treeNodeInfo);
 
+  // Reset stale counter.
+  useMemo(()=> {
+    staleCounter.current = 0;
+  }, [nodeData?._id]);
+
+  // If node data is updated increase the counter to show updated data.
+  const staleVersion = useMemo(()=>{
+    if(isStale) {
+      staleCounter.current += 1;
+    }
+    return staleCounter.current;
+  }, [isActive, nodeData?._id, isStale]);
+
+  // The SchemaView keeps its loaded data in the schema instance (schema.state)
+  // and will not fetch again for an instance that has already been loaded, so
+  // a new instance is needed whenever the data has to be refetched, even if
+  // the tree node itself is unchanged (for example, after changing an owner).
   let schema = useMemo(
     () => node.getSchema(treeNodeInfo, nodeData),
-    [treeNodeId]
+    [treeNodeId, staleVersion]
   );
 
   // We only have two actionTypes, 'create' and 'edit' to initiate the dialog,
@@ -231,23 +248,14 @@ export default function ObjectNodeProperties({panelId, node, treeNodeInfo, nodeD
     && formType !== 'tab') {
     schema.filterGroups = [gettext('Security')];
   }
-  // Reset stale counter.
-  useMemo(()=> {
-    staleCounter.current = 0;
-  }, [nodeData?._id]);
-
   const key = useMemo(()=>{
-    // If node data is updated increase the counter to show updated data.
-    if(isStale) {
-      staleCounter.current += 1;
-    }
     if( actionType != 'properties' || isActive) {
       // Not required any action.
     } else {
       initData = ()=>Promise.resolve({});
     }
 
-    return nodeData?._id + '-' + staleCounter.current;
+    return nodeData?._id + '-' + staleVersion;
   }, [isActive, nodeData?._id, isStale]);
 
   if(!isActive && actionType == 'properties') {

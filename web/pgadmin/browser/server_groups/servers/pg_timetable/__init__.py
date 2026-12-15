@@ -40,6 +40,40 @@ SELECT EXISTS(
 ) has_priviledge
 """
 
+PGT_TASK_LIVE_SQL = """
+SELECT EXISTS(
+    SELECT 1 FROM information_schema.columns
+    WHERE table_schema = 'timetable' AND table_name = 'task' AND
+        column_name = 'live'
+) has_task_live
+"""
+
+
+def has_pgt_task_live(conn):
+    """Return (status, has_live_column) for timetable.task."""
+    status, res = conn.execute_dict(PGT_TASK_LIVE_SQL)
+    if not status:
+        return False, res
+    rows = res['rows']
+    return True, bool(rows and rows[0]['has_task_live'])
+
+
+def get_pgt_task_live(manager, conn):
+    """Return (status, has_live_column), caching only a positive result.
+
+    A missing column is re-probed on every request, so the switch becomes
+    available as soon as the column is added to the schema.
+    """
+    info = manager.db_info.setdefault('pgTimetable', {})
+    if 'has_task_live' not in info:
+        status, res = has_pgt_task_live(conn)
+        if not status:
+            return False, res
+        if res:
+            info['has_task_live'] = res
+        return True, res
+    return True, info['has_task_live']
+
 
 def has_pgt_chain_access(conn):
     """
@@ -67,7 +101,13 @@ class ChainModule(CollectionNodeModule):
         Generate the collection node
         """
         if self.show_node:
-            yield self.generate_browser_collection_node(sid)
+            manager = get_driver(PG_DEFAULT_DRIVER).connection_manager(sid)
+            status, has_task_live = get_pgt_task_live(
+                manager, manager.connection()
+            )
+            yield self.generate_browser_collection_node(
+                sid, has_task_live=status and has_task_live
+            )
 
     @property
     def script_load(self):
@@ -201,6 +241,11 @@ class ChainView(PGChildNodeView):
                     "privileges on timetable.chain."
                 ))
 
+            status, res = get_pgt_task_live(self.manager, self.conn)
+            if not status:
+                return internal_server_error(errormsg=res)
+            self.has_task_live = res
+
             return f(self, *args, **kwargs)
         return wrap
 
@@ -230,6 +275,7 @@ class ChainView(PGChildNodeView):
                     rset['rows'][0]['chain_name'],
                     "icon-pgt_chain" if rset['rows'][0]['live'] else
                     "icon-pgt_chain-disabled",
+                    has_task_live=self.has_task_live,
                     description=rset['rows'][0]['chain_name']
                 ),
                 status=200
@@ -244,6 +290,7 @@ class ChainView(PGChildNodeView):
                     row['chain_name'],
                     "icon-pgt_chain" if row['live'] else
                     "icon-pgt_chain-disabled",
+                    has_task_live=self.has_task_live,
                     description=row['chain_name']
                 )
             )
@@ -275,7 +322,8 @@ class ChainView(PGChildNodeView):
             status, rset = self.conn.execute_dict(
                 render_template(
                     "/".join([self.template_path, 'tasks.sql']),
-                    chain_id=chain_id, conn=self.conn
+                    chain_id=chain_id, conn=self.conn,
+                    has_task_live=self.has_task_live
                 )
             )
             if not status:
@@ -341,7 +389,8 @@ class ChainView(PGChildNodeView):
         status, res = self.conn.execute_scalar(
             render_template(
                 "/".join([self.template_path, self._CREATE_SQL]),
-                data=data, conn=self.conn, fetch_id=True
+                data=data, conn=self.conn, fetch_id=True,
+                has_task_live=self.has_task_live
             )
         )
 
@@ -373,7 +422,8 @@ class ChainView(PGChildNodeView):
                 sid,
                 row['chain_name'],
                 icon="icon-pgt_chain" if row['live']
-                else "icon-pgt_chain-disabled"
+                else "icon-pgt_chain-disabled",
+                has_task_live=self.has_task_live
             )
         )
 
@@ -454,6 +504,7 @@ class ChainView(PGChildNodeView):
                 row['chain_name'],
                 icon="icon-pgt_chain" if row['live']
                 else "icon-pgt_chain-disabled",
+                has_task_live=self.has_task_live,
                 description=row['chain_name']
             )
         )
@@ -596,11 +647,13 @@ class ChainView(PGChildNodeView):
                 'ignore_error': None,
                 'database_connection': 'text',
             }
+            if self.has_task_live:
+                field_map['live'] = None
             for field, cast in field_map.items():
                 if field not in task:
                     continue
                 val = task[field]
-                if field == 'ignore_error':
+                if field in ('ignore_error', 'live'):
                     v = 'true' if val else 'false'
                 elif field == 'database_connection':
                     v = (
@@ -650,6 +703,11 @@ class ChainView(PGChildNodeView):
             vals.append(
                 f"{qt(dc, self.conn)}::text" if dc else 'NULL'
             )
+            if self.has_task_live:
+                cols.append('live')
+                vals.append(
+                    'true' if task.get('live', True) else 'false'
+                )
             cols_str = ", ".join(cols)
             vals_str = ",\n    ".join(vals)
             body.append(
@@ -710,6 +768,8 @@ class ChainView(PGChildNodeView):
                 'database_connection':
                     'database_connection'
             }
+            if self.has_task_live:
+                field_map['live'] = 'live'
             if 'kind' in task:
                 sets.append(
                     "kind = %s::timetable.command_kind"
@@ -761,6 +821,9 @@ class ChainView(PGChildNodeView):
             if 'kind' in task:
                 fields.append('kind')
                 values.append(task['kind'])
+            if self.has_task_live:
+                fields.append('live')
+                values.append(task.get('live', True))
             placeholders = ', '.join(
                 ['%s'] * len(values)
             )
@@ -929,7 +992,7 @@ class ChainView(PGChildNodeView):
                     self._CREATE_SQL
                 ]),
                 data=data, conn=self.conn,
-                fetch_id=False
+                fetch_id=False, has_task_live=self.has_task_live
             )
 
         return make_json_response(
@@ -988,7 +1051,8 @@ class ChainView(PGChildNodeView):
         status, res = self.conn.execute_dict(
             render_template(
                 "/".join([self.template_path, 'tasks.sql']),
-                chain_id=chain_id, conn=self.conn
+                chain_id=chain_id, conn=self.conn,
+                has_task_live=self.has_task_live
             )
         )
         if not status:
@@ -1002,7 +1066,8 @@ class ChainView(PGChildNodeView):
         return ajax_response(
             response=render_template(
                 "/".join([self.template_path, self._CREATE_SQL]),
-                chain_id=chain_id, data=row, conn=self.conn, fetch_id=False
+                chain_id=chain_id, data=row, conn=self.conn, fetch_id=False,
+                has_task_live=self.has_task_live
             )
         )
 

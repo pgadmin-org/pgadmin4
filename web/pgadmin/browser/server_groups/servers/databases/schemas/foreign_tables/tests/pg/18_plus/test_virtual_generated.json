@@ -1,0 +1,91 @@
+{
+  "scenarios": [
+    {
+      "type": "create",
+      "name": "Create FDW for foreign table",
+      "endpoint": "NODE-foreign_data_wrapper.obj",
+      "sql_endpoint": "NODE-foreign_data_wrapper.sql_id",
+      "data": {
+        "name": "test_fdw_for_ft_virtual",
+        "fdwacl": [],
+        "fdwoptions": []
+      },
+      "store_object_id": "True"
+    },
+    {
+      "type": "create",
+      "name": "Create foreign server for foreign table",
+      "endpoint": "NODE-foreign_server.obj",
+      "sql_endpoint": "NODE-foreign_server.sql_id",
+      "data": {
+        "name": "test_fs_for_ft_virtual"
+      },
+      "store_object_id": "True"
+    },
+    {
+      "type": "create",
+      "name": "Create Foreign Table with stored and virtual generated columns",
+      "endpoint": "NODE-foreign_table.obj",
+      "sql_endpoint": "NODE-foreign_table.sql_id",
+      "msql_endpoint": "NODE-foreign_table.msql",
+      "data": {
+        "name": "ft_generated_virtual",
+        "owner": "<OWNER>",
+        "schema": "public",
+        "basensp": "public",
+        "ftsrvname": "test_fs_for_ft_virtual",
+        "columns": [
+          {
+            "name": "col1",
+            "cltype": "bigint",
+            "coloptions": []
+          },
+          {
+            "name": "col_stored",
+            "cltype": "bigint",
+            "colconstype": "g",
+            "genexpr": "col1 * 2",
+            "coloptions": []
+          },
+          {
+            "name": "col_virtual",
+            "cltype": "bigint",
+            "colconstype": "g",
+            "genexpr": "col1",
+            "attgenerated": "v",
+            "coloptions": []
+          }
+        ],
+        "constraints": [],
+        "ftoptions": [],
+        "inherits": [],
+        "relacl": [],
+        "seclabels": []
+      },
+      "store_object_id": "True",
+      "expected_sql_file": "create_foreign_table_with_virtual_generated_column.sql",
+      "expected_msql_file": "create_foreign_table_with_virtual_generated_column_msql.sql"
+    },
+    {
+      "type": "delete",
+      "name": "Drop foreign table with stored and virtual generated columns",
+      "endpoint": "NODE-foreign_table.delete_id"
+    },
+    {
+      "type": "delete",
+      "name": "Drop foreign server",
+      "endpoint": "NODE-foreign_server.delete_id",
+      "data": {
+        "name": "test_fs_for_ft_virtual"
+      }
+    },
+    {
+      "type": "delete",
+      "name": "Drop FDW",
+      "endpoint": "NODE-foreign_data_wrapper.delete_id",
+      "data": {
+        "name": "test_fdw_for_ft_virtual"
+      }
+    }
+  ]
+}

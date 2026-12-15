@@ -11,6 +11,8 @@
 import { SCHEMA_STATE_ACTIONS } from '../../../pgadmin/static/js/SchemaView';
 import BaseUISchema from '../../../pgadmin/static/js/SchemaView/base_schema.ui';
 import _ from 'lodash';
+import { screen } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import * as nodeAjax from '../../../pgadmin/browser/static/js/node_ajax';
 import { getNodeForeignKeySchema } from '../../../pgadmin/browser/server_groups/servers/databases/schemas/tables/constraints/foreign_key/static/js/foreign_key.ui';
 import TableSchema from '../../../pgadmin/browser/server_groups/servers/databases/schemas/tables/static/js/table.ui';
@@ -237,21 +239,62 @@ describe('ForeignKeySchema', ()=>{
     let field = _.find(schemaObj.fields, (f)=>f.id=='convalidated');
 
     schemaObj.state = {initData: {oid: 1234, conenforced: true, convalidated: true}};
-    expect(field.depChange({oid: 1234, conenforced: true, convalidated: false}))
+    expect(field.depChange({oid: 1234, conenforced: true, convalidated: false}, ['conenforced']))
       .toEqual({convalidated: true});
     expect(field.readonly({oid: 1234, conenforced: true})).toBe(true);
 
     schemaObj.state = {initData: {oid: 1234, conenforced: true, convalidated: false}};
-    expect(field.depChange({oid: 1234, conenforced: true, convalidated: false}))
+    expect(field.depChange({oid: 1234, conenforced: true, convalidated: false}, ['conenforced']))
       .toEqual({convalidated: false});
     expect(field.readonly({oid: 1234, conenforced: true})).toBe(false);
+  });
+
+  it('validating an existing NOT VALID foreign key is not undone', ()=>{
+    let field = _.find(schemaObj.fields, (f)=>f.id=='convalidated');
+
+    schemaObj.state = {initData: {oid: 1234, conenforced: true, convalidated: false}};
+    // SchemaView calls depChange when Validated? itself changes.
+    expect(field.depChange({oid: 1234, conenforced: true, convalidated: true}, ['convalidated']))
+      .toBeUndefined();
+    expect(field.readonly({oid: 1234, conenforced: true, convalidated: true})).toBe(false);
+  });
+
+  it('Validated? stays on when switched on in the edit dialog', async ()=>{
+    await getEditView(schemaObj, ()=>Promise.resolve({
+      oid: 1234, name: 'fk', conenforced: true, convalidated: false, columns: [],
+    }));
+    const user = userEvent.setup();
+    await user.click(screen.getByRole('tab', {name: 'Definition'}));
+
+    // The switch has no accessible name, so find it through its label.
+    const getSwitch = ()=>document.getElementById(
+      screen.getByText('Validated?').closest('label').htmlFor
+    );
+    expect(getSwitch().checked).toBe(false);
+    await user.click(getSwitch());
+    expect(getSwitch().checked).toBe(true);
+  });
+
+  it('validating a foreign key in the table dialog is not undone', ()=>{
+    let field = _.find(schemaObj.fields, (f)=>f.id=='convalidated');
+    schemaObj.top = new TableSchema({}, null);
+    schemaObj.top.state = {initData: {
+      foreign_key: [{cid: 'c1', oid: 1234, conenforced: true, convalidated: false}],
+    }};
+    let state = {cid: 'c1', oid: 1234, conenforced: true, convalidated: true};
+
+    // Validated? itself changed: leave it alone.
+    expect(field.depChange(state, ['foreign_key', 0, 'convalidated'])).toBeUndefined();
+    // Enforced? changed: restore the original validation.
+    expect(field.depChange({...state, convalidated: true}, ['foreign_key', 0, 'conenforced']))
+      .toEqual({convalidated: false});
   });
 
   it('enforcing a foreign key that was not enforced validates it', ()=>{
     let field = _.find(schemaObj.fields, (f)=>f.id=='convalidated');
 
     schemaObj.state = {initData: {oid: 1234, conenforced: false, convalidated: false}};
-    expect(field.depChange({oid: 1234, conenforced: true, convalidated: false}))
+    expect(field.depChange({oid: 1234, conenforced: true, convalidated: false}, ['conenforced']))
       .toEqual({convalidated: true});
     expect(field.readonly({oid: 1234, conenforced: true})).toBe(true);
   });

@@ -10,5 +10,7 @@ CREATE UNIQUE INDEX IF NOT EXISTS "Idx3_$%{}[]()&*^!@""'`\/#"
 
     WHERE id < 100;
 
+ALTER INDEX public."Idx3_$%{}[]()&*^!@""'`\/#"
+    ALTER COLUMN 2 SET STATISTICS 1000;
 COMMENT ON INDEX public."Idx3_$%{}[]()&*^!@""'`\/#"
     IS 'Test Comment';

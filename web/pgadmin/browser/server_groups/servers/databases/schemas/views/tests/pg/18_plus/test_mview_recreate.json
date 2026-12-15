@@ -1,0 +1,124 @@
+{
+  "scenarios": [
+    {
+      "type": "create",
+      "name": "Create Materialised View to recreate",
+      "endpoint": "NODE-mview.obj",
+      "sql_endpoint": "NODE-mview.sql_id",
+      "data": {
+        "spcname": "pg_default",
+        "schema": "public",
+        "owner": "<OWNER>",
+        "datacl": [
+          {
+            "grantee": "PUBLIC",
+            "grantor": "<OWNER>",
+            "privileges": [
+              {
+                "privilege_type": "r",
+                "privilege": true,
+                "with_grant": false
+              }
+            ]
+          }
+        ],
+        "seclabels": [],
+        "name": "testmview_recreate",
+        "comment": "comment1",
+        "definition": "SELECT 1 AS col1, 2 AS col2",
+        "with_data": true,
+        "dependsonextensions": [
+          "plpgsql"
+        ]
+      }
+    },
+    {
+      "type": "alter",
+      "name": "Alter Materialised View (comment only, keeping extension dependencies)",
+      "endpoint": "NODE-mview.obj_id",
+      "sql_endpoint": "NODE-mview.sql_id",
+      "msql_endpoint": "NODE-mview.msql_id",
+      "data": {
+        "comment": "comment2"
+      },
+      "expected_sql_file": "alter_mview_recreate_comment.sql",
+      "expected_msql_file": "alter_mview_recreate_comment_msql.sql"
+    },
+    {
+      "type": "alter",
+      "name": "Alter Materialised View (change definition, keeping indexes, privileges and extension dependencies)",
+      "endpoint": "NODE-mview.obj_id",
+      "sql_endpoint": "NODE-mview.sql_id",
+      "msql_endpoint": "NODE-mview.msql_id",
+      "pre_scenario_sql": "CREATE UNIQUE INDEX testmview_recreate_idx ON public.testmview_recreate (col1) WITH (fillfactor = 70); COMMENT ON INDEX public.testmview_recreate_idx IS 'index comment'; ALTER MATERIALIZED VIEW public.testmview_recreate CLUSTER ON testmview_recreate_idx; CREATE INDEX testmview_recreate_expr_idx ON public.testmview_recreate ((col1 + col2));",
+      "data": {
+        "definition": "SELECT 3 AS col1, 4 AS col2"
+      },
+      "expected_sql_file": "alter_mview_recreate_definition.sql",
+      "expected_msql_file": "alter_mview_recreate_definition_msql.sql"
+    },
+    {
+      "type": "alter",
+      "name": "Alter Materialised View (change definition, privileges and extension dependencies together, with default privileges)",
+      "endpoint": "NODE-mview.obj_id",
+      "sql_endpoint": "NODE-mview.sql_id",
+      "msql_endpoint": "NODE-mview.msql_id",
+      "pre_scenario_sql": "ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT SELECT ON TABLES TO PUBLIC;",
+      "data": {
+        "definition": "SELECT 5 AS col1, 6 AS col2",
+        "dependsonextensions": [],
+        "datacl": {
+          "deleted": [
+            {
+              "grantee": "PUBLIC",
+              "grantor": "<OWNER>",
+              "privileges": [
+                {
+                  "privilege_type": "r",
+                  "privilege": true,
+                  "with_grant": false
+                }
+              ]
+            }
+          ],
+          "added": [
+            {
+              "grantee": "PUBLIC",
+              "grantor": "<OWNER>",
+              "privileges": [
+                {
+                  "privilege_type": "a",
+                  "privilege": true,
+                  "with_grant": false
+                }
+              ]
+            }
+          ],
+          "changed": [
+            {
+              "grantee": "<OWNER>",
+              "old_grantee": "<OWNER>",
+              "grantor": "<OWNER>",
+              "privileges": [
+                {
+                  "privilege_type": "r",
+                  "privilege": true,
+                  "with_grant": false
+                }
+              ]
+            }
+          ]
+        }
+      },
+      "expected_sql_file": "alter_mview_recreate_definition_changes.sql",
+      "expected_msql_file": "alter_mview_recreate_definition_changes_msql.sql"
+    },
+    {
+      "type": "delete",
+      "name": "Drop Materialised View to recreate",
+      "endpoint": "NODE-mview.delete_id",
+      "pre_scenario_sql": "ALTER DEFAULT PRIVILEGES IN SCHEMA public REVOKE SELECT ON TABLES FROM PUBLIC;",
+      "data": {}
+    }
+  ]
+}

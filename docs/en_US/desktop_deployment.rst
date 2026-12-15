@@ -101,6 +101,15 @@ Use the *File Menu* to access the *View Logs* dialog:
 Click on the *Reload* button at the bottom to view the latest logs of pgAdmin 4
 Server.
 
+The log is kept in a file whose name is shown at the top of the dialog. Once
+it reaches 10 MB it is renamed with a *.1* suffix, replacing any earlier file
+of that name, and a new log is started. The dialog shows the most recent 1 MB
+of the log at first; click the *Show Earlier Entries* button to add another
+1 MB of earlier entries each time, or open the files in a text editor. The
+log is deleted when pgAdmin 4 is closed normally; if it is not, the logs of
+the three most recent such runs are kept, and older ones are deleted when
+pgAdmin 4 next starts.
+
 When executed, the runtime will automatically try to execute the pgAdmin Python
 application. If execution fails, it will prompt you with error message
 displaying a *Configure* button at the bottom. You can configure a fixed port
@@ -128,6 +137,25 @@ The configuration settings are stored in *runtime_config.json* file, which
 will be available on Unix systems (~/.local/share/pgadmin/),
 on Mac OS X (~/Library/Preferences/pgadmin),
 and on Windows (%APPDATA%/pgadmin).
+
+Display Problems
+----------------
+
+If the desktop window is blank, flickers or draws incorrectly, the cause may be
+the graphics driver rather than pgAdmin. Starting the runtime with the
+``--disable-gpu`` command line option turns off GPU hardware acceleration, which
+often works around such problems:
+
+* **Windows**: run ``pgAdmin4.exe --disable-gpu`` from the *runtime* folder of
+  the installation directory. To make the change permanent, add
+  ``--disable-gpu`` to the end of the *Target* field in the properties of the
+  pgAdmin 4 shortcut.
+* **macOS**: run ``open -a "pgAdmin 4" --args --disable-gpu`` in a terminal.
+* **Linux**: run ``/usr/pgadmin4/bin/pgadmin4 --disable-gpu``.
+
+If the option makes no difference, please report the problem, attaching the
+output of *View logs...* captured whilst the window is still blank, before
+restarting pgAdmin.
 
 For details on the auto-update system for the desktop application, see
 

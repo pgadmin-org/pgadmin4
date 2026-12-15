@@ -47,6 +47,27 @@
       }
     },
     {
+      "name": "Create task: Disabled.",
+      "url": "/browser/pgt_chaintask/obj/",
+      "is_positive_test": true,
+      "inventory_data": {},
+      "test_data": {
+        "task_name": "test_task_disabled%s",
+        "task_order": 10,
+        "kind": "SQL",
+        "command": "SELECT 1;",
+        "ignore_error": false,
+        "live": false
+      },
+      "mocking_required": false,
+      "mock_data": {},
+      "expected_data": {
+        "status_code": 200,
+        "error_msg": null,
+        "test_result_data": {}
+      }
+    },
+    {
       "name": "Create task: With existing chain while server is down.",
       "url": "/browser/pgt_chaintask/obj/",
       "is_positive_test": false,
@@ -143,6 +164,22 @@
       "inventory_data": {},
       "test_data": {
         "ignore_error": true
+      },
+      "mocking_required": false,
+      "mock_data": {},
+      "expected_data": {
+        "status_code": 200,
+        "error_msg": null,
+        "test_result_data": {}
+      }
+    },
+    {
+      "name": "Update task: Disable task.",
+      "url": "/browser/pgt_chaintask/obj/",
+      "is_positive_test": true,
+      "inventory_data": {},
+      "test_data": {
+        "live": false
       },
       "mocking_required": false,
       "mock_data": {},
@@ -301,6 +338,24 @@
       "inventory_data": {},
       "test_data": {
         "command": "SELECT 2;"
+      },
+      "mocking_required": false,
+      "mock_data": {},
+      "expected_data": {
+        "status_code": 200,
+        "error_msg": null,
+        "test_result_data": {}
+      },
+      "is_list": false
+    },
+    {
+      "name": "Get task msql: For disabled task.",
+      "url": "/browser/pgt_chaintask/msql/",
+      "is_positive_test": true,
+      "inventory_data": {},
+      "test_data": {
+        "command": "SELECT 2;",
+        "live": "false"
       },
       "mocking_required": false,
       "mock_data": {},

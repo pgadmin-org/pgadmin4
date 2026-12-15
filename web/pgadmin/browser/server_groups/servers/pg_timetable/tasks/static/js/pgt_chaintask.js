@@ -69,8 +69,12 @@ define('pgadmin.node.pgt_chaintask', [
         }]);
       },
 
-      getSchema: function() {
-        return getNodePgtChainTaskSchema();
+      getSchema: function(treeNodeInfo, itemNodeData) {
+        const hasTaskLive = Boolean(
+          itemNodeData?.has_task_live ??
+          pgBrowser.serverInfo?.[treeNodeInfo?.server?._id]?.has_task_live
+        );
+        return getNodePgtChainTaskSchema({ has_task_live: hasTaskLive });
       },
 
     });

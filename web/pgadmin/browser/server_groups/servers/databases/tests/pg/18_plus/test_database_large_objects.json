@@ -1,0 +1,115 @@
+{
+  "scenarios": [
+    {
+      "type": "create",
+      "name": "Create Database for large object default privileges",
+      "endpoint": "NODE-database.obj",
+      "sql_endpoint": "NODE-database.sql_id",
+      "data": {
+        "name": "test_db_large_objects_defacl",
+        "template": "template0",
+        "is_template": false,
+        "encoding": "UTF8",
+        "schema_res": [],
+        "datcollate": "C",
+        "datctype": "C"
+      }
+    },
+    {
+      "type": "alter",
+      "name": "Alter default privileges for large objects add",
+      "endpoint": "NODE-database.obj_id",
+      "sql_endpoint": "NODE-database.sql_id",
+      "msql_endpoint": "NODE-database.msql_id",
+      "data": {
+        "deflargeobjectacl": {
+          "added": [
+            {
+              "grantee": "PUBLIC",
+              "grantor": "<OWNER>",
+              "privileges": [
+                {
+                  "privilege_type": "r",
+                  "privilege": true,
+                  "with_grant": false
+                }
+              ]
+            }
+          ]
+        }
+      },
+      "expected_sql_file": "alter_default_db_privileges_large_objects_add.sql",
+      "expected_msql_file": "alter_default_db_privileges_large_objects_add_msql.sql"
+    },
+    {
+      "type": "alter",
+      "name": "Alter default privileges for large objects change",
+      "endpoint": "NODE-database.obj_id",
+      "sql_endpoint": "NODE-database.sql_id",
+      "msql_endpoint": "NODE-database.msql_id",
+      "data": {
+        "deflargeobjectacl": {
+          "changed": [
+            {
+              "grantee": "PUBLIC",
+              "grantor": "<OWNER>",
+              "privileges": [
+                {
+                  "privilege_type": "r",
+                  "privilege": true,
+                  "with_grant": false
+                },
+                {
+                  "privilege_type": "w",
+                  "privilege": true,
+                  "with_grant": false
+                }
+              ]
+            }
+          ]
+        }
+      },
+      "expected_sql_file": "alter_default_db_privileges_large_objects_change.sql",
+      "expected_msql_file": "alter_default_db_privileges_large_objects_change_msql.sql"
+    },
+    {
+      "type": "alter",
+      "name": "Alter default privileges for large objects delete",
+      "endpoint": "NODE-database.obj_id",
+      "sql_endpoint": "NODE-database.sql_id",
+      "msql_endpoint": "NODE-database.msql_id",
+      "data": {
+        "deflargeobjectacl": {
+          "deleted": [
+            {
+              "grantee": "PUBLIC",
+              "grantor": "<OWNER>",
+              "privileges": [
+                {
+                  "privilege_type": "r",
+                  "privilege": true,
+                  "with_grant": false
+                },
+                {
+                  "privilege_type": "w",
+                  "privilege": true,
+                  "with_grant": false
+                }
+              ]
+            }
+          ]
+        }
+      },
+      "expected_sql_file": "alter_default_db_privileges_large_objects_delete.sql",
+      "expected_msql_file": "alter_default_db_privileges_large_objects_delete_msql.sql"
+    },
+    {
+      "type": "delete",
+      "name": "Drop Database",
+      "endpoint": "NODE-database.delete_id",
+      "data": {
+        "name": "test_db_large_objects_defacl"
+      }
+    }
+  ]
+}

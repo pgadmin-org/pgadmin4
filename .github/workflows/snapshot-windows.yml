@@ -43,7 +43,7 @@ jobs:
     environment: signing
 
     env:
-      POSTGRES_MAJOR: '18'
+      POSTGRES_MAJOR: '19'
 
     steps:
       - uses: actions/checkout@v7

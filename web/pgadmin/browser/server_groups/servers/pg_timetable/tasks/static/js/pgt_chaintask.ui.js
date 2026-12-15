@@ -12,12 +12,12 @@ import BaseUISchema from 'sources/SchemaView/base_schema.ui';
 import { SCHEMA_STATE_ACTIONS } from 'sources/SchemaView';
 import { isEmptyString } from 'sources/validators';
 
-export function getNodePgtChainTaskSchema() {
-  return new PgtChainTaskSchema();
+export function getNodePgtChainTaskSchema(fieldOptions = {}, initValues = {}) {
+  return new PgtChainTaskSchema(fieldOptions, initValues);
 }
 
 export default class PgtChainTaskSchema extends BaseUISchema {
-  constructor(initValues = {}) {
+  constructor(fieldOptions = {}, initValues = {}) {
     super({
       task_id: null,
       chain_id: null,
@@ -27,9 +27,15 @@ export default class PgtChainTaskSchema extends BaseUISchema {
       command: '',
       database_connection: null,
       ignore_error: false,
+      live: true,
       parameters: [],
       ...initValues,
     });
+
+    this.fieldOptions = {
+      has_task_live: false,
+      ...fieldOptions,
+    };
 
     this.paramSchema = new (class extends BaseUISchema {
       constructor() {
@@ -83,6 +89,12 @@ export default class PgtChainTaskSchema extends BaseUISchema {
         noEmpty: true,
         cell: 'text',
       },
+      ...(this.fieldOptions.has_task_live ? [{
+        id: 'live',
+        label: gettext('Enabled?'),
+        type: 'switch',
+        cell: 'switch',
+      }] : []),
       {
         id: 'kind',
         label: gettext('Kind'),

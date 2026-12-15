@@ -324,8 +324,7 @@ class SSHTunnelIdentityFileRefusalTestCase(_StorageMixin, BaseTestGenerator):
                 patch.object(self.app, 'PGADMIN_RUNTIME', False), \
                 patch('pgadmin.utils.get_storage_directory',
                       side_effect=self._storage_dir), \
-                patch.object(server_manager, 'SSHTunnelForwarder',
-                             forwarder), \
+                patch.object(server_manager, 'SSHTunnel', forwarder), \
                 patch.object(server_manager, 'User', MagicMock()), \
                 patch.object(server_manager, 'current_user', MagicMock()):
             success, error = manager.create_ssh_tunnel(None)

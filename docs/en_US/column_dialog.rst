@@ -126,6 +126,13 @@ applicable for PG/EPAS version 12 and above.
   refer to other columns in the table, but not other generated columns.
   Any functions and operators used must be immutable. References to other
   tables are not allowed.
+* Use the *Kind* field to choose whether the column is *STORED*, where its
+  value is computed when the row is written and kept like that of an ordinary
+  column, or *VIRTUAL*, where its value is computed whenever the column is
+  read and takes no storage. As in PostgreSQL, the default is *VIRTUAL*. This
+  field is applicable for PG/EPAS version 18 and above, and cannot be changed
+  once the column exists; on older versions a generated column is always
+  *STORED*.
 
 Click the *Variables* tab to continue.
 

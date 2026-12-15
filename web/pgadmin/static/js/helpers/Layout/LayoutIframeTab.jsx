@@ -8,7 +8,6 @@
 //////////////////////////////////////////////////////////////
 import { Portal } from '@mui/material';
 import { useEffect, useRef, useState } from 'react';
-import Frame from 'react-frame-component';
 import PropTypes from 'prop-types';
 import CustomPropTypes from '../../custom_prop_types';
 
@@ -57,15 +56,16 @@ export default function LayoutIframeTab({target, src, children}) {
 
   return (
     <div ref={selfRef} data-target={target} style={{width: '100%', height: '100%'}}>
-      <Portal ref={(r)=>{
-        if(r) setIframeTarget(r.querySelector('#'+target));
-      }} container={document.querySelector('#layout-portal')}>
-        {src ?
-          <iframe src={src} title=" " id={target} style={{position: 'fixed', border: 0, zIndex: 1}} />:
-          <Frame src={src} id={target} style={{position: 'fixed', border: 0, zIndex: 1}}>
-            {children}
-          </Frame>
-        }
+      <Portal container={document.querySelector('#layout-portal')}>
+        <iframe
+          ref={setIframeTarget}
+          src={src}
+          name={target}
+          title=" "
+          id={target}
+          style={{position: 'fixed', border: 0, zIndex: 1}}
+        />
+        {children}
       </Portal>
     </div>);
 }
