@@ -5,5 +5,5 @@ UPDATE {{ conn|qtIdent(nsp_name, object_name) | replace("%", "%%") }} SET
  WHERE
 {% for pk in primary_keys %}
 {% if not loop.first %} AND {% endif %}{{ conn|qtIdent(pk) | replace("%", "%%") }} = {{ primary_keys[pk]|qtLiteral(conn) }}{% endfor %}
-{# Return the recalculated values of any generated columns #}
+{# Return the row as saved: generated columns and triggers can change it #}
 {% if returning_cols %} RETURNING {% for col in returning_cols %}{% if not loop.first %}, {% endif %}{{ conn|qtIdent(col) | replace("%", "%%") }}{% endfor %}{% endif %};
