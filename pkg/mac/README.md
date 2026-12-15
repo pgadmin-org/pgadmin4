@@ -31,10 +31,9 @@ Either build the sources or get them from macports or similar:
    is a separate thing, see below). The build environment should run this
    version of python in response to the *python* command.
 
-4. syft, to generate the software bill of materials, and wget, which fetches
-   Electron:
+4. syft, to generate the software bill of materials:
 
-       brew install syft wget
+       brew install syft
 
 
 ## Pinned dependencies
