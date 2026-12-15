@@ -84,10 +84,13 @@ jobs:
 
       # syft generates the SBOM. Not from Homebrew: it no longer builds
       # bottles for Intel macOS (a Tier 3 platform), so there `brew install
-      # syft` compiled Go and half a dozen libraries from source, taking over half an hour and failing
-      # whenever ftp.gnu.org did. This is the same pinned installer the Linux
-      # builds use. Electron is fetched with curl, so wget is not needed.
+      # syft` compiled Go and half a dozen libraries from source, taking over
+      # half an hour and failing whenever ftp.gnu.org did. This is the same
+      # pinned installer the Linux builds use. Electron is fetched with curl,
+      # so wget is not needed. An explicit bash shell gets pipefail, so a
+      # failed download fails the step rather than piping nothing into sh.
       - name: Install syft
+        shell: bash
         run: |
           mkdir -p "${RUNNER_TEMP}/bin"
           curl -sSfL --retry 5 --retry-all-errors \
