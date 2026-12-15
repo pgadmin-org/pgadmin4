@@ -1092,7 +1092,7 @@ class TestSaveChangedDataGeneratedColumns(TestSaveChangedData):
         save_status=True,
         check_sql='SELECT id, a, g FROM %s WHERE id = 1',
         check_result=[[1, 7, 14]],
-        expected_row_added=[{"1": {"g": 14}}]
+        expected_row_added=[{"1": {"id": 1, "a": 7, "g": 14}}]
     )
     _update_generated_only = dict(
         save_payload=_generated_col_payload(updated={
@@ -1160,6 +1160,185 @@ class TestSaveChangedDataGeneratedColumns(TestSaveChangedData):
             INSERT INTO "{0}" (id, a) VALUES (1, 1), (2, 2);
         """.format(self.test_table_name, self.generated_kind)
         self.select_sql = 'SELECT * FROM "{0}";'.format(self.test_table_name)
+        utils.create_table_with_query(self.server, self.db_name, create_sql)
+
+
+def _trigger_col_payload(updated):
+    return {
+        "updated": updated,
+        "added": {},
+        "staged_rows": {},
+        "deleted": {},
+        "updated_index": {k: k for k in updated},
+        "added_index": {},
+        "columns": [
+            {"name": "id", "pos": 0, "can_edit": True,
+             "type": "integer", "cell": "number",
+             "not_null": True, "has_default_val": False,
+             "is_array": False, "display_name": "id"},
+            {"name": "a", "pos": 1, "can_edit": True,
+             "type": "text", "cell": "string",
+             "not_null": False, "has_default_val": False,
+             "is_array": False, "display_name": "a"},
+            {"name": "d", "pos": 2, "can_edit": True,
+             "type": "text", "cell": "string",
+             "not_null": False, "has_default_val": False,
+             "is_array": False, "display_name": "d"},
+        ]
+    }
+
+
+class TestSaveChangedDataTriggerColumns(TestSaveChangedData):
+    """Regression test for issue #9598.
+
+    A trigger can change columns the user did not edit, so an UPDATE must
+    return the row as it was saved, for the grid to show the trigger's
+    changes.
+    """
+
+    scenarios = [
+        ('Update a column while a trigger changes another column',
+         dict(
+             save_payload=_trigger_col_payload({
+                 "1": {"err": False, "data": {"a": "abc"},
+                       "primary_keys": {"id": 1}}
+             }),
+             save_status=True,
+             check_sql='SELECT id, a, d FROM %s WHERE id = 1',
+             check_result=[[1, 'abc', 'ABC']],
+             expected_row_added=[{"1": {"id": 1, "a": "abc", "d": "ABC"}}]
+         )),
+        ('Update a column that the trigger changes as well',
+         dict(
+             save_payload=_trigger_col_payload({
+                 "1": {"err": False, "data": {"d": "mine"},
+                       "primary_keys": {"id": 1}}
+             }),
+             save_status=True,
+             check_sql='SELECT id, a, d FROM %s WHERE id = 1',
+             check_result=[[1, 'one', 'ONE']],
+             expected_row_added=[{"1": {"id": 1, "a": "one", "d": "ONE"}}]
+         )),
+    ]
+
+    def _save_changed_data(self):
+        response = self.tester.post(self.save_url,
+                                    data=json.dumps(self.save_payload),
+                                    content_type='html/json')
+        self.assertEqual(response.status_code, 200)
+
+        response_data = json.loads(response.data.decode('utf-8'))
+        self.assertEqual(response_data['data']['status'], self.save_status)
+
+        row_added = [
+            qr['row_added']
+            for qr in response_data['data']['query_results']
+            if qr['row_added'] is not None
+        ]
+        self.assertEqual(row_added, self.expected_row_added)
+
+    def _create_test_table(self):
+        self.test_table_name = "test_for_save_data_trigger_" + \
+                               str(secrets.choice(range(1000, 9999)))
+        create_sql = """
+            DROP TABLE IF EXISTS "{0}";
+
+            CREATE TABLE "{0}"(
+                id INT PRIMARY KEY,
+                a TEXT,
+                d TEXT
+            );
+
+            CREATE OR REPLACE FUNCTION "{0}_fn"() RETURNS trigger AS $$
+            BEGIN
+                NEW.d = upper(NEW.a);
+                RETURN NEW;
+            END;
+            $$ LANGUAGE plpgsql;
+
+            CREATE TRIGGER "{0}_trg" BEFORE INSERT OR UPDATE ON "{0}"
+                FOR EACH ROW EXECUTE FUNCTION "{0}_fn"();
+
+            INSERT INTO "{0}" (id, a) VALUES (1, 'one'), (2, 'two');
+        """.format(self.test_table_name)
+        self.select_sql = 'SELECT * FROM "{0}";'.format(self.test_table_name)
+        utils.create_table_with_query(self.server, self.db_name, create_sql)
+
+
+def _plain_col_payload(updated):
+    return {
+        "updated": updated,
+        "added": {},
+        "staged_rows": {},
+        "deleted": {},
+        "updated_index": {k: k for k in updated},
+        "added_index": {},
+        "columns": [
+            {"name": "id", "pos": 0, "can_edit": True,
+             "type": "integer", "cell": "number",
+             "not_null": True, "has_default_val": False,
+             "is_array": False, "display_name": "id"},
+            {"name": "a", "pos": 1, "can_edit": True,
+             "type": "text", "cell": "string",
+             "not_null": False, "has_default_val": False,
+             "is_array": False, "display_name": "a"},
+            {"name": "b", "pos": 2, "can_edit": True,
+             "type": "text", "cell": "string",
+             "not_null": False, "has_default_val": False,
+             "is_array": False, "display_name": "b"},
+        ]
+    }
+
+
+class TestSaveChangedDataReturningFallbacks(TestSaveChangedData):
+    """The UPDATE returns the saved row for the grid (issue #9598), but a
+    save must still work where RETURNING cannot be used or the columns
+    can't be named in it."""
+
+    _update_b = {
+        "1": {"err": False, "data": {"b": "new"}, "primary_keys": {"id": 1}}
+    }
+
+    scenarios = [
+        ('Result set with a repeated column name',
+         dict(
+             # The second "a" is renamed by pgAdmin, so it can't be named
+             # in RETURNING.
+             select_sql_template='SELECT id, upper(a) AS a, a, b FROM "{0}"',
+             extra_sql='',
+             save_payload=_plain_col_payload(_update_b),
+             save_status=True,
+             check_sql='SELECT id, a, b FROM %s WHERE id = 1',
+             check_result=[[1, 'one', 'new']],
+         )),
+        ('Table with an ON UPDATE rule that replaces the UPDATE',
+         dict(
+             select_sql_template='SELECT * FROM "{0}"',
+             # RETURNING is not allowed on a table with such a rule.
+             extra_sql='CREATE RULE "{0}_rl" AS ON UPDATE TO "{0}" '
+                       'DO INSTEAD NOTHING;',
+             save_payload=_plain_col_payload(_update_b),
+             save_status=True,
+             check_sql='SELECT id, a, b FROM %s WHERE id = 1',
+             check_result=[[1, 'one', 'two']],
+         )),
+    ]
+
+    def _create_test_table(self):
+        self.test_table_name = "test_for_save_data_returning_" + \
+                               str(secrets.choice(range(1000, 9999)))
+        create_sql = """
+            DROP TABLE IF EXISTS "{0}";
+
+            CREATE TABLE "{0}"(id INT PRIMARY KEY, a TEXT, b TEXT);
+
+            INSERT INTO "{0}" VALUES (1, 'one', 'two'), (2, 'three', 'four');
+
+            {1}
+        """.format(self.test_table_name, self.extra_sql.format(
+            self.test_table_name))
+        self.select_sql = self.select_sql_template.format(
+            self.test_table_name)
         utils.create_table_with_query(self.server, self.db_name, create_sql)
 
 
@@ -1284,3 +1463,57 @@ class TestSaveUpdatedRowSkipsNonEditableColumn(TestSaveChangedData):
             "FROM {0};"
         ).format(self.test_table_name)
         utils.create_table_with_query(self.server, self.db_name, create_sql)
+
+
+class TestHasUpdateRules(BaseTestGenerator):
+    """_has_update_rules decides whether the UPDATE can ask for the saved
+    row. It must look at the table the UPDATE ends up on (the base table of
+    a view), and a failed look-up must not abort the save's transaction."""
+
+    scenarios = [
+        ('Table: the rule look-up finds a rule',
+         dict(object_type='table', base_oid=None, scalar=(True, True),
+              expected=True, uses_oid=False, rolls_back=False)),
+        ('Table: no rule',
+         dict(object_type='table', base_oid=None, scalar=(True, False),
+              expected=False, uses_oid=False, rolls_back=False)),
+        ('View: the rule look-up is made on its base table',
+         dict(object_type='view', base_oid=12345, scalar=(True, True),
+              expected=True, uses_oid=True, rolls_back=False)),
+        ('View: no rule on its base table',
+         dict(object_type='view', base_oid=12345, scalar=(True, False),
+              expected=False, uses_oid=True, rolls_back=False)),
+        ('Failed look-up: the savepoint is rolled back and rules assumed',
+         dict(object_type='table', base_oid=None, scalar=(False, 'denied'),
+              expected=True, uses_oid=False, rolls_back=True)),
+    ]
+
+    def runTest(self):
+        from unittest.mock import MagicMock
+        from pgadmin.tools.sqleditor.utils.save_changed_data import \
+            _has_update_rules
+
+        conn = MagicMock()
+        conn.execute_void.return_value = (True, None)
+        conn.execute_scalar.return_value = self.scalar
+        command_obj = MagicMock()
+        command_obj.object_type = self.object_type
+        command_obj._base_oid = self.base_oid
+        command_obj.nsp_name = 'public'
+        command_obj.object_name = 'tbl'
+
+        self.assertEqual(_has_update_rules(conn, command_obj), self.expected)
+
+        query, params = conn.execute_scalar.call_args[0]
+        if self.uses_oid:
+            self.assertEqual(params, {'oid': 12345})
+        else:
+            self.assertEqual(params, {'nsp': 'public', 'rel': 'tbl'})
+
+        void_calls = [c[0][0] for c in conn.execute_void.call_args_list]
+        self.assertEqual(void_calls[0], 'SAVEPOINT save_data_rules;')
+        self.assertEqual(void_calls[-1],
+                         'RELEASE SAVEPOINT save_data_rules;')
+        self.assertEqual(
+            'ROLLBACK TO SAVEPOINT save_data_rules;' in void_calls,
+            self.rolls_back)

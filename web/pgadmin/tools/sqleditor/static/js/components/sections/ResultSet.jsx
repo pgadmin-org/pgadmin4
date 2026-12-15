@@ -1357,8 +1357,8 @@ export function ResultSet() {
       pageDataOutOfSync.current = true;
       // Update the rows in a grid after addition/update.
       // row_added holds the refetched row for an INSERT, and for an UPDATE
-      // the recalculated values of any generated columns (it is null for
-      // an UPDATE of a table without generated columns).
+      // the row as saved, with the values that generated columns and
+      // triggers set (it is null when the UPDATE could not return it).
       if(_.size(dataChangeStore.added) || _.size(dataChangeStore.updated)) {
         respData.data.query_results.forEach((qr)=>{
           if(!_.isNull(qr.row_added)) {

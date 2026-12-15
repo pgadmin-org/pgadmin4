@@ -63,13 +63,12 @@ _build_runtime() {
     fi
 
     pushd "${BUILD_ROOT}" > /dev/null || exit
-        while true;do
-            wget "https://github.com/electron/electron/releases/download/v${ELECTRON_VERSION}/electron-v${ELECTRON_VERSION}-darwin-${ARCH}.zip" && break
-            rm "electron-v${ELECTRON_VERSION}-darwin-${ARCH}.zip"
-        done
+        curl --fail --silent --show-error --location \
+             --retry 5 --retry-all-errors --retry-delay 10 \
+             -o "electron-v${ELECTRON_VERSION}-darwin-${ARCH}.zip" \
+             "https://github.com/electron/electron/releases/download/v${ELECTRON_VERSION}/electron-v${ELECTRON_VERSION}-darwin-${ARCH}.zip"
         unzip "electron-v${ELECTRON_VERSION}-darwin-${ARCH}.zip"
     popd > /dev/null || exit
-    # WGET END
 
 
     mv "${BUILD_ROOT}/Electron.app" "${BUNDLE_DIR}"
@@ -629,6 +628,24 @@ _set_codesign_args() {
                    --sign "${DEVELOPER_ID}")
 }
 
+# codesign with --timestamp asks Apple's timestamp server to countersign, and
+# that server intermittently fails to answer, which codesign reports as "A
+# timestamp was expected but was not found". That says nothing about the
+# signature itself, so retry a few times, backing off, before failing the
+# build.
+_codesign_retry() {
+    local attempt attempts=5
+    for attempt in $(seq 1 "${attempts}"); do
+        codesign "$@" && return 0
+        if [ "${attempt}" -lt "${attempts}" ]; then
+            echo "codesign failed (attempt ${attempt} of ${attempts}); retrying in $((attempt * 15)) seconds."
+            sleep $((attempt * 15))
+        fi
+    done
+    echo "codesign failed ${attempts} times; giving up."
+    return 1
+}
+
 _codesign_binaries() {
     echo "Purging build-machine pollution (pycache) before signing..."
     find "${BUNDLE_DIR}" -name "__pycache__" -type d -exec rm -rf {} +
@@ -645,13 +662,13 @@ _codesign_binaries() {
                awk -F":" '{print $1}' | \
                uniq)
     do
-        codesign "${CODESIGN_ARGS[@]}" "$i"
+        _codesign_retry "${CODESIGN_ARGS[@]}" "$i"
     done
     unset IFS
 
     echo Signing "${BUNDLE_DIR}" libraries...
     while IFS= read -r lib; do
-        codesign "${CODESIGN_ARGS[@]}" "${lib}"
+        _codesign_retry "${CODESIGN_ARGS[@]}" "${lib}"
     done < <(find "${BUNDLE_DIR}" -type f -name "*.dylib*")
 }
 
@@ -659,7 +676,7 @@ _codesign_bundle() {
     # CODESIGN_ARGS is set by _codesign_binaries, which always runs first and
     # signs ad-hoc when there is no Developer ID; see _set_codesign_args.
     echo Signing "${BUNDLE_DIR}"...
-    codesign "${CODESIGN_ARGS[@]}" "${BUNDLE_DIR}"
+    _codesign_retry "${CODESIGN_ARGS[@]}" "${BUNDLE_DIR}"
 
     echo "Verifying the signature from bundle dir..."
     codesign --verify --deep --verbose=4 "${BUNDLE_DIR}"
@@ -808,15 +825,26 @@ _create_dmg() {
         exit 1
     }
 
+    # hdiutil occasionally fails with "Resource busy" on the hosted runners,
+    # so it gets a few attempts before the build fails.
     echo "Creating the disk image..."
-    rm -f "${DMG_NAME}"
-    hdiutil create \
-        -srcfolder "${stage}" \
-        -volname "${APP_NAME}" \
-        -fs HFS+ \
-        -format UDBZ \
-        -ov \
-        "${DMG_NAME}" || { echo 'ERROR: Failed to create the disk image.'; exit 1; }
+    local attempt attempts=3
+    for attempt in $(seq 1 "${attempts}"); do
+        rm -f "${DMG_NAME}"
+        hdiutil create \
+            -srcfolder "${stage}" \
+            -volname "${APP_NAME}" \
+            -fs HFS+ \
+            -format UDBZ \
+            -ov \
+            "${DMG_NAME}" && break
+        if [ "${attempt}" -eq "${attempts}" ]; then
+            echo 'ERROR: Failed to create the disk image.'
+            exit 1
+        fi
+        echo "hdiutil create failed (attempt ${attempt} of ${attempts}); retrying in 30 seconds."
+        sleep 30
+    done
 
     _attach_dmg_eula
 
@@ -837,7 +865,7 @@ _codesign_dmg() {
 
     # Sign the .app
     echo Signing disk image...
-    codesign --force --verify --verbose --timestamp \
+    _codesign_retry --force --verify --verbose --timestamp \
              --options runtime \
              -i org.pgadmin.pgadmin4 \
              --sign "${DEVELOPER_ID}" \

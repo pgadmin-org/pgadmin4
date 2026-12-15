@@ -82,10 +82,24 @@ jobs:
       - name: Enable Corepack
         run: corepack enable
 
-      # syft generates the SBOM, wget fetches Electron. PostgreSQL and its
-      # dependencies no longer come from Homebrew; see below.
-      - name: Install the build dependencies
-        run: brew install syft wget
+      # syft generates the SBOM. Not from Homebrew: it no longer builds
+      # bottles for Intel macOS (a Tier 3 platform), so there `brew install
+      # syft` compiled Go and half a dozen libraries from source, taking over
+      # half an hour and failing whenever ftp.gnu.org did. This is the same
+      # pinned installer the Linux builds use. Electron is fetched with curl,
+      # so wget is not needed. An explicit bash shell gets pipefail, so a
+      # failed download fails the step rather than piping nothing into sh.
+      # DOWNLOAD_TAG_INSTALL_SCRIPT=false stops the installer fetching its
+      # own copy from the tag again, which is the script it already is, and
+      # which it would pipe into sh with a success status if that failed.
+      - name: Install syft
+        shell: bash
+        run: |
+          mkdir -p "${RUNNER_TEMP}/bin"
+          curl -sSfL --retry 5 --retry-all-errors \
+              https://raw.githubusercontent.com/anchore/syft/v1.52.0/install.sh \
+              | DOWNLOAD_TAG_INSTALL_SCRIPT=false sh -s -- -b "${RUNNER_TEMP}/bin" v1.52.0
+          echo "${RUNNER_TEMP}/bin" >> "${GITHUB_PATH}"
 
       # The dependencies come from pgadmin-org/pgbuild, built against each
       # other with --with-zstd --with-lz4 and a 14.0 deployment target, which

@@ -55,6 +55,9 @@ def get_columns_types(is_query_tool, columns_info, table_oid, conn, has_oids,
         # View Data Tool columns are always real table columns: default True.
         col_type['is_editable'] = col.get('is_editable', True) \
             if is_query_tool else True
+        # The name the column has in the table. col['name'] is renamed by
+        # pgAdmin when the result set repeats a name ('a' becomes 'a-2').
+        col_type['display_name'] = col.get('display_name', col['name'])
         column_types[col['name']] = col_type
 
         if rset['rows']:
