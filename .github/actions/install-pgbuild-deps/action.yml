@@ -148,7 +148,12 @@ runs:
 
             ARCHIVE="${TAG}.tar.gz"
             echo "Fetching ${ARCHIVE}..."
+            # Retried because GitHub's release downloads fail now and then
+            # with a 503 or a connection timeout. The checksum below is what
+            # makes this safe, not curl.
             curl --fail --silent --show-error --location \
+                --retry 5 --retry-all-errors --retry-delay 10 \
+                --connect-timeout 30 \
                 -o "${RUNNER_TEMP}/${ARCHIVE}" "${BASE}/${TAG}/${ARCHIVE}"
 
             ACTUAL=$(sha256 "${RUNNER_TEMP}/${ARCHIVE}")

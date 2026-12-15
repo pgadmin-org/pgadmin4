@@ -183,9 +183,14 @@ jobs:
           # itself signed with it: Fedora 45's rpm refuses to install a package
           # whose signature it cannot check, where Fedora 44's only warned.
           rpm --import https://www.pgadmin.org/static/packages_pgadmin_org.pub
-          RPM=$(curl -fsS "${BASE_URL}/yum/" \
+          # The query string keeps a cached copy of the listing from being
+          # served. Without the message below, a listing lacking the RPM ends
+          # the step silently, grep's failure being fatal under pipefail.
+          RPM=$(curl -fsS "${BASE_URL}/yum/?acceptance=$(date +%s)" \
               | grep -oE "pgadmin4-${FAMILY}-repo-[0-9.-]+\.noarch\.rpm" \
-              | sort -u | tail -1)
+              | sort -u | tail -1) || {
+              echo "ERROR: no pgadmin4-${FAMILY}-repo RPM in ${BASE_URL}/yum/" >&2
+              exit 1; }
           echo "Repository package: ${RPM}"
           rpm -i "${BASE_URL}/yum/${RPM}"
           cat /etc/yum.repos.d/pgadmin4.repo
