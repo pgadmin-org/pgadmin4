@@ -24,7 +24,7 @@ import PgReactDataGrid from '../../../../../static/js/components/PgReactDataGrid
 import { usePgAdmin } from '../../../../../static/js/PgAdminProvider';
 
 
-const StyledBox = styled(Box)(({theme}) => ({
+const StyledBox = styled('div')(({theme}) => ({
   paddingTop: '0.5rem',
   display: 'flex',
   height: '100%',
@@ -797,7 +797,12 @@ export function ResultGridComponent({ gridData, allRowIds, filterParams, selecte
   }
 
   return (
-    <StyledBox flexGrow="1" minHeight="0" id="schema-diff-grid">
+    <StyledBox
+      id="schema-diff-grid"
+      sx={{
+        flexGrow: '1',
+        minHeight: '0'
+      }}>
       {
         gridData ?
           <PgReactDataGrid

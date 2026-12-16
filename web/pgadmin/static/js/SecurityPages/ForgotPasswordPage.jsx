@@ -21,7 +21,7 @@ export default function ForgotPasswordPage({csrfToken, actionUrl, loginUrl, ...p
           controlProps={{autoComplete: null}} />
         <SecurityButton name="internal_button" value="Recover Password" disabled={!form.email}>{gettext('Recover Password')}</SecurityButton>
       </form>
-      {loginUrl && <Box textAlign="center">
+      {loginUrl && <Box sx={{ textAlign: 'center' }}>
         <a style={{color: 'inherit'}} href={loginUrl}>{gettext('Back to login')}</a>
       </Box>}
     </BasePage>

@@ -17,7 +17,6 @@ import {Buffer} from 'buffer';
 import gettext from 'sources/gettext';
 import Theme from 'sources/Theme';
 import PropTypes from 'prop-types';
-import { Box } from '@mui/material';
 import EmptyPanelMessage from '../../../../../../static/js/components/EmptyPanelMessage';
 import { PANELS } from '../QueryToolConstants';
 import { QueryToolContext } from '../QueryToolComponent';
@@ -26,7 +25,7 @@ import {
   getCustomTileProvider, getMapCrs, getBaseLayers, hasRenderableCoordinates,
 } from './GeometryViewerUtils';
 
-const StyledBox = styled(Box)(({theme}) => ({
+const StyledBox = styled('div')(({theme}) => ({
   position: 'relative',
   '& .GeometryViewer-mapContainer': {
     backgroundColor: theme.palette.background.default,
@@ -466,7 +465,13 @@ export function GeometryViewer({rows, columns, column}) {
     ? `${customTileProvider.crs}|${customTileProvider.url}|${customTileProvider.name}|${customTileProvider.maxZoom}|${customTileProvider.attribution}`
     : 'default';
   return (
-    <StyledBox ref={contentRef} width="100%" height="100%" key={`${data.selectedSRID}-${currentColumnKey || 'none'}-${providerKey}`}>
+    <StyledBox
+      ref={contentRef}
+      key={`${data.selectedSRID}-${currentColumnKey || 'none'}-${providerKey}`}
+      sx={{
+        width: '100%',
+        height: '100%'
+      }}>
       <MapContainer
         crs={getMapCrs(data.selectedSRID, customTileProvider)}
         zoom={2} center={[20, 100]}

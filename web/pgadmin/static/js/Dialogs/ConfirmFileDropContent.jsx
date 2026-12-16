@@ -19,7 +19,11 @@ import PropTypes from 'prop-types';
 export default function ConfirmFileDropContent({closeModal, onMerge, onReplace}) {
   return (
     <ModalContent>
-      <Box flexGrow="1" p={2}>
+      <Box
+        sx={{
+          flexGrow: '1',
+          p: 2
+        }}>
         {gettext('The editor already has content. Do you want to replace it with the dropped file, or merge the file content at the current cursor position?')}
       </Box>
       <ModalFooter>

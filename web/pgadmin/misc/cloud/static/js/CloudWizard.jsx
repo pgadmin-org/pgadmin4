@@ -339,15 +339,17 @@ export default function CloudWizard({ nodeInfo, nodeData, onClose, cloudPanelId}
         <WizardStep stepId={1} >
           {cloudProvider == CLOUD_PROVIDERS.AWS && <AwsCredentials cloudProvider={cloudProvider} nodeInfo={nodeInfo} nodeData={nodeData} setCloudDBCred={setCloudDBCred}/>}
           { cloudProvider == CLOUD_PROVIDERS.AZURE &&
-            <Box flexGrow={1}>
+            <Box sx={{
+              flexGrow: 1
+            }}>
               <AzureCredentials cloudProvider={cloudProvider} setAzureCredData={setAzureCredData}/>
             </Box>}
           { cloudProvider == CLOUD_PROVIDERS.GOOGLE &&
-            <Box flexGrow={1}>
+            <Box sx={{ flexGrow: 1 }}>
               <GoogleCredentials cloudProvider={cloudProvider} setGoogleCredData={setGoogleCredData}/>
             </Box>}
           { cloudProvider == CLOUD_PROVIDERS.STARFLEET &&
-            <Box flexGrow={1}>
+            <Box sx={{ flexGrow: 1 }}>
               <StarfleetCredentials cloudProvider={cloudProvider} setStarfleetCredData={setStarfleetCredData}/>
             </Box>}
           <FormFooterMessage type={errMsg[0]} message={errMsg[1]} onClose={onErrClose} plainText />

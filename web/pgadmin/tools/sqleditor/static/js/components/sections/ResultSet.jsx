@@ -34,7 +34,7 @@ import { connectServer, connectServerModal } from '../connectServer';
 import { useLatestFunc } from '../../../../../../static/js/custom_hooks';
 import { getClipboardExtra } from '../../../../../../static/js/clipboard';
 
-const StyledBox = styled(Box)(({theme}) => ({
+const StyledBox = styled('div')(({theme}) => ({
   display: 'flex',
   height: '100%',
   flexDirection: 'column',
@@ -1765,7 +1765,11 @@ export function ResultSet() {
           canEdit={queryData.can_edit} canInsert={queryData.can_insert} totalRowCount={queryData?.rows_affected}
           pagination={queryData?.pagination ?? {}} allRowsSelect={allRowsSelect}
         />
-        <Box flexGrow="1" minHeight="0">
+        <Box
+          sx={{
+            flexGrow: '1',
+            minHeight: '0'
+          }}>
           <QueryToolDataGrid
             columns={columns}
             rows={rows}

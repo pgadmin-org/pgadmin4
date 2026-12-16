@@ -273,7 +273,9 @@ export default function SchemaDialogView({
                   />
                 </Box>
             }
-            <Box marginLeft='auto'>
+            <Box sx={{
+              marginLeft: 'auto'
+            }}>
               {
                 // A schema can add buttons of its own for the dialog's
                 // mode, each given the schema state when clicked.

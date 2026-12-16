@@ -176,7 +176,7 @@ export function FormInput({ children, error, className, label, helpMessage, requ
     <FormIcon type={MESSAGE_TYPE.ERROR} style={{ marginLeft: 'auto', visibility: error ? 'unset' : 'hidden' }} />
   </InputLabel>;
   return (
-    <StyledGrid container spacing={0} className={className} data-testid="form-input" width="100%">
+    <StyledGrid container spacing={0} className={className} data-testid="form-input" sx={{ width: '100%' }}>
       <Grid size={{ lg: labelGridBasis, md: labelGridBasis, sm: 12, xs: 12 }}>
         {
           labelTooltip ?
@@ -1249,7 +1249,7 @@ export function FormNote({ text, className, controlProps }) {
     <Root>
       <Box className={className}>
         <Paper elevation={0} className={controlProps?.raw ? 'Form-noteRaw' : 'Form-noteRoot'}>
-          {!controlProps?.raw && <Box paddingRight="0.25rem"><DescriptionIcon fontSize="small" /></Box>}
+          {!controlProps?.raw && <Box sx={{ paddingRight: '0.25rem' }}><DescriptionIcon fontSize="small" /></Box>}
           <Box>{parseHelpHTML(text)}</Box>
         </Paper>
       </Box>
@@ -1263,7 +1263,7 @@ FormNote.propTypes = {
 };
 
 
-const StyledBox = styled(Box)(({theme}) => ({
+const StyledBox = styled('div')(({theme}) => ({
   padding: theme.spacing(0.5),
   position: 'absolute',
   bottom: 0,
@@ -1355,7 +1355,7 @@ FormInputSelectThemes.propTypes = {
   labelTooltip: PropTypes.string
 };
 
-const StyledNotifierMessageBox = styled(Box)(({theme}) => ({
+const StyledNotifierMessageBox = styled('div')(({theme}) => ({
   borderWidth: '1px',
   borderStyle: 'solid',
   borderRadius: theme.shape.borderRadius,

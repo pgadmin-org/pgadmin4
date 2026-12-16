@@ -196,22 +196,24 @@ basicSettings = createTheme(basicSettings, {
       styleOverrides: {
         multiline: {
           padding: '0px',
+          // MUI v9 removed the inputMultiline slot, style the input from the root.
+          '& .MuiInputBase-input': {
+            padding: basicSettings.spacing(0.75, 1.5),
+            resize: 'vertical',
+            height: '100%',
+            boxSizing: 'border-box',
+          },
         },
         input: {
           padding: basicSettings.spacing(0.75, 1.5),
           borderRadius: 'inherit',
         },
-        inputMultiline: {
-          padding: basicSettings.spacing(0.75, 1.5),
-          resize: 'vertical',
-          height: '100%',
-          boxSizing: 'border-box',
-        },
         adornedStart: {
           paddingLeft: basicSettings.spacing(0.75),
-        },
-        inputAdornedStart: {
-          paddingLeft: '2px',
+          // MUI v9 removed the inputAdornedStart slot.
+          '& .MuiInputBase-input': {
+            paddingLeft: '2px',
+          },
         },
         adornedEnd: {
           paddingRight: basicSettings.spacing(0.75),
@@ -261,7 +263,12 @@ basicSettings = createTheme(basicSettings, {
             minHeight: 0,
           },
           padding: basicSettings.spacing(0, 1),
-          fontWeight: basicSettings.typography.fontWeightBold
+          // MUI v9 applies the body typography (Roboto 14px/20px) to the
+          // summary, which makes every section header 4px taller than before.
+          // Revert to the browser's button font, which the layout was
+          // designed with, before the bold weight below.
+          font: 'revert',
+          fontWeight: basicSettings.typography.fontWeightBold,
         },
         content: {
           margin: basicSettings.spacing(0.5),
@@ -580,13 +587,17 @@ function getFinalTheme(baseTheme) {
               backgroundColor: baseTheme.otherVars.inputDisabledBg,
             },
           },
-          inputMultiline: {
-            fontSize: baseTheme.typography.fontSize,
-            height: 'unset',
-            backgroundColor: baseTheme.palette.background.default,
-            '&[readonly], &.Mui-disabled': {
-              color: baseTheme.palette.text.muted,
-              backgroundColor: baseTheme.otherVars.inputDisabledBg,
+          // MUI v9 removed the inputMultiline and inputSizeSmall slots, style
+          // the input from the root.
+          multiline: {
+            '& .MuiInputBase-input': {
+              fontSize: baseTheme.typography.fontSize,
+              height: 'unset',
+              backgroundColor: baseTheme.palette.background.default,
+              '&[readonly], &.Mui-disabled': {
+                color: baseTheme.palette.text.muted,
+                backgroundColor: baseTheme.otherVars.inputDisabledBg,
+              },
             },
           },
           input: {
@@ -604,9 +615,9 @@ function getFinalTheme(baseTheme) {
           },
           sizeSmall: {
             height: '28px',
-          },
-          inputSizeSmall: {
-            height: '16px', // + 12px of padding = 28px;
+            '& .MuiInputBase-input': {
+              height: '16px', // + 12px of padding = 28px;
+            },
           },
         }
       },

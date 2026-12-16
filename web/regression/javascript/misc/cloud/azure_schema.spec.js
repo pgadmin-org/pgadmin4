@@ -116,20 +116,18 @@ describe('AzureCredSchema', ()=>{
     // The pending attempt is for tenant-1, so neither the tenant nor the
     // authentication type may change until it settles; otherwise its late
     // success would be taken as authentication for the new values.
-    // The authentication type toggle is disabled through aria-disabled.
+    // MUI v9 renders the authentication type toggle as a native button, so
+    // it is disabled through the disabled attribute.
     const authTypeButton = (name)=>screen.getByRole('button', {name});
     expect(tenantInput).toBeDisabled();
-    expect(authTypeButton('Interactive Browser'))
-      .toHaveAttribute('aria-disabled', 'true');
-    expect(authTypeButton('Azure CLI'))
-      .toHaveAttribute('aria-disabled', 'true');
+    expect(authTypeButton('Interactive Browser')).toBeDisabled();
+    expect(authTypeButton('Azure CLI')).toBeDisabled();
 
     await act(async ()=>{
       settle(false);
     });
     expect(tenantInput).toBeEnabled();
-    expect(authTypeButton('Azure CLI'))
-      .not.toHaveAttribute('aria-disabled', 'true');
+    expect(authTypeButton('Azure CLI')).toBeEnabled();
   });
 
   it('requires authentication again when the tenant id changes', async ()=>{

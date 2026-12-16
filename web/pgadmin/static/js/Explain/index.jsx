@@ -22,7 +22,7 @@ import AIInsights from './AIInsights';
 import PropTypes from 'prop-types';
 import EmptyPanelMessage from '../components/EmptyPanelMessage';
 
-const StyledBox = styled(Box)(({theme}) => ({
+const StyledBox = styled('div')(({theme}) => ({
   '& .Explain-tabPanel': {
     padding: '0 !important',
     backgroundColor: theme.palette.background.default + ' !important',
@@ -559,13 +559,23 @@ export default function Explain({
 
   if(_.isEmpty(plans)) {
     return (
-      <StyledBox height="100%" display="flex" flexDirection="column">
+      <StyledBox
+        sx={{
+          height: '100%',
+          display: 'flex',
+          flexDirection: 'column'
+        }}>
         {emptyMessage && <EmptyPanelMessage text={emptyMessage} />}
       </StyledBox>
     );
   }
   return (
-    <StyledBox height="100%" display="flex" flexDirection="column">
+    <StyledBox
+      sx={{
+        height: '100%',
+        display: 'flex',
+        flexDirection: 'column'
+      }}>
       <Box>
         <Tabs
           value={tabValue}

@@ -144,7 +144,7 @@ export default function BasePage({title,  children, messages}) {
       <Box className='BasePage-main' component="main">
         <Box className='BasePage-pageContent'>
           <h1 className='BasePage-title'>{title}</h1>
-          <Box display="flex" flexDirection="column" minHeight={0}>{children}</Box>
+          <Box sx={{ display: 'flex', flexDirection: 'column', minHeight: 0 }}>{children}</Box>
         </Box>
       </Box>
     </StyledBox>
