@@ -103,6 +103,10 @@ def get_server(sid, only_owned=False):
     ).first()
 
 
+# servergroup.id is an INTEGER column.
+_MAX_GROUP_ID = 2 ** 31 - 1
+
+
 def get_server_group(gid,hide_shared=False):
     """Fetch a server group by ID, verifying user access.
 
@@ -110,7 +114,7 @@ def get_server_group(gid,hide_shared=False):
     Returns the group if the user owns it, or if it contains shared servers.
     Returns None otherwise, including when gid is None (which would
     otherwise match every visible group) or is neither an int nor a
-    string of digits.
+    string of digits within the range of the id column.
 
     gid often comes from request data, where the server dialog sends it
     as a string. It is converted to an int here, as a string would be
@@ -120,12 +124,18 @@ def get_server_group(gid,hide_shared=False):
     store the gid they were given, which must be the group checked here.
     """
     if isinstance(gid, str):
-        if not (gid.isascii() and gid.isdigit()):
+        # The length check keeps int() within Python's digit limit.
+        if not (gid.isascii() and gid.isdigit() and
+                len(gid) <= len(str(_MAX_GROUP_ID))):
             return None
         gid = int(gid)
     elif type(gid) is not int:
         # Also refuses None, which would otherwise match every visible
         # group, and bool, which is a subclass of int.
+        return None
+
+    # An id outside the integer column's range cannot be bound.
+    if not 0 < gid <= _MAX_GROUP_ID:
         return None
 
     sg = get_server_groups_for_user(servergroup_id=gid,
