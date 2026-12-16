@@ -9,7 +9,7 @@
 {
     "schema": {
         "type": "SCHEMA",
-        "acl": ["a", "r", "w", "d", "D", "x", "t", "U", "X"]
+        "acl": ["C", "U"]
     },
     "table": {
         "type": "TABLE",

@@ -256,7 +256,8 @@ def properties(sid, did, node_id, node_type):
        and render into selection page of wizard
     """
 
-    res_data, msg = get_data(sid, did, node_id, node_type, server_info)
+    res_data, msg = get_data(sid, did, node_id, node_type, server_info,
+                             include_schemas=True)
 
     if res_data is None and isinstance(msg, Response):
         return msg
@@ -269,7 +270,7 @@ def properties(sid, did, node_id, node_type):
 
 
 def get_data(sid, did, node_id, node_type, server_data,
-             return_emtpy_schema=False):
+             return_emtpy_schema=False, include_schemas=False):
     get_schema_sql_url = '/sql/get_schemas.sql'
 
     # unquote encoded url parameter
@@ -308,6 +309,16 @@ def get_data(sid, did, node_id, node_type, server_data,
             node_id = row['oid']
 
         if ntype == 'schema':
+            if include_schemas:
+                # The schema itself can be granted privileges (USAGE,
+                # CREATE), so list it along with the objects it contains.
+                res_data.append({
+                    'name': row['name'],
+                    'nspname': row['name'],
+                    'object_type': 'Schema',
+                    'icon': 'icon-schema'
+                })
+
             status, res = _get_rows_for_type(
                 conn, 'function', server_prop, node_id)
 
@@ -448,6 +459,10 @@ def msql(sid, did):
                 data['acl'],
                 acls['foreign_table']['acl'])
 
+            data['priv']['schema'] = parse_priv_to_db(
+                data['acl'],
+                acls['schema']['acl'])
+
             # Logic for setting privileges only for ppas
             set_priv_for_package(server_prop, data, acls)
 
@@ -485,6 +500,15 @@ def msql(sid, did):
             "/".join([server_prop['template_path'],
                       '/sql/grant_foreign_table.sql']),
             data=data_table, conn=conn)
+        if sql and sql.strip('\n') != '':
+            sql_data += sql
+
+        data_schema = {'objects': data['objects'],
+                       'priv': data['priv']['schema']}
+        sql = render_template(
+            "/".join([server_prop['template_path'],
+                      '/sql/grant_schema.sql']),
+            data=data_schema, conn=conn)
         if sql and sql.strip('\n') != '':
             sql_data += sql
 
@@ -532,6 +556,10 @@ def parse_priv(data, acls, server_prop):
         data['priv']['foreign_table'] = parse_priv_to_db(
             data['acl'],
             acls['foreign_table']['acl'])
+
+        data['priv']['schema'] = parse_priv_to_db(
+            data['acl'],
+            acls['schema']['acl'])
 
         # Logic for setting privileges only for ppas
         set_priv_for_package(server_prop, data, acls)
@@ -604,6 +632,15 @@ def save(sid, did):
             "/".join([server_prop['template_path'],
                       '/sql/grant_foreign_table.sql']),
             data=data_table, conn=conn)
+        if sql and sql.strip('\n') != '':
+            sql_data += sql
+
+        data_schema = {'objects': data['objects'],
+                       'priv': data['priv']['schema']}
+        sql = render_template(
+            "/".join([server_prop['template_path'],
+                      '/sql/grant_schema.sql']),
+            data=data_schema, conn=conn)
         if sql and sql.strip('\n') != '':
             sql_data += sql
 
