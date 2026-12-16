@@ -7,7 +7,7 @@
 //
 //////////////////////////////////////////////////////////////
 
-import React, { useState } from 'react';
+import { useState } from 'react';
 import { render, screen, fireEvent } from '@testing-library/react';
 import { withTheme } from '../fake_theme';
 import PgTable from '../../../pgadmin/static/js/components/PgTable';
