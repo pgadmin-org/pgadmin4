@@ -60,7 +60,7 @@ MANIFEST_URL = 'https://raw.githubusercontent.com/%s/HEAD/manifest.json' \
 # track the action, because a package the action downloads but which is
 # missing from here would have no lock entry and would fail every build.
 MACOS_PACKAGES = ['openssl', 'krb5', 'zstd', 'lz4', 'postgresql']
-MACOS_ARCHES = ['arm64', 'x86_64']
+MACOS_ARCHES = ['arm64']
 WINDOWS_PACKAGES = ['postgresql', 'krb5']
 WINDOWS_ARCHES = ['x86_64']
 
