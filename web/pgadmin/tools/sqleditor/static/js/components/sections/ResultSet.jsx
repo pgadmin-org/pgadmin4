@@ -1757,7 +1757,7 @@ export function ResultSet() {
   return (
     <StyledBox ref={containerRef} tabIndex="0">
       <Loader message={loaderText} />
-      {!queryData &&
+      {!queryData && !loaderText &&
         <EmptyPanelMessage text={gettext('No data output. Execute a query to get output.')}/>
       }
       {queryData && <>

@@ -532,7 +532,7 @@ export function QueryHistory() {
     <Root>
       <Loader message={loaderText} />
       {qhu.current.size() == 0 ?
-        <EmptyPanelMessage text={gettext('No history found')} />:
+        (!loaderText && <EmptyPanelMessage text={gettext('No history found')} />):
         <>
           <Box className='QuerySources-leftRoot'>
             <Box className='QuerySources-header'>
