@@ -58,7 +58,7 @@ jobs:
       matrix:
         include:
           # "arch" is pgbuild's spelling of the architecture.
-          - { name: 'arm64', arch: 'arm64', runner: 'macos-15' }
+          - { name: 'arm64', arch: 'arm64', runner: 'macos-26' }
 
     timeout-minutes: 120
 

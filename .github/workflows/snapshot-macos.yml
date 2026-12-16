@@ -49,7 +49,7 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { name: 'arm64', arch: 'arm64', runner: 'macos-15' }
+          - { name: 'arm64', arch: 'arm64', runner: 'macos-26' }
 
     timeout-minutes: 180
 

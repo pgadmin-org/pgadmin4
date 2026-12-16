@@ -113,7 +113,7 @@ jobs:
             {"name":"fedora-44","image":"fedora:44","family":"fedora"},
             {"name":"fedora-45","image":"fedora:45","family":"fedora"}]'
           MACOS='[
-            {"name":"arm64","runner":"macos-15"}]'
+            {"name":"arm64","runner":"macos-26"}]'
           ARTEFACTS='["tarball","wheel","docs","pdf","epub"]'
 
           # A table filtered by the names listed under one key, or the whole
