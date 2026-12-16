@@ -103,15 +103,42 @@ def get_server(sid, only_owned=False):
     ).first()
 
 
+# servergroup.id is an INTEGER column.
+_MAX_GROUP_ID = 2 ** 31 - 1
+
+
 def get_server_group(gid,hide_shared=False):
     """Fetch a server group by ID, verifying user access.
 
     See get_server_groups_for_user() docstring for the underlying access logic.
     Returns the group if the user owns it, or if it contains shared servers.
     Returns None otherwise, including when gid is None (which would
-    otherwise match every visible group).
+    otherwise match every visible group) or is neither an int nor a
+    string of digits within the range of the id column.
+
+    gid often comes from request data, where the server dialog sends it
+    as a string. It is converted to an int here, as a string would be
+    bound as VARCHAR, and a PostgreSQL configuration database has no
+    integer = varchar operator (SQLite converts it silently). Anything
+    else, such as a float, is refused rather than truncated, as callers
+    store the gid they were given, which must be the group checked here.
     """
-    if gid is None:
+    if isinstance(gid, str):
+        if not (gid.isascii() and gid.isdigit()):
+            return None
+        # Leading zeros are dropped and the length checked first, to keep
+        # int() within Python's digit limit.
+        digits = gid.lstrip('0') or '0'
+        if len(digits) > len(str(_MAX_GROUP_ID)):
+            return None
+        gid = int(digits)
+    elif type(gid) is not int:
+        # Also refuses None, which would otherwise match every visible
+        # group, and bool, which is a subclass of int.
+        return None
+
+    # An id outside the integer column's range cannot be bound.
+    if not 0 < gid <= _MAX_GROUP_ID:
         return None
 
     sg = get_server_groups_for_user(servergroup_id=gid,
