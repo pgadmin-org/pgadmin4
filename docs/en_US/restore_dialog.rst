@@ -209,3 +209,77 @@ successful.
 pgAdmin will run the restore process in the background. You can view all the background
 processes with their running status and logs on the :ref:`Processes <processes>`
 tab.
+
+Restoring into a New Database
+*****************************
+
+To restore a backup into a database that does not exist yet, right-click the
+*Databases* node of a server in the *Object Explorer* tree and select
+*Restore...*. The dialog is titled *Restore to New Database (Server: <name>)*
+and has the same tabs as above, plus a *Target* group on the *General* tab:
+
+.. image:: images/restore_new_database.png
+    :alt: Restore to New Database dialog Target group
+    :align: center
+
+* Use the *Database name* field to specify the database to restore into. This
+  field is required. When you choose a Custom, tar or Directory format backup,
+  pgAdmin fills it with the name of the database the backup was made from;
+  you can change it. For a Plain format file, enter the name yourself.
+* Move the switch next to *Replace existing database* to the *Yes* position to
+  restore over a database that already exists. If the database exists and this
+  switch is set to *No*, the restore is refused.
+* The role pgAdmin connects with must have the *CREATEDB* privilege or be a
+  superuser; otherwise the restore is refused before anything runs.
+  pg_restore logs in as the server's *Username* and ignores its *Role*
+  setting. If you set *Role name*, that user must be able to SET ROLE to
+  it. When pg_restore creates the database (see below), the user needs
+  *CREATEDB* too, or, if *Role name* is set, the role does instead.
+
+**Database settings**
+
+* When you restore a Custom, tar or Directory format backup under the name of
+  the database it was made from, pgAdmin uses pg_restore with the *--create*
+  option, so database-level settings (owner, encoding, locale, privileges,
+  comment and configuration) are restored. *Owner*, *Privileges* and
+  *Comments* under *Do not save* still leave those settings out.
+* When you restore under a different name, or from a Plain format file,
+  pgAdmin creates the database first and those settings are not restored. The
+  dialog shows a note when this applies.
+* A Plain format file that creates, drops or connects to a database, such as
+  one made with *Include CREATE DATABASE statement* or by *Backup Server*, is
+  refused before anything runs when such a command is in the first megabyte of
+  the file. pgAdmin does not check the rest, so a later command is passed to
+  psql and can run if the login has permission. Inspect a Plain file before
+  you restore it. To restore such a file, use psql, or make the backup without
+  *Include CREATE DATABASE statement*.
+
+**Options**
+
+* *Only data*, *Only statistics* and *Schema* under *Do not save* are not
+  available, and the *Data* and *Post-data* sections need *Pre-data*, because
+  the new database starts empty.
+* A tar format backup cannot be restored with more than one job, and *Single
+  transaction* cannot be combined with more than one job. pgAdmin refuses
+  these combinations before anything runs.
+
+**Replacing a database**
+
+When *Replace existing database* is set to *Yes*, pgAdmin asks you to confirm
+before anything is dropped. The confirmation names the database, the server
+and the backup file; click *Drop and Restore* to continue. Click *Cancel* to
+return to the dialog with your input unchanged.
+
+pgAdmin drops the existing database before the restore starts. If the restore
+then fails, for example because the server lacks the locale, encoding or
+tablespace the backup uses, the original database is gone: you are left with a
+partly restored database, or with none if the database itself could not be
+created. Take a fresh backup of the database before replacing it.
+
+* The maintenance database and template databases cannot be replaced.
+* If other sessions are connected to the database, including open *Query Tool*
+  or *View Data* tabs, the restore is refused until they are closed. pgAdmin
+  does not disconnect other sessions for you.
+
+pgAdmin refreshes the *Databases* node when the restore job finishes, fails or
+is stopped.

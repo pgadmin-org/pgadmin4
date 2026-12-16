@@ -76,6 +76,7 @@ export const useSchemaState = ({
   const resetData = () => {
     const initData = _.cloneDeep(state.initData);
     initData.__changeId = sessData.__changeId;
+    initData.__deferredId = sessData.__deferredId;
     sessDispatch({
       type: SCHEMA_STATE_ACTIONS.INIT,
       payload: initData,
@@ -113,10 +114,6 @@ export const useSchemaState = ({
 
     if (items.length == 0) return;
 
-    sessDispatch({
-      type: SCHEMA_STATE_ACTIONS.CLEAR_DEFERRED_QUEUE,
-    });
-
     items.forEach((item) => {
       item.promise.then((resFunc) => {
         sessDispatch({
@@ -130,7 +127,7 @@ export const useSchemaState = ({
         });
       });
     });
-  }, [sessData.__deferred__?.length]);
+  }, [sessData.__deferredId]);
 
   state.reload = reload;
   state.reset = resetData;

@@ -114,6 +114,24 @@ export const addNewDatagridRow = async (user, ctrl)=>{
   expect(countDatagridRows(gridEle)).toBe(rowCount + 1);
 };
 
+/* Types into an input one character per event, outside act(), so React
+ * schedules the updates as it does for a fast typist in a browser. */
+export const typeFastWithoutAct = async (inputEle, text)=>{
+  const prevActEnv = global.IS_REACT_ACT_ENVIRONMENT;
+  const setValue = Object.getOwnPropertyDescriptor(
+    HTMLInputElement.prototype, 'value').set;
+  global.IS_REACT_ACT_ENVIRONMENT = false;
+  try {
+    for(let i = 1; i <= text.length; i++) {
+      setValue.call(inputEle, text.slice(0, i));
+      inputEle.dispatchEvent(new Event('input', {bubbles: true}));
+      await Promise.resolve();
+    }
+  } finally {
+    global.IS_REACT_ACT_ENVIRONMENT = prevActEnv;
+  }
+};
+
 export const genericBeforeEach = ()=> {
   pgWindow.pgAdmin = pgAdmin;
 };

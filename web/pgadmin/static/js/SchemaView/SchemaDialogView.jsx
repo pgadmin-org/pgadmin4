@@ -108,6 +108,8 @@ export default function SchemaDialogView({
         }
         onSaved?.();
       }).catch((err)=>{
+        // A save the user cancelled is not an error.
+        if(err?.cancelled) return;
         schemaState.setError({
           name: 'apierror',
           message: _.escape(parseApiError(err)),
