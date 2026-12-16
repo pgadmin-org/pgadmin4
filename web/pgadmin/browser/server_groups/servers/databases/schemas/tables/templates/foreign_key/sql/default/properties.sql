@@ -26,7 +26,8 @@ JOIN pg_catalog.pg_class cr ON cr.oid=confrelid
 JOIN pg_catalog.pg_namespace nr ON nr.oid=cr.relnamespace
 LEFT OUTER JOIN pg_catalog.pg_description des ON (des.objoid=ct.oid AND des.classoid='pg_constraint'::regclass)
 WHERE contype='f' AND
-conrelid = {{tid}}::oid
+conrelid = {{tid}}::oid AND
+(ct.conparentid = 0 OR NOT cr.relispartition)
 {% if cid %}
 AND ct.oid = {{cid}}::oid
 {% endif %}
