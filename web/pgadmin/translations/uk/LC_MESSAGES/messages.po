@@ -2,10 +2,10 @@
 # Distributed under the PostgreSQL Licence.
 msgid ""
 msgstr ""
-"Project-Id-Version: pgAdmin 4 9.19\n"
+"Project-Id-Version: pgAdmin 4 9.20\n"
 "Report-Msgid-Bugs-To: EMAIL@ADDRESS\n"
 "POT-Creation-Date: 2026-12-07 01:35+0530\n"
-"PO-Revision-Date: 2026-12-02 16:00+0200\n"
+"PO-Revision-Date: 2026-12-15 16:40+0200\n"
 "Last-Translator: Volodymyr Reshetniuk (IxI_JOKER_IxI)\n"
 "Language: uk\n"
 "Language-Team: Ukrainian Team\n"
@@ -237,7 +237,7 @@ msgstr "Термін дії сеансу минув. Спробуйте ще р�
 
 #: pgadmin/authenticate/oauth2.py:214
 msgid "The login was renewed as a different user."
-msgstr ""
+msgstr "Сеанс входу поновлено для іншого користувача."
 
 #: pgadmin/authenticate/oauth2.py:248
 msgid ""
@@ -245,10 +245,13 @@ msgid ""
 "configured, so it cannot be renewed here. Log out of pgAdmin and log in "
 "again."
 msgstr ""
+"Поновити сеанс тут неможливо. Ви ввійшли до pgAdmin без OAuth2 або "
+"вашого постачальника OAuth2 більше не налаштовано. Вийдіть із pgAdmin "
+"і ввійдіть знову."
 
 #: pgadmin/authenticate/oauth2.py:269
 msgid "Your pgAdmin login has been renewed. You can close this window."
-msgstr ""
+msgstr "Ваш сеанс pgAdmin поновлено. Це вікно можна закрити."
 
 #: pgadmin/authenticate/oauth2.py:297
 msgid "You have been logged out."
@@ -501,6 +504,8 @@ msgid ""
 "Too many failed attempts to verify the code. Please wait a few minutes, "
 "and log in again."
 msgstr ""
+"Забагато невдалих спроб підтвердити код. Зачекайте кілька хвилин і ввійдіть "
+"знову."
 
 #: pgadmin/authenticate/mfa/views.py:243
 #, python-brace-format
@@ -548,6 +553,8 @@ msgid ""
 "Complete the authentication process first. If none of your methods is "
 "available, contact your administrator."
 msgstr ""
+"Спочатку завершіть автентифікацію. Якщо жоден із доступних вам методів не "
+"працює, зверніться до адміністратора."
 
 #: pgadmin/authenticate/mfa/views.py:483
 msgid "Can't access this page, when multi factor authentication is disabled."
@@ -1383,11 +1390,11 @@ msgstr "Визначає, чи розміщувати роздільник за�
 #: pgadmin/browser/server_groups/servers/databases/schemas/tables/constraints/__init__.py:211
 #: pgadmin/browser/utils.py:172 pgadmin/browser/utils.py:396
 msgid "The object identifiers in the request are not valid."
-msgstr ""
+msgstr "Ідентифікатори об’єктів у запиті некоректні."
 
 #: pgadmin/browser/utils.py:183
 msgid "One or more object identifiers in the request are not valid."
-msgstr ""
+msgstr "Один або кілька ідентифікаторів об’єктів у запиті некоректні."
 
 #: pgadmin/browser/utils.py:364
 #, python-brace-format
@@ -1396,7 +1403,7 @@ msgstr "Метод ({0}) для цієї URL-адреси ({1}) не реалі�
 
 #: pgadmin/browser/utils.py:404 pgadmin/browser/utils.py:408
 msgid "The request body is not valid."
-msgstr ""
+msgstr "Тіло запиту некоректне."
 
 #: pgadmin/browser/utils.py:554
 msgid "Required properties are missing."
@@ -1609,7 +1616,7 @@ msgstr "Служба"
 #: pgadmin/browser/server_groups/servers/__init__.py:1139
 #: pgadmin/browser/server_groups/servers/static/js/server.ui.js:572
 msgid "Authentication method"
-msgstr ""
+msgstr "Метод автентифікації"
 
 #: pgadmin/browser/server_groups/servers/__init__.py:1157
 #: pgadmin/browser/server_groups/servers/__init__.py:1781
@@ -1628,6 +1635,8 @@ msgid ""
 "The owner changed the server while it was being edited. Reload the "
 "server's properties and try again."
 msgstr ""
+"Власник змінив сервер під час його редагування. Перезавантажте властивості "
+"сервера та спробуйте ще раз."
 
 #: pgadmin/browser/server_groups/servers/__init__.py:1542
 #, python-brace-format
@@ -10680,15 +10689,15 @@ msgstr "Колір"
 
 #: pgadmin/browser/server_groups/servers/static/js/server.ui.js:120
 msgid "OAuth: pgAdmin login token"
-msgstr ""
+msgstr "OAuth: маркер входу pgAdmin"
 
 #: pgadmin/browser/server_groups/servers/static/js/server.ui.js:121
 msgid "OAuth: token exchange"
-msgstr ""
+msgstr "OAuth: обмін маркера"
 
 #: pgadmin/browser/server_groups/servers/static/js/server.ui.js:124
 msgid "Microsoft Entra ID"
-msgstr ""
+msgstr "Microsoft Entra ID"
 
 #: pgadmin/browser/server_groups/servers/static/js/server.ui.js:131
 msgid "Host address"
@@ -10858,16 +10867,18 @@ msgstr "Не вдалося встановити з’єднання"
 #: pgadmin/misc/cloud/static/js/StarfleetImportDialog.jsx:220
 #: pgadmin/static/js/Dialogs/ConnectServerContent.jsx:149
 msgid "Sign in again"
-msgstr ""
+msgstr "Увійти знову"
 
 #: pgadmin/browser/server_groups/servers/static/js/server.ui.js:412
 msgid "You need to sign in again to test this connection."
-msgstr ""
+msgstr "Щоб перевірити це з’єднання, потрібно ввійти знову."
 
 #: pgadmin/browser/server_groups/servers/static/js/server.ui.js:421
 #: pgadmin/static/js/Dialogs/ConnectServerContent.jsx:53
 msgid "The sign-in window was blocked. Allow pop-ups for pgAdmin and try again."
 msgstr ""
+"Вікно входу заблоковано. Дозвольте спливні вікна для pgAdmin і спробуйте ще "
+"раз."
 
 #: pgadmin/browser/server_groups/servers/static/js/server.ui.js:440
 msgid "Server group"
@@ -10915,6 +10926,9 @@ msgid ""
 "pgAdmin OAuth2 login; the OAuth methods other than Microsoft Entra ID "
 "need PostgreSQL 18 or later."
 msgstr ""
+"Спосіб автентифікації pgAdmin на сервері. Методи OAuth використовують ваш "
+"обліковий запис pgAdmin OAuth2. Для всіх методів OAuth, крім Microsoft "
+"Entra ID, потрібен PostgreSQL 18 або новіший."
 
 #: pgadmin/browser/server_groups/servers/static/js/server.ui.js:605
 msgid "Kerberos authentication?"
@@ -11122,6 +11136,8 @@ msgid ""
 "This authentication method requires the connection parameter SSL mode to "
 "be verify-full."
 msgstr ""
+"Для цього методу автентифікації параметр режиму SSL має мати значення "
+"verify-full."
 
 #: pgadmin/browser/server_groups/servers/static/js/vacuum.ui.js:66
 #: pgadmin/browser/server_groups/servers/static/js/vacuum.ui.js:112
@@ -14091,10 +14107,12 @@ msgid ""
 "Not authenticated to pgEdge Starfleet. Go back to the Credentials step "
 "and sign in again."
 msgstr ""
+"Ви не пройшли автентифікацію в pgEdge Starfleet. Поверніться до кроку "
+"«Облікові дані» та ввійдіть знову."
 
 #: pgadmin/misc/cloud/starfleet/__init__.py:183
 msgid "Sign in to pgEdge Starfleet again."
-msgstr ""
+msgstr "Знову увійти до pgEdge Starfleet."
 
 #: pgadmin/misc/cloud/starfleet/__init__.py:190
 #: pgadmin/misc/cloud/starfleet/__init__.py:222
@@ -14107,10 +14125,12 @@ msgid ""
 "Signing in with a pgEdge account is not available for the configured "
 "pgEdge Starfleet API. Use API client credentials instead."
 msgstr ""
+"Вхід через обліковий запис pgEdge недоступний для налаштованого API pgEdge "
+"Starfleet. Скористайтеся обліковими даними клієнта API."
 
 #: pgadmin/misc/cloud/starfleet/__init__.py:303
 msgid "No pgEdge sign-in is in progress. Click the sign-in button to start one."
-msgstr ""
+msgstr "Вхід до pgEdge не виконується. Натисніть кнопку входу, щоб почати."
 
 #: pgadmin/misc/cloud/starfleet/__init__.py:308
 #: pgadmin/misc/cloud/starfleet/__init__.py:321
@@ -14118,25 +14138,31 @@ msgid ""
 "The sign-in code expired before it was confirmed. Click the sign-in "
 "button to get a new one."
 msgstr ""
+"Термін дії коду входу минув до його підтвердження. Натисніть кнопку входу, "
+"щоб отримати новий код."
 
 #: pgadmin/misc/cloud/starfleet/__init__.py:325
 #, python-brace-format
 msgid "The sign-in was refused: {0}"
-msgstr ""
+msgstr "Вхід відхилено: {0}"
 
 #: pgadmin/misc/cloud/starfleet/__init__.py:352
 msgid ""
 "This pgEdge account does not belong to any pgEdge Starfleet tenant. "
 "Accept an invitation to a tenant first."
 msgstr ""
+"Цей обліковий запис pgEdge не належить до жодного клієнта pgEdge Starfleet. "
+"Спочатку прийміть запрошення до клієнта."
 
 #: pgadmin/misc/cloud/starfleet/__init__.py:398
 msgid "Not signed in to pgEdge Starfleet. Click the sign-in button to sign in."
-msgstr ""
+msgstr "Ви не ввійшли до pgEdge Starfleet. Натисніть кнопку входу."
 
 #: pgadmin/misc/cloud/starfleet/__init__.py:406
 msgid "Select one of the pgEdge Starfleet tenants this sign-in can use."
 msgstr ""
+"Виберіть клієнта pgEdge Starfleet, якого можна використовувати для цього "
+"входу."
 
 #: pgadmin/misc/cloud/starfleet/__init__.py:418
 #, python-brace-format
@@ -14154,24 +14180,24 @@ msgstr ""
 #: pgadmin/misc/cloud/starfleet/__init__.py:492
 #: pgadmin/misc/cloud/starfleet/__init__.py:502
 msgid "The request is not valid."
-msgstr ""
+msgstr "Запит некоректний."
 
 #: pgadmin/misc/cloud/starfleet/__init__.py:496
 msgid "Choose one of your server groups."
-msgstr ""
+msgstr "Виберіть одну зі своїх груп серверів."
 
 #: pgadmin/misc/cloud/starfleet/__init__.py:499
 msgid "Choose a database role."
-msgstr ""
+msgstr "Виберіть роль бази даних."
 
 #: pgadmin/misc/cloud/starfleet/__init__.py:505
 #, python-brace-format
 msgid "Choose between 1 and {0} databases or branches."
-msgstr ""
+msgstr "Виберіть від 1 до {0} баз даних або гілок."
 
 #: pgadmin/misc/cloud/starfleet/__init__.py:514
 msgid "A database or branch ID is not valid."
-msgstr ""
+msgstr "Ідентифікатор бази даних або гілки некоректний."
 
 #: pgadmin/misc/cloud/starfleet/__init__.py:531
 #: pgadmin/misc/cloud/starfleet/__init__.py:648
@@ -14180,7 +14206,7 @@ msgstr "Збереження паролів на цьому сервері ви�
 
 #: pgadmin/misc/cloud/starfleet/__init__.py:553
 msgid "Not signed in to pgEdge Starfleet."
-msgstr ""
+msgstr "Вхід до pgEdge Starfleet не виконано."
 
 #: pgadmin/misc/cloud/starfleet/__init__.py:655
 msgid "A password is required."
@@ -14197,12 +14223,16 @@ msgid ""
 "pgEdge Starfleet does not give connection details while the status is "
 "{0}. Import it again once it is available."
 msgstr ""
+"pgEdge Starfleet не надає даних для підключення, доки стан має значення "
+"{0}. Імпортуйте базу даних знову, коли вона стане доступною."
 
 #: pgadmin/misc/cloud/starfleet/inventory.py:159
 msgid ""
 "pgEdge Starfleet did not give connection details for the chosen Connect "
 "as role, which this database may not have."
 msgstr ""
+"pgEdge Starfleet не надала даних для підключення від імені вибраної ролі. "
+"Можливо, такої ролі немає в цій базі даних."
 
 #: pgadmin/misc/cloud/starfleet/inventory.py:178
 #, python-brace-format
@@ -14210,6 +14240,9 @@ msgid ""
 "Branch allowlists cannot be changed, so recreate this branch in pgEdge "
 "Starfleet with {0} allowed before connecting to it."
 msgstr ""
+"Список дозволених адрес гілки змінити неможливо. Створіть цю гілку в pgEdge "
+"Starfleet повторно, попередньо дозволивши адресу {0}, і лише тоді "
+"підключайтеся до неї."
 
 #: pgadmin/misc/cloud/starfleet/inventory.py:182
 #, python-brace-format
@@ -14217,6 +14250,8 @@ msgid ""
 "The database's allowlist does not include {0}, so pgAdmin cannot connect "
 "to it yet."
 msgstr ""
+"У списку дозволених адрес бази даних немає {0}, тому pgAdmin поки не може "
+"підключитися до неї."
 
 #: pgadmin/misc/cloud/starfleet/inventory.py:189
 #, python-brace-format
@@ -14224,16 +14259,20 @@ msgid ""
 "pgEdge Starfleet allowlists accept IPv4 addresses only, so {0} was not "
 "added."
 msgstr ""
+"Списки дозволених адрес pgEdge Starfleet приймають лише IPv4-адреси, тому "
+"{0} не додано."
 
 #: pgadmin/misc/cloud/starfleet/inventory.py:195
 #, python-brace-format
 msgid "The allowlist already has {0} rules, so {1} was not added."
 msgstr ""
+"Список дозволених адрес уже містить {0} правил, тому адресу {1} не додано."
 
 #: pgadmin/misc/cloud/starfleet/inventory.py:204
 #, python-brace-format
 msgid "Could not add {0} to the database's allowlist: {1}"
 msgstr ""
+"Не вдалося додати адресу {0} до списку дозволених адрес бази даних: {1}"
 
 #: pgadmin/misc/cloud/starfleet/inventory.py:206
 #, python-brace-format
@@ -14241,18 +14280,20 @@ msgid ""
 "Added {0} to the database's allowlist. It takes effect once the database "
 "is available again."
 msgstr ""
+"Адресу {0} додано до списку дозволених адрес бази даних. Зміна набуде "
+"чинності, коли база даних знову стане доступною."
 
 #: pgadmin/misc/cloud/starfleet/inventory.py:253
 msgid "This server is in another server group and was updated there."
-msgstr ""
+msgstr "Цей сервер належить до іншої групи серверів і був оновлений там."
 
 #: pgadmin/misc/cloud/starfleet/inventory.py:259
 msgid "The password was not saved because the master password is not set."
-msgstr ""
+msgstr "Пароль не збережено, оскільки головний пароль не задано."
 
 #: pgadmin/misc/cloud/starfleet/inventory.py:268
 msgid "Could not save the server."
-msgstr ""
+msgstr "Не вдалося зберегти сервер."
 
 #: pgadmin/misc/cloud/static/js/CloudWizard.jsx:35
 msgid "Cloud Provider"
@@ -14326,37 +14367,39 @@ msgstr "Перевірте параметри перед створенням х
 
 #: pgadmin/misc/cloud/static/js/StarfleetImportDialog.jsx:30
 msgid "Unable to reach pgEdge Starfleet."
-msgstr ""
+msgstr "Не вдалося зв’язатися з pgEdge Starfleet."
 
 #: pgadmin/misc/cloud/static/js/StarfleetImportDialog.jsx:35
 msgid "Admin"
-msgstr ""
+msgstr "Адміністратор"
 
 #: pgadmin/misc/cloud/static/js/StarfleetImportDialog.jsx:37
 msgid "Application (read only)"
-msgstr ""
+msgstr "Застосунок (лише читання)"
 
 #: pgadmin/misc/cloud/static/js/StarfleetImportDialog.jsx:161
 msgid "Added"
-msgstr ""
+msgstr "Додано"
 
 #: pgadmin/misc/cloud/static/js/StarfleetImportDialog.jsx:161
 msgid "Updated"
-msgstr ""
+msgstr "Оновлено"
 
 #: pgadmin/misc/cloud/static/js/StarfleetImportDialog.jsx:175
 msgid "No pgEdge Starfleet databases were found for this tenant."
-msgstr ""
+msgstr "Для цього клієнта pgEdge Starfleet не знайдено баз даних."
 
 #: pgadmin/misc/cloud/static/js/StarfleetImportDialog.jsx:184
 msgid "not reachable"
-msgstr ""
+msgstr "недоступно"
 
 #: pgadmin/misc/cloud/static/js/StarfleetImportDialog.jsx:187
 msgid ""
 "Not reachable from this address. Recreate the branch with this address "
 "allowed."
 msgstr ""
+"З цієї адреси підключитися неможливо. Створіть гілку повторно, дозволивши "
+"цю адресу."
 
 #: pgadmin/misc/cloud/static/js/StarfleetImportDialog.jsx:193
 #: pgadmin/misc/cloud/static/js/starfleet.js:281
@@ -14373,11 +14416,13 @@ msgstr "Зберегти пароль"
 #, python-format
 msgid "Add my IP address (%s) to the selected databases' allowlists"
 msgstr ""
+"Додати мою IP-адресу (%s) до списків дозволених адрес вибраних баз даних"
 
 #: pgadmin/misc/cloud/static/js/StarfleetImportDialog.jsx:205
 #, python-format
 msgid "Select at most %s databases or branches to import at once."
 msgstr ""
+"За один раз можна вибрати для імпорту не більше %s баз даних або гілок."
 
 #: pgadmin/misc/cloud/static/js/StarfleetImportDialog.jsx:224
 #: pgadmin/static/js/components/ReactCodeMirror/components/FindDialog.jsx:182
@@ -14393,7 +14438,7 @@ msgstr "Імпорт"
 
 #: pgadmin/misc/cloud/static/js/StarfleetImportDialog.jsx:246
 msgid "Import from pgEdge Starfleet"
-msgstr ""
+msgstr "Імпортувати з pgEdge Starfleet"
 
 #: pgadmin/misc/cloud/static/js/StarfleetPasswordDialog.jsx:60
 msgid ""
@@ -14886,7 +14931,7 @@ msgstr "Розгорнути хмарний екземпляр…"
 
 #: pgadmin/misc/cloud/static/js/cloud.js:69
 msgid "Import from pgEdge Starfleet..."
-msgstr ""
+msgstr "Імпортувати з pgEdge Starfleet…"
 
 #: pgadmin/misc/cloud/static/js/cloud.js:111
 #, python-brace-format
@@ -15004,11 +15049,11 @@ msgstr ""
 
 #: pgadmin/misc/cloud/static/js/starfleet.js:114
 msgid "Signed in. Click the Next button to proceed."
-msgstr ""
+msgstr "Ви ввійшли. Натисніть «Далі», щоб продовжити."
 
 #: pgadmin/misc/cloud/static/js/starfleet.js:119
 msgid "Error while signing in to pgEdge Starfleet."
-msgstr ""
+msgstr "Помилка входу до pgEdge Starfleet."
 
 #: pgadmin/misc/cloud/static/js/starfleet.js:273
 msgid "pgEdge Starfleet"
@@ -15044,7 +15089,7 @@ msgstr "«%s» не є коректною IPv4-адресою або діапа�
 
 #: pgadmin/misc/cloud/static/js/starfleet_schema.ui.js:45
 msgid "Signed in to pgEdge Starfleet."
-msgstr ""
+msgstr "Вхід до pgEdge Starfleet виконано."
 
 #: pgadmin/misc/cloud/static/js/starfleet_schema.ui.js:51
 #, python-format
@@ -15053,36 +15098,42 @@ msgid ""
 " and check that the page shows the code <strong>%s</strong> before "
 "confirming it. Only confirm a code that you requested yourself."
 msgstr ""
+"Відкрийте %s у браузері на будь-якому пристрої, увійдіть до облікового "
+"запису pgEdge та переконайтеся, що на сторінці відображено код "
+"<strong>%s</strong>, перш ніж підтверджувати його. Підтверджуйте лише код, "
+"який запросили самі."
 
 #: pgadmin/misc/cloud/static/js/starfleet_schema.ui.js:103
 msgid "Authenticate with"
-msgstr ""
+msgstr "Автентифікуватися за допомогою"
 
 #: pgadmin/misc/cloud/static/js/starfleet_schema.ui.js:106
 msgid "Sign in with pgEdge"
-msgstr ""
+msgstr "Увійти через pgEdge"
 
 #: pgadmin/misc/cloud/static/js/starfleet_schema.ui.js:107
 msgid "API client credentials"
-msgstr ""
+msgstr "Облікові дані клієнта API"
 
 #: pgadmin/misc/cloud/static/js/starfleet_schema.ui.js:111
 msgid ""
 "Sign in with your pgEdge account in a web browser, or use the credentials"
 " of a pgEdge Starfleet API client."
 msgstr ""
+"Увійдіть через обліковий запис pgEdge у браузері або скористайтеся "
+"обліковими даними клієнта API pgEdge Starfleet."
 
 #: pgadmin/misc/cloud/static/js/starfleet_schema.ui.js:116
 msgid "Sign in"
-msgstr ""
+msgstr "Увійти"
 
 #: pgadmin/misc/cloud/static/js/starfleet_schema.ui.js:132
 msgid "Tenant"
-msgstr ""
+msgstr "Клієнт"
 
 #: pgadmin/misc/cloud/static/js/starfleet_schema.ui.js:138
 msgid "The pgEdge Starfleet tenant to create the database in."
-msgstr ""
+msgstr "Клієнт pgEdge Starfleet, у якому буде створено базу даних."
 
 #: pgadmin/misc/cloud/static/js/starfleet_schema.ui.js:141
 msgid "Auth ID"
@@ -16020,7 +16071,7 @@ msgstr "Не зберігати"
 
 #: pgadmin/static/js/Dialogs/ConnectServerContent.jsx:57
 msgid "Waiting for the sign-in to finish..."
-msgstr ""
+msgstr "Очікування завершення входу…"
 
 #: pgadmin/static/js/Dialogs/ConnectServerContent.jsx:95
 #, python-format
@@ -16058,7 +16109,7 @@ msgstr "Введіть пароль користувача, щоб підклю�
 #: pgadmin/static/js/Dialogs/ConnectServerContent.jsx:135
 #, python-format
 msgid "You need to sign in again to connect the server \"%s\"."
-msgstr ""
+msgstr "Щоб підключитися до сервера «%s», потрібно ввійти знову."
 
 #: pgadmin/static/js/Dialogs/ConnectServerContent.jsx:173
 #: pgadmin/static/js/Dialogs/MasterPasswordContent.jsx:129
@@ -18282,10 +18333,13 @@ msgid ""
 "On Windows, the query and the schema, table and column names must contain"
 " only ASCII characters."
 msgstr ""
+"У Windows запит, а також назви схеми, таблиці та стовпців мають містити "
+"лише символи ASCII."
 
 #: pgadmin/tools/import_export/__init__.py:695
 msgid "On Windows, the file name must not end in a non-ASCII character."
 msgstr ""
+"У Windows назва файлу не має закінчуватися символом, що не належить до ASCII."
 
 #: pgadmin/tools/import_export/__init__.py:720
 msgid "Query is required for query-based export."
@@ -18989,6 +19043,11 @@ msgid ""
 " Configure the binary path for this server to use psql from PostgreSQL "
 "14.24, 15.19, 16.15, 17.11, 18.6 or later."
 msgstr ""
+"Файл у звичайному форматі неможливо відновити утилітою psql за шляхом "
+"«{0}», оскільки ця версія psql дозволяє файлу виконувати команди "
+"операційної системи. Налаштуйте шлях до виконуваних файлів цього сервера "
+"так, щоб використовувалася psql з PostgreSQL 14.24, 15.19, 16.15, 17.11, "
+"18.6 або новішої версії."
 
 #: pgadmin/tools/restore/static/js/restore.js:44
 #: pgadmin/tools/restore/static/js/restore.js:64
@@ -21689,6 +21748,8 @@ msgstr "Для сервера «%s» не знайдено атрибута 'Hos
 #, python-format
 msgid "Invalid AuthMethod '%s' for server '%s'. It must be one of: %s."
 msgstr ""
+"Некоректний метод автентифікації '%s' для сервера '%s'. Допустимі значення: "
+"%s."
 
 #: pgadmin/utils/__init__.py:1378 pgadmin/utils/__init__.py:1386
 #: pgadmin/utils/__init__.py:1392
@@ -21759,6 +21820,7 @@ msgid ""
 "Kerberos authentication cannot be combined with the {0} authentication "
 "method."
 msgstr ""
+"Автентифікацію Kerberos не можна поєднувати з методом автентифікації {0}."
 
 #: pgadmin/utils/auth_method.py:115
 #, python-brace-format
@@ -21767,6 +21829,8 @@ msgid ""
 "that the access token is not sent over a local socket, where SSL is not "
 "used."
 msgstr ""
+"Для методу автентифікації {0} потрібна назва або адреса вузла TCP, щоб "
+"маркер доступу не передавався через локальний сокет без SSL."
 
 #: pgadmin/utils/auth_method.py:120
 #, python-brace-format
@@ -21775,21 +21839,27 @@ msgid ""
 "to be set to verify-full, so that the access token is only sent to a "
 "server whose identity is verified."
 msgstr ""
+"Для методу автентифікації {0} параметр підключення sslmode має мати "
+"значення verify-full. Так маркер доступу надсилатиметься лише серверу з "
+"перевіреною особою."
 
 #: pgadmin/utils/auth_method.py:137
 msgid "The entra authentication method is only available in server mode."
-msgstr ""
+msgstr "Метод автентифікації Entra доступний лише в серверному режимі."
 
 #: pgadmin/utils/auth_method.py:141
 msgid ""
 "The entra authentication method is only available when you are logged in "
 "through an OAuth2 provider that has OAUTH2_ENTRA_OBO_ENABLED set."
 msgstr ""
+"Метод автентифікації Entra доступний, лише якщо ви ввійшли через "
+"постачальника OAuth2 з увімкненим параметром OAUTH2_ENTRA_OBO_ENABLED."
 
 #: pgadmin/utils/auth_method.py:152
 #, python-brace-format
 msgid "Invalid server authentication method: {0}. It must be one of: {1}."
 msgstr ""
+"Некоректний метод автентифікації сервера: {0}. Допустимі значення: {1}."
 
 #: pgadmin/utils/constants.py:21
 msgid "Keyboard shortcuts"
@@ -21987,7 +22057,7 @@ msgstr "Указане налаштування не знайдено."
 #: pgadmin/utils/token_auth.py:171
 #, python-brace-format
 msgid "The {0} authentication method is not available in this pgAdmin: {1}."
-msgstr ""
+msgstr "Метод автентифікації {0} недоступний у цій версії pgAdmin: {1}."
 
 #: pgadmin/utils/driver/psycopg3/__init__.py:298
 #: pgadmin/utils/driver/psycopg3/__init__.py:301
@@ -21999,6 +22069,8 @@ msgid ""
 "The server settings changed while the connection was being opened; please"
 " connect again."
 msgstr ""
+"Параметри сервера змінилися під час встановлення з’єднання. Підключіться ще "
+"раз."
 
 #: pgadmin/utils/driver/psycopg3/connection.py:392
 #: pgadmin/utils/driver/psycopg3/server_manager.py:756
@@ -22148,6 +22220,11 @@ msgid ""
 "service, or to set PGSYSCONFDIR to the directory of its service file, or "
 "clear the service in the server's properties."
 msgstr ""
+"Служба «{0}» задає пароль або відсутня у файлі служб, який може перевірити "
+"pgAdmin. Через це утиліта використає пароль служби замість маркера доступу. "
+"Попросіть адміністратора pgAdmin видалити пароль зі служби, задати "
+"PGSYSCONFDIR як каталог із її файлом служб або очистити службу у "
+"властивостях сервера."
 
 #: pgadmin/utils/driver/psycopg3/server_manager.py:820
 #, python-brace-format
@@ -22173,6 +22250,455 @@ msgstr ""
 " 2. Якщо файл ключа захищено паролем, увімкніть параметр «Запитувати "
 "пароль?» у діалоговому вікні сервера. \n"
 " 3. Перевірте адресу вузла."
+
+#: pgadmin/browser/server_groups/servers/databases/foreign_data_wrappers/static/js/foreign_data_wrapper.ui.js:73
+msgid "Connection function"
+msgstr "Функція підключення"
+
+#: pgadmin/browser/server_groups/servers/databases/foreign_data_wrappers/static/js/foreign_data_wrapper.ui.js:78
+msgid ""
+"Function that builds the connection string for a subscription that uses a "
+"foreign server of this foreign data wrapper."
+msgstr ""
+"Функція, яка формує рядок підключення для підписки, що використовує "
+"зовнішній сервер цієї обгортки зовнішніх даних."
+
+#: pgadmin/browser/server_groups/servers/databases/publications/static/js/publication.ui.js:283
+msgid "All sequences?"
+msgstr "Усі послідовності?"
+
+#: pgadmin/browser/server_groups/servers/databases/publications/static/js/publication.ui.js:288
+msgid ""
+"Publish all sequences in the database, including sequences created in the "
+"future. Cannot be combined with a list of tables or schemas."
+msgstr ""
+"Публікувати всі послідовності бази даних, зокрема й ті, які буде створено "
+"згодом. Цей параметр не можна поєднувати зі списком таблиць або схем."
+
+#: pgadmin/browser/server_groups/servers/databases/publications/static/js/publication.ui.js:290
+msgid "Except tables"
+msgstr "Крім таблиць"
+
+#: pgadmin/browser/server_groups/servers/databases/publications/static/js/publication.ui.js:303
+msgid ""
+"Tables to exclude from an all tables publication. Only the listed tables "
+"are excluded, not their inheritance children; listing a partitioned table "
+"excludes all of its partitions."
+msgstr ""
+"Таблиці, які слід виключити з публікації всіх таблиць. Виключаються лише "
+"вказані таблиці. Таблиці, що успадковують від них, залишаються в "
+"публікації. Якщо вказати секціоновану таблицю, буде виключено всі її секції."
+
+#: pgadmin/browser/server_groups/servers/databases/schemas/foreign_tables/__init__.py:1296
+msgid "Could not find the relation to copy with LIKE."
+msgstr "Не вдалося знайти відношення для копіювання за допомогою LIKE."
+
+#: pgadmin/browser/server_groups/servers/databases/schemas/foreign_tables/static/js/foreign_table.ui.js:655
+#: pgadmin/browser/server_groups/servers/databases/schemas/tables/columns/static/js/column.ui.js:754
+msgid "STORED"
+msgstr "STORED"
+
+#: pgadmin/browser/server_groups/servers/databases/schemas/foreign_tables/static/js/foreign_table.ui.js:656
+#: pgadmin/browser/server_groups/servers/databases/schemas/tables/columns/static/js/column.ui.js:755
+msgid "VIRTUAL"
+msgstr "VIRTUAL"
+
+#: pgadmin/browser/server_groups/servers/databases/schemas/tables/templates/exclusion_constraint/sql/19_plus/stats.sql:9
+#: pgadmin/browser/server_groups/servers/databases/schemas/tables/templates/index_constraint/sql/19_plus/stats.sql:9
+#: pgadmin/browser/server_groups/servers/databases/schemas/tables/templates/indexes/sql/19_plus/stats.sql:9
+#: pgadmin/browser/server_groups/servers/databases/schemas/tables/templates/tables/sql/19_plus/stats.sql:29
+#: pgadmin/browser/server_groups/servers/databases/subscriptions/templates/subscriptions/sql/15_plus/stats.sql:9
+#: pgadmin/browser/server_groups/servers/databases/subscriptions/templates/subscriptions/sql/16_plus/stats.sql:9
+#: pgadmin/browser/server_groups/servers/databases/subscriptions/templates/subscriptions/sql/18_plus/stats.sql:16
+#: pgadmin/browser/server_groups/servers/databases/subscriptions/templates/subscriptions/sql/19_plus/stats.sql:18
+msgid "Statistics reset"
+msgstr "Час скидання статистики"
+
+#: pgadmin/browser/server_groups/servers/databases/schemas/tables/templates/tables/sql/18_plus/stats.sql:25
+#: pgadmin/browser/server_groups/servers/databases/schemas/tables/templates/tables/sql/19_plus/stats.sql:25
+msgid "Total vacuum time (ms)"
+msgstr "Загальний час очищення (мс)"
+
+#: pgadmin/browser/server_groups/servers/databases/schemas/tables/templates/tables/sql/18_plus/stats.sql:26
+#: pgadmin/browser/server_groups/servers/databases/schemas/tables/templates/tables/sql/19_plus/stats.sql:26
+msgid "Total autovacuum time (ms)"
+msgstr "Загальний час автоочищення (мс)"
+
+#: pgadmin/browser/server_groups/servers/databases/schemas/tables/templates/tables/sql/18_plus/stats.sql:27
+#: pgadmin/browser/server_groups/servers/databases/schemas/tables/templates/tables/sql/19_plus/stats.sql:27
+msgid "Total analyze time (ms)"
+msgstr "Загальний час аналізу (мс)"
+
+#: pgadmin/browser/server_groups/servers/databases/schemas/tables/templates/tables/sql/18_plus/stats.sql:28
+#: pgadmin/browser/server_groups/servers/databases/schemas/tables/templates/tables/sql/19_plus/stats.sql:28
+msgid "Total autoanalyze time (ms)"
+msgstr "Загальний час автоаналізу (мс)"
+
+#: pgadmin/browser/server_groups/servers/databases/static/js/database.ui.js:58
+msgid "Large Objects"
+msgstr "Великі об’єкти"
+
+#: pgadmin/browser/server_groups/servers/databases/static/js/database.ui.js:289
+msgid "Default LARGE OBJECT privileges"
+msgstr "Типові привілеї для великих об’єктів"
+
+#: pgadmin/browser/server_groups/servers/databases/subscriptions/__init__.py:454
+#, python-brace-format
+msgid ""
+"The other changes were saved, but the publication could not be refreshed: {0}"
+msgstr "Інші зміни збережено, але не вдалося оновити публікацію: {0}"
+
+#: pgadmin/browser/server_groups/servers/databases/subscriptions/static/js/subscription.ui.js:153
+msgid ""
+"Use the connection details of this foreign server, and the user mapping for "
+"the subscription owner, instead of the connection settings below. Only "
+"foreign servers whose foreign data wrapper has a connection function are "
+"listed."
+msgstr ""
+"Використовувати дані підключення до цього зовнішнього сервера та "
+"зіставлення користувача для власника підписки замість наведених нижче "
+"параметрів. У списку є лише сервери, для яких обгортка зовнішніх даних має "
+"функцію підключення."
+
+#: pgadmin/browser/server_groups/servers/databases/subscriptions/static/js/subscription.ui.js:230
+msgid ""
+"Publications cannot be fetched for a subscription that uses a foreign "
+"server. Enter the publication names instead."
+msgstr ""
+"Для підписки, що використовує зовнішній сервер, неможливо отримати список "
+"публікацій. Введіть назви публікацій вручну."
+
+#: pgadmin/browser/server_groups/servers/databases/subscriptions/static/js/subscription.ui.js:402
+msgid "Refresh sequences?"
+msgstr "Оновити послідовності?"
+
+#: pgadmin/browser/server_groups/servers/databases/subscriptions/static/js/subscription.ui.js:406
+msgid ""
+"Re-synchronise the data of all subscribed sequences with the publisher. "
+"Cannot be combined with Refresh publication?, which must be run on its own "
+"beforehand if the set of published sequences has changed."
+msgstr ""
+"Повторно синхронізувати дані всіх послідовностей у підписці із сервером "
+"публікації. Цю дію не можна виконувати одночасно з оновленням публікації. "
+"Якщо перелік опублікованих послідовностей змінився, спочатку окремо оновіть "
+"публікацію за допомогою параметра «Оновити публікацію?»."
+
+#: pgadmin/browser/server_groups/servers/databases/subscriptions/static/js/subscription.ui.js:548
+msgid "Retain dead tuples?"
+msgstr "Зберігати мертві кортежі?"
+
+#: pgadmin/browser/server_groups/servers/databases/subscriptions/static/js/subscription.ui.js:552
+msgid ""
+"Specifies whether the information needed to detect update_deleted "
+"conflicts, such as dead tuples and commit timestamps, is retained on the "
+"subscriber. This can only be changed whilst the subscription is disabled."
+msgstr ""
+"Визначає, чи зберігати на боці підписника дані для виявлення конфліктів "
+"update_deleted, зокрема мертві кортежі та часові позначки фіксації "
+"транзакцій. Змінити цей параметр можна лише за вимкненої підписки."
+
+#: pgadmin/browser/server_groups/servers/databases/subscriptions/static/js/subscription.ui.js:556
+msgid "Max retention duration (ms)"
+msgstr "Максимальний час зберігання (мс)"
+
+#: pgadmin/browser/server_groups/servers/databases/subscriptions/static/js/subscription.ui.js:560
+msgid ""
+"Maximum time, in milliseconds, for which the information needed to detect "
+"update_deleted conflicts is retained, when Retain dead tuples is enabled. 0 "
+"means it is retained until it is no longer needed."
+msgstr ""
+"Максимальний час у мілісекундах, протягом якого зберігаються дані для "
+"виявлення конфліктів update_deleted, якщо ввімкнено параметр «Зберігати "
+"мертві кортежі?». За значення 0 дані зберігаються, доки вони потрібні."
+
+#: pgadmin/browser/server_groups/servers/databases/subscriptions/static/js/subscription.ui.js:564
+msgid "Retention active?"
+msgstr "Зберігання активне?"
+
+#: pgadmin/browser/server_groups/servers/databases/subscriptions/static/js/subscription.ui.js:570
+msgid "WAL receiver timeout"
+msgstr "Час очікування приймача WAL"
+
+#: pgadmin/browser/server_groups/servers/databases/subscriptions/static/js/subscription.ui.js:574
+msgid ""
+"The wal_receiver_timeout setting for the subscription workers to use, for "
+"example 30s. The default of -1 uses the server setting."
+msgstr ""
+"Значення параметра wal_receiver_timeout для робочих процесів підписки, "
+"наприклад 30s. За типового значення -1 використовується налаштування сервера."
+
+#: pgadmin/browser/server_groups/servers/databases/subscriptions/templates/subscriptions/sql/15_plus/stats.sql:7
+#: pgadmin/browser/server_groups/servers/databases/subscriptions/templates/subscriptions/sql/16_plus/stats.sql:7
+#: pgadmin/browser/server_groups/servers/databases/subscriptions/templates/subscriptions/sql/18_plus/stats.sql:7
+#: pgadmin/browser/server_groups/servers/databases/subscriptions/templates/subscriptions/sql/19_plus/stats.sql:7
+msgid "Apply errors"
+msgstr "Помилки застосування змін"
+
+#: pgadmin/browser/server_groups/servers/databases/subscriptions/templates/subscriptions/sql/15_plus/stats.sql:8
+#: pgadmin/browser/server_groups/servers/databases/subscriptions/templates/subscriptions/sql/16_plus/stats.sql:8
+#: pgadmin/browser/server_groups/servers/databases/subscriptions/templates/subscriptions/sql/18_plus/stats.sql:8
+msgid "Sync errors"
+msgstr "Помилки синхронізації"
+
+#: pgadmin/browser/server_groups/servers/databases/subscriptions/templates/subscriptions/sql/18_plus/stats.sql:9
+#: pgadmin/browser/server_groups/servers/databases/subscriptions/templates/subscriptions/sql/19_plus/stats.sql:10
+msgid "Insert conflicts (exists)"
+msgstr "Конфлікти вставлення (порушено унікальність)"
+
+#: pgadmin/browser/server_groups/servers/databases/subscriptions/templates/subscriptions/sql/18_plus/stats.sql:10
+#: pgadmin/browser/server_groups/servers/databases/subscriptions/templates/subscriptions/sql/19_plus/stats.sql:11
+msgid "Update conflicts (origin differs)"
+msgstr "Конфлікти оновлення (інше джерело змін)"
+
+#: pgadmin/browser/server_groups/servers/databases/subscriptions/templates/subscriptions/sql/18_plus/stats.sql:11
+#: pgadmin/browser/server_groups/servers/databases/subscriptions/templates/subscriptions/sql/19_plus/stats.sql:12
+msgid "Update conflicts (exists)"
+msgstr "Конфлікти оновлення (порушено унікальність)"
+
+#: pgadmin/browser/server_groups/servers/databases/subscriptions/templates/subscriptions/sql/18_plus/stats.sql:12
+#: pgadmin/browser/server_groups/servers/databases/subscriptions/templates/subscriptions/sql/19_plus/stats.sql:14
+msgid "Update conflicts (missing)"
+msgstr "Конфлікти оновлення (рядок не знайдено)"
+
+#: pgadmin/browser/server_groups/servers/databases/subscriptions/templates/subscriptions/sql/18_plus/stats.sql:13
+#: pgadmin/browser/server_groups/servers/databases/subscriptions/templates/subscriptions/sql/19_plus/stats.sql:15
+msgid "Delete conflicts (origin differs)"
+msgstr "Конфлікти видалення (інше джерело змін)"
+
+#: pgadmin/browser/server_groups/servers/databases/subscriptions/templates/subscriptions/sql/18_plus/stats.sql:14
+#: pgadmin/browser/server_groups/servers/databases/subscriptions/templates/subscriptions/sql/19_plus/stats.sql:16
+msgid "Delete conflicts (missing)"
+msgstr "Конфлікти видалення (рядок не знайдено)"
+
+#: pgadmin/browser/server_groups/servers/databases/subscriptions/templates/subscriptions/sql/18_plus/stats.sql:15
+#: pgadmin/browser/server_groups/servers/databases/subscriptions/templates/subscriptions/sql/19_plus/stats.sql:17
+msgid "Multiple unique conflicts"
+msgstr "Порушення кількох обмежень унікальності"
+
+#: pgadmin/browser/server_groups/servers/databases/subscriptions/templates/subscriptions/sql/19_plus/stats.sql:8
+msgid "Table sync errors"
+msgstr "Помилки синхронізації таблиць"
+
+#: pgadmin/browser/server_groups/servers/databases/subscriptions/templates/subscriptions/sql/19_plus/stats.sql:9
+msgid "Sequence sync errors"
+msgstr "Помилки синхронізації послідовностей"
+
+#: pgadmin/browser/server_groups/servers/databases/subscriptions/templates/subscriptions/sql/19_plus/stats.sql:13
+msgid "Update conflicts (deleted)"
+msgstr "Конфлікти оновлення (рядок видалено)"
+
+#: pgadmin/browser/server_groups/servers/databases/templates/databases/sql/18_plus/stats.sql:14
+msgid "Parallel workers to launch"
+msgstr "Заплановано паралельних робочих процесів"
+
+#: pgadmin/browser/server_groups/servers/databases/templates/databases/sql/18_plus/stats.sql:15
+msgid "Parallel workers launched"
+msgstr "Запущено паралельних робочих процесів"
+
+#: pgadmin/browser/server_groups/servers/static/js/vacuum.ui.js:41
+msgid "true"
+msgstr "Так"
+
+#: pgadmin/browser/server_groups/servers/static/js/vacuum.ui.js:42
+msgid "false"
+msgstr "Ні"
+
+#: pgadmin/dashboard/static/js/WelcomeDashboard.jsx:249
+msgid "pgAdmin Documentation"
+msgstr "Документація pgAdmin"
+
+#: pgadmin/dashboard/static/js/WelcomeDashboard.jsx:250
+msgid "How to use every part of pgAdmin, from this version."
+msgstr "Як користуватися всіма можливостями цієї версії pgAdmin."
+
+#: pgadmin/dashboard/static/js/WelcomeDashboard.jsx:255
+msgid "The manuals for every supported PostgreSQL release."
+msgstr "Посібники для всіх підтримуваних версій PostgreSQL."
+
+#: pgadmin/dashboard/static/js/WelcomeDashboard.jsx:260
+msgid "Downloads, news and the latest release information."
+msgstr "Завантаження, новини та відомості про останній випуск."
+
+#: pgadmin/dashboard/static/js/WelcomeDashboard.jsx:265
+msgid "Mailing lists and other ways to get help."
+msgstr "Списки розсилки та інші способи отримати допомогу."
+
+#: pgadmin/dashboard/static/js/WelcomeDashboard.jsx:360
+msgid ""
+"Select a server in the Object Explorer to see its sessions, locks and "
+"activity here."
+msgstr ""
+"Виберіть сервер в оглядачі об’єктів, щоб побачити тут його сеанси, "
+"блокування та дані про активність."
+
+#: pgadmin/dashboard/static/js/WelcomeDashboard.jsx:362
+msgid ""
+"Get started by adding a server, or import the servers you exported from "
+"another pgAdmin installation."
+msgstr ""
+"Для початку додайте сервер або імпортуйте сервери, які ви експортували з "
+"іншої інсталяції pgAdmin."
+
+#: pgadmin/dashboard/static/js/WelcomeDashboard.jsx:371
+msgid "Welcome to"
+msgstr "Вітаємо в"
+
+#: pgadmin/dashboard/static/js/WelcomeDashboard.jsx:374
+#, python-format
+msgid "Version %s.%s"
+msgstr "Версія %s.%s"
+
+#: pgadmin/dashboard/static/js/WelcomeDashboard.jsx:377
+msgid "What's new"
+msgstr "Що нового"
+
+#: pgadmin/dashboard/static/js/WelcomeDashboard.jsx:381
+msgid ""
+"Manage your PostgreSQL servers, write and tune queries, design schemas and "
+"debug functions, all from one place."
+msgstr ""
+"Керуйте серверами PostgreSQL, пишіть і оптимізуйте запити, проєктуйте схеми "
+"й налагоджуйте функції в одному вікні."
+
+#: pgadmin/dashboard/static/js/WelcomeDashboard.jsx:386
+msgid "Recent"
+msgstr "Нещодавні сервери"
+
+#: pgadmin/dashboard/static/js/WelcomeDashboard.jsx:406
+msgid "Import Servers..."
+msgstr "Імпортувати сервери…"
+
+#: pgadmin/dashboard/static/js/WelcomeDashboard.jsx:421
+msgid "Opens in a new tab"
+msgstr "Відкриється в новій вкладці"
+
+#: pgadmin/static/js/SecurityPages/BasePage.jsx:134
+msgid "Feature rich."
+msgstr "Широкі можливості."
+
+#: pgadmin/static/js/SecurityPages/BasePage.jsx:135
+msgid "Maximises PostgreSQL."
+msgstr "Розкриває потенціал PostgreSQL."
+
+#: pgadmin/static/js/SecurityPages/BasePage.jsx:136
+msgid "Open source."
+msgstr "Відкритий код."
+
+#: pgadmin/static/js/SecurityPages/BasePage.jsx:139
+msgid "Open source administration and development for PostgreSQL."
+msgstr ""
+"Інструмент із відкритим кодом для адміністрування та розробки баз даних "
+"PostgreSQL."
+
+#: pgadmin/static/js/helpers/Layout/index.jsx:999
+msgid "Add Panel"
+msgstr "Додати панель"
+
+#: pgadmin/tools/debugger/__init__.py:1682
+msgid "No value was supplied."
+msgstr "Значення не вказано."
+
+#: pgadmin/tools/import_export/__init__.py:752
+#, python-brace-format
+msgid "On Error {0} requires PostgreSQL {1} or later."
+msgstr ""
+"Для значення «{0}» параметра «Дія в разі помилки» потрібна версія "
+"PostgreSQL {1} або новіша."
+
+#: pgadmin/tools/import_export/__init__.py:774
+#, python-brace-format
+msgid "Log Verbosity {0} requires PostgreSQL {1} or later."
+msgstr ""
+"Для значення «{0}» параметра «Докладність журналу» потрібна версія "
+"PostgreSQL {1} або новіша."
+
+#: pgadmin/tools/import_export/__init__.py:815
+msgid "Header lines must be a positive integer."
+msgstr "Кількість рядків заголовка має бути додатним цілим числом."
+
+#: pgadmin/tools/import_export/static/js/import_export.ui.js:150
+msgid "set_null"
+msgstr "set_null"
+
+#: pgadmin/tools/import_export/static/js/import_export.ui.js:159
+msgid ""
+"Specifies how to behave when encountering an error converting a column's "
+"input value into its data type. An error_action value of stop means fail "
+"the command, while ignore means discard the input row and continue with the "
+"next one. The default is stop. On PostgreSQL 19 and later, set_null means "
+"replace the field containing the invalid value with NULL and continue with "
+"the next field. The ignore and set_null options are applicable only for "
+"COPY FROM when the FORMAT is text or csv."
+msgstr ""
+"Визначає дію в разі помилки перетворення вхідного значення на тип даних "
+"стовпця. За типового значення stop параметра error_action команда "
+"завершується з помилкою. Значення ignore дає змогу пропустити весь рядок і "
+"перейти до наступного. У PostgreSQL 19 і новіших версіях за значення "
+"set_null помилкове значення поля замінюється на NULL, і обробка "
+"продовжується з наступного поля. Значення ignore і set_null доступні лише "
+"для COPY FROM, якщо FORMAT має значення text або csv."
+
+#: pgadmin/tools/import_export/static/js/import_export.ui.js:177
+msgid "silent"
+msgstr "silent"
+
+#: pgadmin/tools/import_export/static/js/import_export.ui.js:186
+msgid ""
+"Specify the amount of messages emitted by a COPY command: default, verbose "
+"or (on PostgreSQL 18 and later) silent. If verbose is specified, additional "
+"messages are emitted during processing; silent suppresses both the verbose "
+"and the default messages. This is currently used in COPY FROM command when "
+"ON_ERROR option is set to ignore or set_null."
+msgstr ""
+"Визначає докладність повідомлень команди COPY. Доступні значення default, "
+"verbose, а в PostgreSQL 18 і новіших версіях також silent. За значення "
+"verbose під час обробки виводяться додаткові повідомлення. Значення silent "
+"вимикає як додаткові, так і стандартні повідомлення. Наразі цей параметр "
+"діє для COPY FROM, якщо ON_ERROR має значення ignore або set_null."
+
+#: pgadmin/tools/import_export/static/js/import_export.ui.js:214
+msgid "Header Lines"
+msgstr "Кількість рядків заголовка"
+
+#: pgadmin/tools/import_export/static/js/import_export.ui.js:227
+msgid ""
+"Specifies the number of lines to skip at the start of the file when Header "
+"is on. Leave empty to skip only the first line. This option is allowed only "
+"for import, and only when using CSV format."
+msgstr ""
+"Кількість рядків, які потрібно пропустити на початку файлу, якщо ввімкнено "
+"параметр «Заголовок». Щоб пропустити лише перший рядок, залиште поле "
+"порожнім. Параметр доступний лише під час імпорту файлів CSV."
+
+#: pgadmin/tools/maintenance/__init__.py:112
+#: pgadmin/tools/maintenance/static/js/maintenance.ui.js:498
+msgid "REPACK"
+msgstr "REPACK"
+
+#: pgadmin/tools/maintenance/static/js/maintenance.ui.js:385
+#: pgadmin/tools/maintenance/static/js/maintenance.ui.js:403
+msgid ""
+"This option is enabled only when the selected object is, or belongs to, a "
+"single, non-partitioned table or partition."
+msgstr ""
+"Параметр доступний, лише якщо вибрано одну несекціоновану таблицю, одну "
+"секцію або об’єкт, що належить такій таблиці чи секції."
+
+#: pgadmin/tools/maintenance/static/js/maintenance.ui.js:409
+msgid "USING INDEX"
+msgstr "USING INDEX"
+
+#: pgadmin/tools/maintenance/static/js/maintenance.ui.js:425
+msgid ""
+"Reorder the rows by the selected index or, if none is selected, by the "
+"index each table has been marked to cluster on."
+msgstr ""
+"Упорядкувати рядки за вибраним індексом. Якщо індекс не вибрано, для кожної "
+"таблиці використовуватиметься індекс, призначений для її кластеризації."
+
+#: pgadmin/tools/sqleditor/static/js/components/sections/MainToolBar.jsx:843
+msgid "I/O"
+msgstr "Введення-виведення"
 
 #~ msgid "Complete the authentication process first"
 #~ msgstr "Спершу завершіть автентифікацію"
