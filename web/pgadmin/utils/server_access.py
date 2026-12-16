@@ -124,9 +124,10 @@ def get_server_group(gid,hide_shared=False):
     store the gid they were given, which must be the group checked here.
     """
     if isinstance(gid, str):
-        # The length check keeps int() within Python's digit limit.
+        # The length check, ignoring leading zeros, keeps int() within
+        # Python's digit limit.
         if not (gid.isascii() and gid.isdigit() and
-                len(gid) <= len(str(_MAX_GROUP_ID))):
+                len(gid.lstrip('0')) <= len(str(_MAX_GROUP_ID))):
             return None
         gid = int(gid)
     elif type(gid) is not int:

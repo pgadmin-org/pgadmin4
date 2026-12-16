@@ -39,6 +39,8 @@ class GetServerGroupIdTestCase(BaseTestGenerator):
          dict(gid='\u0667', expected_lookup=None)),
         ('Largest integer id is looked up',
          dict(gid=str(2 ** 31 - 1), expected_lookup=2 ** 31 - 1)),
+        ('Zero-padded string id is looked up as an integer',
+         dict(gid='0' * 20 + '7', expected_lookup=7)),
         ('Id beyond the integer range finds no group',
          dict(gid=2 ** 63, expected_lookup=None)),
         ('String id beyond the integer range finds no group',
