@@ -86,7 +86,7 @@ ALTER MATERIALIZED VIEW {{ conn|qtIdent(view_schema, view_name) }}
 {# ======= Alter Tablespace ========= #}
 {%- if data.spcname and o_data.spcname != data.spcname  -%}
 ALTER MATERIALIZED VIEW IF EXISTS {{ conn|qtIdent(view_schema, view_name) }}
-  SET TABLESPACE {{ data.spcname }};
+  SET TABLESPACE {{ conn|qtIdent(data.spcname) }};
 
 {% endif %}
 {# ======= SET/RESET Fillfactor ========= #}

@@ -29,7 +29,7 @@ WITH (
 {% endif %}    {{ field.name }} = {{ field.value|lower }}{% set ns.add_comma = true%}{% endif %}{% endfor %}
 {{ '\n' }})
 {% endif %}
-{% if data.spcname %}TABLESPACE {{ data.spcname }}
+{% if data.spcname %}TABLESPACE {{ conn|qtIdent(data.spcname) }}
 {% endif %}AS
 {{ data.definition.rstrip(';') }}
 {% if data.with_data %}
