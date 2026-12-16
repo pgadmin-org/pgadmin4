@@ -2289,6 +2289,40 @@ def auto_complete(trans_id):
     return make_json_response(data={'status': status, 'result': res})
 
 
+# Python codec names that are not IANA charset labels. utf-8-sig maps to
+# utf-8 because its BOM is part of the body.
+_CHARSET_LABELS = {
+    'utf-8-sig': 'utf-8',
+    'utf-16-le': 'utf-16le',
+    'utf-16-be': 'utf-16be',
+    'utf-32-le': 'utf-32le',
+    'utf-32-be': 'utf-32be',
+    'ascii': 'us-ascii',
+    'euc_jp': 'euc-jp',
+    'euc_kr': 'euc-kr',
+    'iso2022_jp': 'iso-2022-jp',
+    'big5hkscs': 'big5-hkscs',
+    'cp932': 'windows-31j',
+    'cp437': 'ibm437',
+    'cp850': 'ibm850',
+    'cp866': 'ibm866',
+    'mac-roman': 'macintosh',
+}
+
+
+def charset_label(codec_name):
+    """Return the charset label to send for a canonical codec name."""
+    if codec_name in _CHARSET_LABELS:
+        return _CHARSET_LABELS[codec_name]
+    match = re.fullmatch(r'cp(125[0-8]|874)', codec_name)
+    if match:
+        return 'windows-' + match.group(1)
+    match = re.fullmatch(r'iso8859-(\d+)', codec_name)
+    if match:
+        return 'iso-8859-' + match.group(1)
+    return codec_name
+
+
 @blueprint.route(
     '/query_tool/download/<int:trans_id>',
     methods=["POST"],
@@ -2437,7 +2471,7 @@ def start_query_download_tool(trans_id):
         r = Response(
             encoded_gen(str_gen),
             content_type='{0}; charset={1}'.format(
-                base_mimetype, output_encoding)
+                base_mimetype, charset_label(output_encoding))
         )
 
         import time
