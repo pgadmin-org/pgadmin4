@@ -42,16 +42,15 @@ export function applyRowSelection(prev, updater, rows) {
     return next;
   }
 
-  // Everything but the schemas is already selected: this click clears it.
+  // Only the rows the click covers change; with a search active that is the
+  // rows matching it, and every other selected row is kept, as TanStack does.
+  const result = {...prev};
   if (others.every((id) => prev[id])) {
-    return {};
+    // Everything but the schemas is already selected: this click clears it.
+    picked.forEach((id) => { delete result[id]; });
+  } else {
+    // A schema that was ticked by hand is already in prev and stays ticked.
+    others.forEach((id) => { result[id] = true; });
   }
-
-  const result = {};
-  others.forEach((id) => { result[id] = true; });
-  // A schema that was ticked by hand stays ticked.
-  Object.keys(prev)
-    .filter((id) => prev[id] && isSchema(rows[id]))
-    .forEach((id) => { result[id] = true; });
   return result;
 }

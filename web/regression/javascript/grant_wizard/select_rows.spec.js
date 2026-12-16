@@ -84,6 +84,23 @@ describe('Grant Wizard applyRowSelection through the Select All Rows checkbox', 
       .toEqual([['1', '2'], ['0', '1', '2']]);
   });
 
+  it('keeps rows selected outside the search when Select All Rows is used', () => {
+    const data = [
+      {object_type: 'Table', name: 'alpha'},
+      {object_type: 'Table', name: 'beta1'},
+      {object_type: 'Table', name: 'beta2'},
+      {object_type: 'Schema', name: 'betaschema'},
+    ];
+    const tickAlpha = () => fireEvent.click(screen.getAllByLabelText('Select Row')[0]);
+    const search = () => fireEvent.change(
+      screen.getByPlaceholderText('Search'), {target: {value: 'beta'}}
+    );
+    // Search by itself selects nothing; the rows ticked before it must survive
+    // both the select-all and the clear that follow.
+    expect(run(data, [tickAlpha, search, clickHeader, clickHeader]))
+      .toEqual([['0'], ['0'], ['0', '1', '2'], ['0']]);
+  });
+
   it('selects the schemas when there is nothing else', () => {
     const data = [
       {object_type: 'Schema', name: 'app'},
