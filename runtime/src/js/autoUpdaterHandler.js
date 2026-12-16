@@ -10,6 +10,7 @@
 import { autoUpdater, ipcMain } from 'electron';
 import { refreshMenus } from './menu.js';
 import * as misc from './misc.js';
+import { isAutoUpdateDisabled } from './auto_update_support.js';
 
 // This function stores the flags in configStore that are needed
 // for auto-update and refreshes menus
@@ -119,8 +120,9 @@ export function setupAutoUpdater({
   UUID,
   forceQuitAndInstallUpdate,
 }) {
-  // For now only macOS is supported for electron auto-update
-  if (process.platform === 'darwin') {
+  // For now only macOS is supported for electron auto-update, and not on
+  // Intel Macs, as later releases are built for Apple Silicon only.
+  if (process.platform === 'darwin' && !isAutoUpdateDisabled()) {
     registerAutoUpdaterEvents({ pgAdminMainScreen, configStore, menuCallbacks });
     ipcMain.on(
       'sendDataForAppUpdate',

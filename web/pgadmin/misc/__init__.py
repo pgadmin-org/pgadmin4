@@ -361,6 +361,11 @@ def upgrade_check():
     # Determine if this check was manually triggered by the user
     trigger_update_check = (request.args.get('trigger_update_check', 'false')
                             .lower() == 'true')
+    # The desktop runtime sets this where in-app updates must not be offered
+    # (Intel Macs, which releases after 9.21 are not built for), so the plain
+    # 'new version available' response with its download link is sent.
+    auto_update_disabled = (request.args.get('auto_update_disabled', 'false')
+                            .lower() == 'true')
 
     platform = None
     ret = {"outdated": False}
@@ -408,6 +413,7 @@ def upgrade_check():
             auto_update_url_dict = (data[config.UPGRADE_CHECK_KEY]
                                     .get('auto_update_url', {}))
             auto_update_url_exists = (
+                not auto_update_disabled and
                 platform in auto_update_url_dict and
                 auto_update_url_dict[platform] != ''
             )

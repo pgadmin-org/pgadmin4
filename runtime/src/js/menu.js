@@ -8,6 +8,7 @@
 //////////////////////////////////////////////////////////////
 
 import { app, Menu, ipcMain, BrowserWindow, globalShortcut } from 'electron';
+import { isAutoUpdateDisabled } from './auto_update_support.js';
 
 const isMac = process.platform == 'darwin';
 const isLinux = process.platform == 'linux';
@@ -69,6 +70,8 @@ function bindMenuClicks(pgadminMenus, pgAdminMainScreen) {
 // Handles auto-update related menu items for macOS.
 // Adds or disables update menu items based on config state.
 function handleAutoUpdateMenu(menuFile, configStore, callbacks) {
+  // Ignore any update state persisted by an earlier run on an Intel Mac.
+  if (isAutoUpdateDisabled()) return;
   if (!configStore.get('auto_update_enabled')) return;
   if (configStore.get('update_downloaded')) {
     // Add "Restart to Update" if update is downloaded
