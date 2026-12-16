@@ -1,2 +1,2 @@
 ALTER SUBSCRIPTION test_create_subscription
-    SET (binary = false, streaming = 'False');
+    SET (binary = false, streaming = false);

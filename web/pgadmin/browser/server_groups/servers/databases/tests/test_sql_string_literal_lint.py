@@ -186,27 +186,11 @@ ALLOWLIST = [
       "'{{ data.streaming}}'"), 1,
      "Bounded enum from form schema; CREATE SUBSCRIPTION needs superuser."),
     (('pgadmin/browser/server_groups/servers/databases/subscriptions/'
-      'templates/subscriptions/sql/default/update.sql',
-      "'{{ data.sync }}'"), 1,
-     "Bounded enum from form schema; CREATE SUBSCRIPTION needs superuser."),
-    (('pgadmin/browser/server_groups/servers/databases/subscriptions/'
-      'templates/subscriptions/sql/default/update.sql',
-      "'{{ data.streaming}}'"), 1,
-     "Bounded enum from form schema; CREATE SUBSCRIPTION needs superuser."),
-    (('pgadmin/browser/server_groups/servers/databases/subscriptions/'
       'templates/subscriptions/sql/15_plus/create.sql',
       "'{{ data.sync }}'"), 1,
      "Bounded enum from form schema; CREATE SUBSCRIPTION needs superuser."),
     (('pgadmin/browser/server_groups/servers/databases/subscriptions/'
       'templates/subscriptions/sql/15_plus/create.sql',
-      "'{{ data.streaming}}'"), 1,
-     "Bounded enum from form schema; CREATE SUBSCRIPTION needs superuser."),
-    (('pgadmin/browser/server_groups/servers/databases/subscriptions/'
-      'templates/subscriptions/sql/15_plus/update.sql',
-      "'{{ data.sync }}'"), 1,
-     "Bounded enum from form schema; CREATE SUBSCRIPTION needs superuser."),
-    (('pgadmin/browser/server_groups/servers/databases/subscriptions/'
-      'templates/subscriptions/sql/15_plus/update.sql',
       "'{{ data.streaming}}'"), 1,
      "Bounded enum from form schema; CREATE SUBSCRIPTION needs superuser."),
     (('pgadmin/browser/server_groups/servers/databases/subscriptions/'
@@ -220,18 +204,6 @@ ALLOWLIST = [
     (('pgadmin/browser/server_groups/servers/databases/subscriptions/'
       'templates/subscriptions/sql/16_plus/create.sql',
       "'{{ data.origin}}'"), 1,
-     "Bounded enum (any/none); CREATE SUBSCRIPTION needs superuser."),
-    (('pgadmin/browser/server_groups/servers/databases/subscriptions/'
-      'templates/subscriptions/sql/16_plus/update.sql',
-      "'{{ data.sync }}'"), 1,
-     "Bounded enum from form schema; CREATE SUBSCRIPTION needs superuser."),
-    (('pgadmin/browser/server_groups/servers/databases/subscriptions/'
-      'templates/subscriptions/sql/16_plus/update.sql',
-      "'{{ data.streaming }}'"), 1,
-     "Bounded enum from form schema; CREATE SUBSCRIPTION needs superuser."),
-    (('pgadmin/browser/server_groups/servers/databases/subscriptions/'
-      'templates/subscriptions/sql/16_plus/update.sql',
-      "'{{ data.origin }}'"), 1,
      "Bounded enum (any/none); CREATE SUBSCRIPTION needs superuser."),
     (('pgadmin/browser/server_groups/servers/databases/subscriptions/'
       'templates/subscriptions/sql/17_plus/create.sql',
