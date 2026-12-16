@@ -30,10 +30,22 @@ class ServerGroupOwnershipTestCase(BaseTestGenerator):
          dict(action='create', group='other', expected=400)),
         ("Create a server without a group is refused",
          dict(action='create', group=None, expected=400)),
+        # The dialog sends the group id as a string, which a PostgreSQL
+        # configuration database will not compare with an integer column.
+        ("Create a server in the user's own group given as a string is "
+         "accepted",
+         dict(action='create', group='own', as_str=True, expected=200)),
+        ("Create a server in a non-numeric group is refused",
+         dict(action='create', group='bogus', expected=400)),
         ("Move a server to another user's group is refused",
          dict(action='update', group='other', expected=400)),
         ("Move a server to another of the user's own groups is accepted",
          dict(action='update', group='own', expected=200)),
+        ("Move a server to the user's own group given as a string is "
+         "accepted",
+         dict(action='update', group='own', as_str=True, expected=200)),
+        ("Move a server to a non-numeric group is refused",
+         dict(action='update', group='bogus', expected=400)),
         ("Test connection in another user's group is refused",
          dict(action='test_connection', group='other', expected=400)),
         ("Ad hoc connection in another user's group is refused",
@@ -68,6 +80,7 @@ class ServerGroupOwnershipTestCase(BaseTestGenerator):
             db.session.commit()
             self.owner_id = owner.id
             self.gids = {'other': other.id, 'own': own.id}
+        self.group_ids = dict(self.gids, bogus='not-a-group')
 
     def _post(self, url, data):
         return self.tester.post(url, data=json.dumps(data),
@@ -82,13 +95,17 @@ class ServerGroupOwnershipTestCase(BaseTestGenerator):
             return Server.query.filter_by(id=sid).first().servergroup_id
 
     def runTest(self):
-        gid = self.gids.get(self.group)
+        gid = self.group_ids.get(self.group)
+        if getattr(self, 'as_str', False):
+            gid = str(gid)
         server = dict(self.server, name=self.name)
 
         if self.action == 'create':
             response = self._post(
                 '/browser/server/obj/{0}/'.format(utils.SERVER_GROUP),
                 dict(server, gid=gid))
+            if response.status_code == 200:
+                self.server_id = json.loads(response.data)['node']['_id']
         elif self.action == 'update':
             response = self._post(
                 '/browser/server/obj/{0}/'.format(utils.SERVER_GROUP),
@@ -130,7 +147,8 @@ class ServerGroupOwnershipTestCase(BaseTestGenerator):
         self.assertEqual(response.status_code, self.expected, response.data)
 
         if self.expected == 200:
-            self.assertEqual(self._group_of(self.server_id), gid)
+            self.assertEqual(self._group_of(self.server_id),
+                             self.gids[self.group])
             return
 
         self.assertEqual(json.loads(response.data)['errormsg'], NOT_FOUND)

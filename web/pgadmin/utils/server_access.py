@@ -109,9 +109,19 @@ def get_server_group(gid,hide_shared=False):
     See get_server_groups_for_user() docstring for the underlying access logic.
     Returns the group if the user owns it, or if it contains shared servers.
     Returns None otherwise, including when gid is None (which would
-    otherwise match every visible group).
+    otherwise match every visible group) or is not an integer.
+
+    gid often comes from request data, where the server dialog sends it
+    as a string. It is converted to an int here, as a string would be
+    bound as VARCHAR, and a PostgreSQL configuration database has no
+    integer = varchar operator (SQLite converts it silently).
     """
-    if gid is None:
+    if gid is None or isinstance(gid, bool):
+        return None
+
+    try:
+        gid = int(gid)
+    except (TypeError, ValueError):
         return None
 
     sg = get_server_groups_for_user(servergroup_id=gid,
