@@ -245,9 +245,9 @@ msgid ""
 "configured, so it cannot be renewed here. Log out of pgAdmin and log in "
 "again."
 msgstr ""
-"Під час входу до pgAdmin ви скористалися постачальником OAuth2, який уже не "
-"налаштований, тому поновити сеанс тут неможливо. Вийдіть із pgAdmin і "
-"ввійдіть знову."
+"Поновити сеанс тут неможливо. Ви ввійшли до pgAdmin без OAuth2 або "
+"вашого постачальника OAuth2 більше не налаштовано. Вийдіть із pgAdmin "
+"і ввійдіть знову."
 
 #: pgadmin/authenticate/oauth2.py:269
 msgid "Your pgAdmin login has been renewed. You can close this window."
