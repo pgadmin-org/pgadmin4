@@ -304,7 +304,7 @@ export default function CollectionNodeProperties({
           :
           (
             <div className='CollectionNodeProperties-emptyPanel'>
-              <EmptyPanelMessage text={gettext(infoMsg)}/>
+              {!loaderText && <EmptyPanelMessage text={gettext(infoMsg)}/>}
             </div>
           )
         }
