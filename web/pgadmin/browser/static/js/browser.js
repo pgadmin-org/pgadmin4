@@ -16,6 +16,7 @@ import getApiInstance from '../../../static/js/api_instance';
 import usePreferences, { setupPreferenceBroadcast } from '../../../preferences/static/js/store';
 import checkNodeVisibility from '../../../static/js/check_node_visibility';
 import {appAutoUpdateNotifier} from '../../../static/js/helpers/appAutoUpdateNotifier';
+import { getUpgradeCheckParams } from '../../../static/js/helpers/upgradeCheckParams';
 
 define('pgadmin.browser', [
   'sources/gettext', 'sources/url_for', 'sources/pgadmin',
@@ -275,8 +276,9 @@ define('pgadmin.browser', [
     },
 
     check_version_update: async function(trigger_update_check=false) {
+      const params = await getUpgradeCheckParams(trigger_update_check);
       getApiInstance().get(
-        url_for('misc.upgrade_check') + '?trigger_update_check=' + trigger_update_check
+        url_for('misc.upgrade_check') + params
       ).then((res)=> {
         const data = res.data.data;
         window.electronUI?.sendDataForAppUpdate({

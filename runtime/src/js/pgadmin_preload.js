@@ -34,6 +34,7 @@ contextBridge.exposeInMainWorld('electronUI', {
   downloadTextData: (...args) => ipcRenderer.invoke('download-text-data', ...args),
   //Auto-updater related functions
   sendDataForAppUpdate: (data) => ipcRenderer.send('sendDataForAppUpdate', data),
+  isAutoUpdateDisabled: () => ipcRenderer.invoke('isAutoUpdateDisabled'),
   notifyAppAutoUpdate: (callback) => {
     ipcRenderer.removeAllListeners('notifyAppAutoUpdate'); // Clean up previous listeners
     ipcRenderer.on('notifyAppAutoUpdate', (_, data) => callback(data));

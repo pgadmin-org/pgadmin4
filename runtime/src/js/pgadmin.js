@@ -18,6 +18,7 @@ import { setupMenu } from './menu.js';
 import contextMenu from 'electron-context-menu';
 import { setupDownloader } from './downloader.js';
 import { setupAutoUpdater, updateConfigAndMenus } from './autoUpdaterHandler.js';
+import { isAutoUpdateDisabled } from './auto_update_support.js';
 import { classifyWindowOpen, isAppUrl, isExternalUrl } from './window_policy.js';
 
 const configStore = new Store({
@@ -673,6 +674,7 @@ ipcMain.handle('checkPortAvailable', async (_e, fixedPort)=>{
   }
 });
 ipcMain.handle('openConfigure', openConfigure);
+ipcMain.handle('isAutoUpdateDisabled', () => isAutoUpdateDisabled());
 
 
 app.whenReady().then(() => {
