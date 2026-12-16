@@ -190,7 +190,8 @@ class TestDownloadCSV(BaseTestGenerator):
                     csv_data = response.data.decode()
                     self.assertTrue(self.output_columns in csv_data)
                     self.assertTrue(self.output_values in csv_data)
-                    self.assertIn('text/plain', headers['Content-Type'])
+                    self.assertEqual(headers['Content-Type'],
+                                     'text/plain; charset=utf-8')
                     self.assertIn('1587031962.txt',
                                   headers['Content-Disposition'])
             else:
@@ -686,12 +687,10 @@ class TestDownloadResultFormats(BaseTestGenerator):
             return
 
         self.assertEqual(response.status_code, 200)
-        self.assertIn(self.expected_content_type, headers['Content-Type'])
-        # The header carries the codec's canonical name, not the raw
-        # preference text, which may be an alias or hold stray whitespace.
+        # Exact match: Werkzeug appends a second charset to a text/* mimetype.
         canonical = codecs.lookup(self.encoding).name
-        self.assertIn('charset={0}'.format(canonical),
-                      headers['Content-Type'])
+        self.assertEqual(headers['Content-Type'], '{0}; charset={1}'.format(
+            self.expected_content_type, canonical))
         disposition = headers['Content-Disposition']
         try:
             filename.encode('latin-1', 'strict')

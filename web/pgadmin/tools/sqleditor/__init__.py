@@ -2436,7 +2436,8 @@ def start_query_download_tool(trans_id):
 
         r = Response(
             encoded_gen(str_gen),
-            mimetype='{0}; charset={1}'.format(base_mimetype, output_encoding)
+            content_type='{0}; charset={1}'.format(
+                base_mimetype, output_encoding)
         )
 
         import time
