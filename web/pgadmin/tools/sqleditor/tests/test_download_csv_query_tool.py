@@ -176,8 +176,10 @@ class TestDownloadCSV(BaseTestGenerator):
         # Disable the console logging from Flask logger
         self.app.logger.disabled = True
         if not self.is_valid and self.is_valid_tx:
-            # The result will be null and status code will be 500
-            self.assertEqual(res.status_code, 500)
+            # The poll succeeds, but reports that the query failed
+            self.assertEqual(res.status_code, 200)
+            self.assertEqual(
+                json.loads(res.data.decode('utf-8'))['success'], 0)
         elif self.filename is None:
             if self.download_as_txt:
                 with patch('pgadmin.tools.sqleditor.blueprint.'

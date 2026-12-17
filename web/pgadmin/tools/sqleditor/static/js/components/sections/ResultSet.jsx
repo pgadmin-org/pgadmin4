@@ -115,6 +115,11 @@ export class ResultSetUtils {
     return httpMessage.data.data.status === 'Cancel';
   }
 
+  static isQueryFailed(httpMessage) {
+    /* A query error is returned with HTTP 200 and success set to 0 */
+    return httpMessage.data.success === 0;
+  }
+
   static isConnectionToServerLostWhilePolling(httpMessage) {
     return httpMessage.data.data.status === 'NotConnected';
   }
@@ -357,6 +362,11 @@ export class ResultSetUtils {
     try {
       let httpMessage = await this.poll();
       let msg = '';
+      if (ResultSetUtils.isQueryFailed(httpMessage)) {
+        onPollError();
+        this.handlePollError({response: httpMessage}, explainObject, flags);
+        return;
+      }
       if(httpMessage.data.data.notifies) {
         this.eventBus.fireEvent(QUERY_TOOL_EVENTS.PUSH_NOTICE, httpMessage.data.data.notifies);
       }

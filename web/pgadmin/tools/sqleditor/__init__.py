@@ -1295,7 +1295,13 @@ def poll(trans_id):
                 if conn._Connection__async_cursor and
                 conn._Connection__async_cursor._query else 0
             }
-            return internal_server_error(result, query_len_data)
+            # The poll request itself succeeded; it is the query that
+            # failed. Return the error with HTTP 200 so that proxies which
+            # replace the body of 5xx responses do not hide it from the
+            # Query Tool.
+            return make_json_response(
+                success=0, errormsg=result, data=query_len_data
+            )
         elif status == ASYNC_OK:
             status = 'Success'
             rows_affected = conn.rows_affected()
