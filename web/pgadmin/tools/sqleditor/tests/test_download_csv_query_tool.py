@@ -190,7 +190,8 @@ class TestDownloadCSV(BaseTestGenerator):
                     csv_data = response.data.decode()
                     self.assertTrue(self.output_columns in csv_data)
                     self.assertTrue(self.output_values in csv_data)
-                    self.assertIn('text/plain', headers['Content-Type'])
+                    self.assertEqual(headers['Content-Type'],
+                                     'text/plain; charset=utf-8')
                     self.assertIn('1587031962.txt',
                                   headers['Content-Disposition'])
             else:
@@ -309,9 +310,19 @@ class TestDownloadResultFormats(BaseTestGenerator):
             'Download CSV with a non-UTF output encoding',
             dict(data_format='csv', add_bom=True, encoding='latin-1',
                  expected_content_type='text/csv',
+                 expected_charset='iso-8859-1',
                  expected_extension='.csv',
                  sql='SELECT 1 as "A", 2 as "B", \'€\' as "C"',
                  non_latin1_char='€')
+        ),
+        (
+            # The issue's own case: Python calls this codec cp1252, which is
+            # not a registered charset name.
+            'Download CSV as windows-1252',
+            dict(data_format='csv', add_bom=False, encoding='windows-1252',
+                 expected_content_type='text/csv',
+                 expected_charset='windows-1252',
+                 expected_extension='.csv')
         ),
         (
             # utf-16 (without endianness) self-emits a BOM, so the result
@@ -319,7 +330,7 @@ class TestDownloadResultFormats(BaseTestGenerator):
             # plus the codec's own).
             'Download CSV as utf-16 has exactly one BOM',
             dict(data_format='csv', add_bom=True, encoding='utf-16',
-                 expected_content_type='text/csv',
+                 expected_content_type='text/csv', expected_charset='utf-16',
                  expected_extension='.csv')
         ),
         (
@@ -329,7 +340,7 @@ class TestDownloadResultFormats(BaseTestGenerator):
             # show up. A single row cannot catch that.
             'Download multi-chunk CSV as utf-16 has exactly one BOM',
             dict(data_format='csv', add_bom=True, encoding='utf-16',
-                 expected_content_type='text/csv',
+                 expected_content_type='text/csv', expected_charset='utf-16',
                  expected_extension='.csv', expected_rows=MULTI_BATCH_ROWS,
                  max_fetches=MULTI_BATCH_FETCHES,
                  sql=MULTI_BATCH_SQL)
@@ -349,6 +360,7 @@ class TestDownloadResultFormats(BaseTestGenerator):
             'Download CSV as utf-16-le has exactly one BOM',
             dict(data_format='csv', add_bom=True, encoding='utf-16-le',
                  expected_content_type='text/csv',
+                 expected_charset='utf-16le',
                  expected_extension='.csv')
         ),
         (
@@ -365,7 +377,7 @@ class TestDownloadResultFormats(BaseTestGenerator):
             # must not be given a second one.
             'Download CSV as utf-16 with trailing space has one BOM',
             dict(data_format='csv', add_bom=True, encoding='utf-16 ',
-                 expected_content_type='text/csv',
+                 expected_content_type='text/csv', expected_charset='utf-16',
                  expected_extension='.csv')
         ),
         (
@@ -520,6 +532,7 @@ class TestDownloadResultFormats(BaseTestGenerator):
     single_xml_document = False
     empty_result = False
     filename_override = None
+    expected_charset = 'utf-8'
     non_latin1_char = None
     expected_rows = None
     max_fetches = None
@@ -686,12 +699,10 @@ class TestDownloadResultFormats(BaseTestGenerator):
             return
 
         self.assertEqual(response.status_code, 200)
-        self.assertIn(self.expected_content_type, headers['Content-Type'])
-        # The header carries the codec's canonical name, not the raw
-        # preference text, which may be an alias or hold stray whitespace.
+        # Exact match: Werkzeug appends a second charset to a text/* mimetype.
+        self.assertEqual(headers['Content-Type'], '{0}; charset={1}'.format(
+            self.expected_content_type, self.expected_charset))
         canonical = codecs.lookup(self.encoding).name
-        self.assertIn('charset={0}'.format(canonical),
-                      headers['Content-Type'])
         disposition = headers['Content-Disposition']
         try:
             filename.encode('latin-1', 'strict')
