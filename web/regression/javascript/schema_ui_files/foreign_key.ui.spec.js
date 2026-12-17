@@ -181,6 +181,145 @@ describe('ForeignKeySchema', ()=>{
 
   });
 
+  describe('confdelsetcols (ON DELETE SET NULL / SET DEFAULT column list)', ()=>{
+    const field = ()=>_.find(schemaObj.fields, (f)=>f.id=='confdelsetcols');
+    const base = ()=>({
+      confdeltype: 'n', conperiod: false,
+      columns: [{local_column: 'tenant_id'}, {local_column: 'author_id'}],
+      confdelsetcols: ['author_id'],
+    });
+
+    it('is offered from PostgreSQL 15 only', ()=>{
+      expect(field().min_version).toBe(150000);
+    });
+
+    it('lists the columns of the key as options', ()=>{
+      const t = field().type(base());
+      expect(t.type).toBe('select');
+      expect(t.controlProps.multiple).toBe(true);
+      expect(t.options).toEqual([
+        {label: 'tenant_id', value: 'tenant_id'},
+        {label: 'author_id', value: 'author_id'},
+      ]);
+    });
+
+    it('reloads its options when the columns of the key change', ()=>{
+      const before = field().type(base());
+      const after = field().type({
+        ...base(), columns: [...base().columns, {local_column: 'extra_id'}],
+      });
+      expect(after.options.map((o)=>o.value)).toEqual(['tenant_id', 'author_id', 'extra_id']);
+      expect(after.optionsReloadBasis).not.toEqual(before.optionsReloadBasis);
+      expect(field().type(base()).optionsReloadBasis).toEqual(before.optionsReloadBasis);
+    });
+
+    it('is disabled unless the action is SET NULL or SET DEFAULT', ()=>{
+      expect(field().disabled({...base(), confdeltype: 'n'})).toBe(false);
+      expect(field().disabled({...base(), confdeltype: 'd'})).toBe(false);
+      ['a', 'r', 'c'].forEach((t)=>{
+        expect(field().disabled({...base(), confdeltype: t})).toBe(true);
+      });
+    });
+
+    it('keeps the list while it is valid', ()=>{
+      expect(field().depChange(base())).toEqual({});
+    });
+
+    it.each(['a', 'r', 'c'])('is cleared when the action changes to %s', (t)=>{
+      expect(field().depChange({...base(), confdeltype: t})).toEqual({confdelsetcols: []});
+    });
+
+    it('is cleared for a PERIOD foreign key', ()=>{
+      expect(field().depChange({...base(), conperiod: true})).toEqual({confdelsetcols: []});
+    });
+
+    it('drops columns that are no longer part of the key', ()=>{
+      expect(field().depChange({
+        ...base(), columns: [{local_column: 'tenant_id'}],
+        confdelsetcols: ['author_id', 'tenant_id'],
+      })).toEqual({confdelsetcols: ['tenant_id']});
+    });
+
+    it('is left alone on an existing foreign key', ()=>{
+      expect(field().depChange({...base(), oid: 140391, confdeltype: 'a'})).toEqual({});
+    });
+
+    describe('inside the table dialog', ()=>{
+      beforeEach(()=>{
+        schemaObj.top = new TableSchema({}, null);
+      });
+
+      const tableState = (names)=>({columns: names.map((name)=>({name}))});
+
+      it('follows a renamed table column', ()=>{
+        const state = base();
+        const ret = getFieldDepChange(schemaObj, 'columns')(
+          state, ['columns', 1, 'name'],
+          {columns: [{name: 'tenant_id'}, {name: 'writer_id'}]}, {
+            type: SCHEMA_STATE_ACTIONS.SET_VALUE,
+            oldState: tableState(['tenant_id', 'author_id']),
+            path: ['columns', 1, 'name'],
+            value: 'writer_id',
+          });
+        expect(ret.columns.map((c)=>c.local_column)).toEqual(['tenant_id', 'writer_id']);
+        expect(ret.confdelsetcols).toEqual(['writer_id']);
+      });
+
+      it('drops a deleted table column', ()=>{
+        const state = base();
+        const ret = getFieldDepChange(schemaObj, 'columns')(
+          state, ['columns'], null, {
+            type: SCHEMA_STATE_ACTIONS.DELETE_ROW,
+            oldState: tableState(['tenant_id', 'author_id']),
+            path: ['columns'],
+            value: 1,
+          });
+        expect(ret.columns.map((c)=>c.local_column)).toEqual(['tenant_id']);
+        expect(ret.confdelsetcols).toEqual([]);
+      });
+
+      it('leaves the list alone when another column changes', ()=>{
+        const ret = getFieldDepChange(schemaObj, 'columns')(
+          base(), ['columns', 0, 'name'],
+          {columns: [{name: 'tenant_x'}, {name: 'author_id'}]}, {
+            type: SCHEMA_STATE_ACTIONS.SET_VALUE,
+            oldState: tableState(['tenant_id', 'author_id']),
+            path: ['columns', 0, 'name'],
+            value: 'tenant_x',
+          });
+        expect(ret).not.toHaveProperty('confdelsetcols');
+      });
+
+      it('follows a renamed column on an existing foreign key', ()=>{
+        const ret = getFieldDepChange(schemaObj, 'columns')(
+          {...base(), oid: 140391}, ['columns', 1, 'name'],
+          {columns: [{name: 'tenant_id'}, {name: 'writer_id'}]}, {
+            type: SCHEMA_STATE_ACTIONS.SET_VALUE,
+            oldState: tableState(['tenant_id', 'author_id']),
+            path: ['columns', 1, 'name'],
+            value: 'writer_id',
+          });
+        expect(ret.columns.map((c)=>c.local_column)).toEqual(['tenant_id', 'writer_id']);
+        expect(ret.confdelsetcols).toEqual(['writer_id']);
+      });
+
+      it('drops a deleted column from an existing foreign key', ()=>{
+        const ret = getFieldDepChange(schemaObj, 'columns')(
+          {...base(), oid: 140391}, ['columns'], null, {
+            type: SCHEMA_STATE_ACTIONS.DELETE_ROW,
+            oldState: tableState(['tenant_id', 'author_id']),
+            path: ['columns'],
+            value: 1,
+          });
+        expect(ret.confdelsetcols).toEqual([]);
+      });
+    });
+
+    it('is read-only on an existing foreign key', ()=>{
+      expect(field().readonly({...base(), oid: 140391})).toBe(true);
+    });
+  });
+
   it.each([false, true])('table column addition preserves mappings and header (initialized: %s)', (initialized)=>{
     schemaObj.top = new TableSchema({}, null);
     let state = {oid: 140391, columns: [
