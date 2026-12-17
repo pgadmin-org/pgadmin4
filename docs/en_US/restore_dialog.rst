@@ -234,7 +234,10 @@ and has the same tabs as above, plus a *Target* group on the *General* tab:
   pg_restore logs in as the server's *Username* and ignores its *Role*
   setting. If you set *Role name*, that user must be able to SET ROLE to
   it. When pg_restore creates the database (see below), the user needs
-  *CREATEDB* too, or, if *Role name* is set, the role does instead.
+  *CREATEDB* too, or, if *Role name* is set, the role does instead. When
+  pgAdmin creates the database, the *Username* must inherit the server's
+  *Role*, which will own it. Setting *Role name* removes this requirement
+  and makes that role the owner instead, except for a Plain format file.
 
 **Database settings**
 
