@@ -115,6 +115,22 @@ describe('ImportExportSchema', ()=>{
       expect(formatField().depChange({is_import: false, format: 'json'})).toBeUndefined();
     });
 
+    it('resets saved json format on load when unsupported', ()=>{
+      const schema18 = new ImportExportSchema({columns: ()=>[], serverVersion: 180000});
+      const export18 = {is_import: false, format: 'json'};
+      schema18.initialise(export18);
+      expect(export18.format).toBe('csv');
+
+      const schema19 = new ImportExportSchema({columns: ()=>[], serverVersion: 190000});
+      const import19 = {is_import: true, format: 'json'};
+      schema19.initialise(import19);
+      expect(import19.format).toBe('csv');
+
+      const export19 = {is_import: false, format: 'json'};
+      schema19.initialise(export19);
+      expect(export19.format).toBe('json');
+    });
+
     it('requires PostgreSQL 19 for force_array', ()=>{
       expect(forceArrayField().min_version).toBe(190000);
     });

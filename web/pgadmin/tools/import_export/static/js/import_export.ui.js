@@ -56,6 +56,13 @@ export default class ImportExportSchema extends BaseUISchema {
     return serverVersion === undefined || serverVersion >= minVersion;
   }
 
+  initialise(state) {
+    if (state?.format === 'json' &&
+        (state.is_import || !this.supportsVersion(190000))) {
+      state.format = 'csv';
+    }
+  }
+
   isHeaderLinesDisabled(state) {
     return (state?.format != 'csv' || !state?.is_import || !state?.header);
   }

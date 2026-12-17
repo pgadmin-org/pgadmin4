@@ -597,7 +597,6 @@ class IECreateJobInjectionTest(BaseTestGenerator):
            return_value=False)
     @patch('pgadmin.tools.import_export.Server')
     @patch('pgadmin.tools.import_export.filename_with_file_manager_path')
-    @patch('pgadmin.tools.import_export.IS_WIN', False)
     @patch('pgadmin.tools.import_export.BatchProcess')
     @patch('pgadmin.utils.driver.{0}.server_manager.ServerManager.'
            'export_password_env'.format(PG_DEFAULT_DRIVER))
@@ -1639,7 +1638,6 @@ class IECreateJobTest(BaseTestGenerator):
     @patch('pgadmin.tools.import_export.Server')
     @patch('pgadmin.tools.import_export.IEMessage')
     @patch('pgadmin.tools.import_export.filename_with_file_manager_path')
-    @patch('pgadmin.tools.import_export.IS_WIN', False)
     @patch('pgadmin.tools.import_export.BatchProcess')
     @patch('pgadmin.utils.driver.{0}.server_manager.ServerManager.'
            'export_password_env'.format(PG_DEFAULT_DRIVER))
@@ -1774,7 +1772,6 @@ class IECreateJobDatabaseRequiredTest(BaseTestGenerator):
          )),
     ]
 
-    @patch('pgadmin.tools.import_export.IS_WIN', False)
     @patch('pgadmin.tools.import_export.BatchProcess')
     def runTest(self, batch_process_mock):
         self.server_id = parent_node_dict["server"][-1]["server_id"]
