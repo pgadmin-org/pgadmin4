@@ -100,6 +100,20 @@ jobs:
           echo "Snapshot location: ${NAME}"
           echo "name=${NAME}" >> "${GITHUB_OUTPUT}"
           echo "named=${NAMED}" >> "${GITHUB_OUTPUT}"
+          mkdir -p marker
+          echo "${NAME}" > marker/location
+
+      # Not for its contents, but so that any run which built something has
+      # at least two artefacts. download-artifact extracts a lone artefact
+      # straight into its path rather than into a directory named for it, and
+      # assemble finds every build's output by that directory name, so a run
+      # in which only one build succeeded would otherwise publish nothing.
+      - name: Archive the location
+        uses: actions/upload-artifact@v7
+        with:
+          name: snapshot-location
+          if-no-files-found: error
+          path: marker/location
 
   deb:
     needs: location
@@ -516,13 +530,26 @@ jobs:
           # Signing before indexing: the metadata has to describe the signed
           # packages rather than the unsigned ones just uploaded.
           publish snapshot-sign "${DEST}"
-          # Each only when this attempt staged that tree; the server refuses
-          # to index one that does not exist.
+          # apt only when this attempt staged a tree, since the server refuses
+          # to index one that does not exist and the .debs are not re-signed.
           if [ -d "stage/${BUILT}/apt" ]; then
               publish snapshot-index-apt "${DEST}"
           fi
+          # yum whenever the server has a tree, even one an earlier run put
+          # there: snapshot-sign has just re-signed every RPM in it, which
+          # changes their checksums, so the old metadata no longer matches
+          # them. Any yum tree on the server was published with its
+          # repository RPMs, so it can be indexed. The server answers 69,
+          # meaning the snapshot has no yum tree, when there is none; the
+          # verbs above have already ruled out its other causes.
           if [ -d "stage/${BUILT}/yum" ]; then
               publish snapshot-index-yum "${DEST}"
+          else
+              STATUS=0
+              publish snapshot-index-yum "${DEST}" || STATUS=$?
+              if [ "${STATUS}" != "0" ] && [ "${STATUS}" != "69" ]; then
+                  exit "${STATUS}"
+              fi
           fi
 
           # Retention, which the buildfarm did with ls | tail | xargs rm. The
