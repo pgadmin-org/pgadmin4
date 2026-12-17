@@ -427,7 +427,9 @@ export default class ForeignKeySchema extends BaseUISchema {
             obj.fkHeaderSchema.sessData.references;
           obj.fkHeaderSchema.origData._disable_references = true;
         }
-        if(obj.isNew(state) && !_.isEmpty(state.confdelsetcols) &&
+        // The field is read-only on an existing key, but its value must still
+        // follow a renamed or deleted column, or it would show up empty.
+        if(!_.isEmpty(state.confdelsetcols) &&
           !_.isEqual(setCols, state.confdelsetcols)) {
           return {columns: currColumns, confdelsetcols: setCols};
         }

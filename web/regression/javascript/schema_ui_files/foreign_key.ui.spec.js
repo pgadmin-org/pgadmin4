@@ -290,7 +290,20 @@ describe('ForeignKeySchema', ()=>{
         expect(ret).not.toHaveProperty('confdelsetcols');
       });
 
-      it('keeps the list of an existing foreign key', ()=>{
+      it('follows a renamed column on an existing foreign key', ()=>{
+        const ret = getFieldDepChange(schemaObj, 'columns')(
+          {...base(), oid: 140391}, ['columns', 1, 'name'],
+          {columns: [{name: 'tenant_id'}, {name: 'writer_id'}]}, {
+            type: SCHEMA_STATE_ACTIONS.SET_VALUE,
+            oldState: tableState(['tenant_id', 'author_id']),
+            path: ['columns', 1, 'name'],
+            value: 'writer_id',
+          });
+        expect(ret.columns.map((c)=>c.local_column)).toEqual(['tenant_id', 'writer_id']);
+        expect(ret.confdelsetcols).toEqual(['writer_id']);
+      });
+
+      it('drops a deleted column from an existing foreign key', ()=>{
         const ret = getFieldDepChange(schemaObj, 'columns')(
           {...base(), oid: 140391}, ['columns'], null, {
             type: SCHEMA_STATE_ACTIONS.DELETE_ROW,
@@ -298,7 +311,7 @@ describe('ForeignKeySchema', ()=>{
             path: ['columns'],
             value: 1,
           });
-        expect(ret).not.toHaveProperty('confdelsetcols');
+        expect(ret.confdelsetcols).toEqual([]);
       });
     });
 
