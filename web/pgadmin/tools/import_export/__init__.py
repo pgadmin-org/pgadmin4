@@ -743,7 +743,7 @@ def create_import_export_job(sid):
                     'and above.'
                 )
             )
-        if data.get('is_import') and not data.get('is_query_export'):
+        if data.get('is_import') and data.get('is_query_export') is not True:
             return bad_request(
                 errormsg=_(
                     'JSON format is only supported for export operations.'
