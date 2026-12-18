@@ -21,11 +21,11 @@ def _norm(tag):
 
 
 def configured_default_language():
-    """Return config.DEFAULT_LANGUAGE if pgAdmin ships it, else 'en'."""
+    """Return config.DEFAULT_LANGUAGE if pgAdmin ships it, else None."""
     language = getattr(config, 'DEFAULT_LANGUAGE', None)
     if isinstance(language, str) and language in config.LANGUAGES:
         return language
-    return 'en'
+    return None
 
 
 def match_browser_language(accepted, languages):

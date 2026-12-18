@@ -70,11 +70,11 @@ class MatchBrowserLanguageTestCase(BaseTestGenerator):
 
 class ConfiguredDefaultLanguageTestCase(BaseTestGenerator):
     scenarios = [
-        ('Unset', dict(value=None, expected='en')),
+        ('Unset', dict(value=None, expected=None)),
         ('Known', dict(value='fr', expected='fr')),
-        ('Browser-style code', dict(value='fr_FR', expected='en')),
-        ('Language name', dict(value='French', expected='en')),
-        ('Empty', dict(value='', expected='en')),
+        ('Browser-style code', dict(value='fr_FR', expected=None)),
+        ('Language name', dict(value='French', expected=None)),
+        ('Empty', dict(value='', expected=None)),
     ]
 
     def setUp(self):

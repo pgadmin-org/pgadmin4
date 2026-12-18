@@ -59,7 +59,8 @@ class MiscModule(PgAdminModule):
         # Register options for the User language settings
         self.preference.register(
             'user_interface', 'user_language',
-            gettext("Language"), 'options', configured_default_language(),
+            gettext("Language"), 'options',
+            configured_default_language() or 'en',
             category_label=PREF_LABEL_USER_INTERFACE,
             options=lang_options,
             control_props={

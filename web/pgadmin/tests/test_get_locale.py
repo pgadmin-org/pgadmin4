@@ -128,6 +128,8 @@ class GetLocaleDefaultTestCase(BaseTestGenerator):
             return self.app.extensions['babel'].locale_selector()
 
     def runTest(self):
+        from flask import session
+
         def accept(value, **extra):
             return {'Accept-Language': value, **extra}
 
@@ -154,6 +156,26 @@ class GetLocaleDefaultTestCase(BaseTestGenerator):
 
         # A DEFAULT_LANGUAGE pgAdmin doesn't ship is ignored.
         self.assertEqual(self._locale('fr_FR', headers=accept('it')), 'it')
+
+        # A cookie, session or form value pgAdmin doesn't ship (say, one
+        # the admin removed from LANGUAGES) falls through to the next step
+        # rather than straight to English.
+        self.assertEqual(
+            self._locale('de', headers={'Cookie': 'PGADMIN_LANGUAGE=xx'}),
+            'de')
+        self.assertEqual(
+            self._locale(None, headers=accept(
+                'fr', Cookie='PGADMIN_LANGUAGE=xx')), 'fr')
+        config.DEFAULT_LANGUAGE = 'de'
+        with self.app.test_request_context('/'):
+            session['PGADMIN_LANGUAGE'] = 'xx'
+            self.assertEqual(
+                self.app.extensions['babel'].locale_selector(), 'de')
+        with self.app.test_request_context(
+                '/', method='POST', data={'language': 'xx'}):
+            self.assertEqual(
+                self.app.extensions['babel'].locale_selector(), 'de')
+            self.assertEqual(session.get('PGADMIN_LANGUAGE'), 'de')
 
         # Through flask-babel, a bad setting and header must not raise.
         from flask_babel import get_locale as babel_get_locale
@@ -229,10 +251,10 @@ class RegisterLanguageTestCase(BaseTestGenerator):
         self._sign_in('it', headers=french).assert_not_called()
         self._sign_in('it', method='POST', data={'language': 'ja'},
                       headers=french).assert_called_once_with('ja')
-        # An unknown form value is never stored; the page fell back to
-        # English for that request, so English is what gets kept.
+        # An unknown form value is never stored; the page fell through to
+        # the browser's French, so French is what gets kept.
         self._sign_in(None, method='POST', data={'language': 'xx'},
-                      headers=french).assert_called_once_with('en')
+                      headers=french).assert_called_once_with('fr')
 
         # Desktop mode has no login page, so there is no shown language to
         # keep; saving one would pin the preference to DEFAULT_LANGUAGE.

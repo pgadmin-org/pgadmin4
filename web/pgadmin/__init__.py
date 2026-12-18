@@ -448,7 +448,6 @@ def create_app(app_name=None):
 
     def get_locale():
         """Get the language for the user."""
-        language = 'en'
         if config.SERVER_MODE is False:
             # Get the user language preference from the miscellaneous module
             user_id = None
@@ -461,30 +460,22 @@ def create_app(app_name=None):
             user_language = Preferences.raw_value(
                 'misc', 'user_language', 'user_interface', user_id
             )
-            language = _known_language(user_language) or \
-                configured_default_language()
-        else:
-            # If language is available in the request then use that and
-            # remember it in the session, otherwise check the session or
-            # cookie. Only known languages are accepted; anything else
-            # falls back to the default and is never stored.
-            data = request.form
-            if 'language' in data:
-                language = _known_language(data['language']) or language
-                session['PGADMIN_LANGUAGE'] = language
-            elif 'PGADMIN_LANGUAGE' in session:
-                language = _known_language(
-                    session['PGADMIN_LANGUAGE']) or language
-            elif 'PGADMIN_LANGUAGE' in request.cookies:
-                language = _known_language(
-                    request.cookies['PGADMIN_LANGUAGE']) or language
-            elif _known_language(config.DEFAULT_LANGUAGE):
-                language = config.DEFAULT_LANGUAGE
-            else:
-                language = match_browser_language(
-                    [lang for lang, q in request.accept_languages if q > 0],
-                    config.LANGUAGES) or language
+            return _known_language(user_language) or \
+                configured_default_language() or 'en'
 
+        # Take the first language pgAdmin ships from: the login form, the
+        # session, the cookie, DEFAULT_LANGUAGE, then the browser. An
+        # unknown value (say, one removed from LANGUAGES) is skipped, never
+        # passed on. The form's choice is remembered in the session.
+        language = _known_language(request.form.get('language')) or \
+            _known_language(session.get('PGADMIN_LANGUAGE')) or \
+            _known_language(request.cookies.get('PGADMIN_LANGUAGE')) or \
+            configured_default_language() or \
+            match_browser_language(
+                [lang for lang, q in request.accept_languages if q > 0],
+                config.LANGUAGES) or 'en'
+        if 'language' in request.form:
+            session['PGADMIN_LANGUAGE'] = language
         return language
 
     babel.init_app(app, locale_selector=get_locale)
