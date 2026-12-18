@@ -19,6 +19,7 @@ from pgadmin.utils.constants import PREF_LABEL_USER_INTERFACE, \
     PREF_LABEL_FILE_DOWNLOADS
 from pgadmin.utils.csrf import pgCSRFProtect
 from pgadmin.utils.session import cleanup_session_files
+from pgadmin.utils.ui_language import configured_default_language
 from pgadmin.misc.themes import get_all_themes
 from pgadmin.utils.ajax import precondition_required, make_json_response, \
     internal_server_error, make_response
@@ -58,7 +59,7 @@ class MiscModule(PgAdminModule):
         # Register options for the User language settings
         self.preference.register(
             'user_interface', 'user_language',
-            gettext("Language"), 'options', 'en',
+            gettext("Language"), 'options', configured_default_language(),
             category_label=PREF_LABEL_USER_INTERFACE,
             options=lang_options,
             control_props={

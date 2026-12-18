@@ -27,6 +27,7 @@ from flask_socketio import SocketIO
 from werkzeug.exceptions import HTTPException
 from flask_babel import Babel, gettext
 from flask_babel import gettext as _
+from flask_babel import get_locale as babel_get_locale
 from flask_login import user_logged_in, user_logged_out
 from flask_mail import Mail
 from flask_paranoid import Paranoid
@@ -47,6 +48,8 @@ from pgadmin.utils.locker import isolate_kerberos_credentials, \
     warn_if_no_auth_refusal
 from pgadmin.utils.preferences import Preferences
 from pgadmin.utils.session import create_session_interface, pga_unauthorised
+from pgadmin.utils.ui_language import configured_default_language, \
+    match_browser_language
 from pgadmin.utils.versioned_template_loader import VersionedTemplateLoader
 from datetime import timedelta, datetime
 from pgadmin.setup import get_version, set_version, check_db_tables
@@ -458,7 +461,8 @@ def create_app(app_name=None):
             user_language = Preferences.raw_value(
                 'misc', 'user_language', 'user_interface', user_id
             )
-            language = _known_language(user_language) or language
+            language = _known_language(user_language) or \
+                configured_default_language()
         else:
             # If language is available in the request then use that and
             # remember it in the session, otherwise check the session or
@@ -474,10 +478,17 @@ def create_app(app_name=None):
             elif 'PGADMIN_LANGUAGE' in request.cookies:
                 language = _known_language(
                     request.cookies['PGADMIN_LANGUAGE']) or language
+            elif _known_language(config.DEFAULT_LANGUAGE):
+                language = config.DEFAULT_LANGUAGE
+            else:
+                language = match_browser_language(
+                    request.accept_languages.values(),
+                    config.LANGUAGES) or language
 
         return language
 
     babel.init_app(app, locale_selector=get_locale)
+    app.jinja_env.globals['ui_language'] = lambda: str(babel_get_locale())
     ##########################################################################
     # Setup authentication
     ##########################################################################

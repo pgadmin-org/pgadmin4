@@ -1,5 +1,5 @@
 {% set page_name = 'login_user' %}
-{% set user_language = request.cookies.get('PGADMIN_LANGUAGE') or 'en' %}
+{% set user_language = ui_language() %}
 {% set ns = namespace(langOptions=[]) %}
 {% for key, lang in config.LANGUAGES.items() %}
 {% set _ = ns.langOptions.append({'value': key, 'label': lang}) %}
