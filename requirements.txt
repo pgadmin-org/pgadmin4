@@ -46,7 +46,7 @@ Flask-Security-Too==5.6.*; python_version <= '3.9'
 # cookie), so it is not taken yet.
 # 5.8.4 was yanked for breaking two-factor, unified sign-in and WebAuthn
 # setup (pallets-eco/flask-security#1340); 5.8.5 is the fixed release.
-Flask-Security-Too>=5.8.5,<5.9; python_version > '3.9'
+Flask-Security-Too>=5.9.4,<5.10; python_version > '3.9'
 Flask-SocketIO==5.7.*
 Flask-SQLAlchemy==3.1.*
 Flask-WTF==1.2.*; python_version <= '3.9'
