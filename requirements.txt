@@ -65,7 +65,7 @@ libgravatar==1.0.*
 paramiko>=5.1,<6
 psutil==7.2.*
 psycopg[c]==3.2.13; python_version < '3.10'
-psycopg[c]==3.3.9; python_version >= '3.10'
+psycopg[c]==3.3.10; python_version >= '3.10'
 pyotp==2.*
 python-dateutil==2.*
 pytz==2026.*
