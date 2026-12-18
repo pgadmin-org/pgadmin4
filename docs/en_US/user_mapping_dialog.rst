@@ -56,8 +56,8 @@ the *User Mapping* dialog:
     :alt: User Mapping dialog sql tab
     :align: center
 
-The example shown demonstrates a user mapping for the *hdfs_server*. The user is
-*CURRENT_USER* with a password *secret*.
+The example shown demonstrates a user mapping for the *hdfs_server* for the
+named role *enterprisedb* with a password *secret*.
 
 * Click the *Info* button (i) to access online help.
 * Click the *Save* button to save work.
