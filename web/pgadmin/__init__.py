@@ -463,20 +463,18 @@ def create_app(app_name=None):
             return _known_language(user_language) or \
                 configured_default_language() or 'en'
 
-        # Take the first language pgAdmin ships from: the login form, the
-        # session, the cookie, DEFAULT_LANGUAGE, then the browser. An
-        # unknown value (say, one removed from LANGUAGES) is skipped, never
-        # passed on. The form's choice is remembered in the session.
-        language = _known_language(request.form.get('language')) or \
+        # Skip unknown values so DEFAULT_LANGUAGE and the browser still
+        # apply when a language is removed from LANGUAGES.
+        chosen = _known_language(request.form.get('language'))
+        if chosen:
+            session['PGADMIN_LANGUAGE'] = chosen
+        return chosen or \
             _known_language(session.get('PGADMIN_LANGUAGE')) or \
             _known_language(request.cookies.get('PGADMIN_LANGUAGE')) or \
             configured_default_language() or \
             match_browser_language(
                 [lang for lang, q in request.accept_languages if q > 0],
                 config.LANGUAGES) or 'en'
-        if 'language' in request.form:
-            session['PGADMIN_LANGUAGE'] = language
-        return language
 
     babel.init_app(app, locale_selector=get_locale)
     app.jinja_env.globals['ui_language'] = lambda: str(babel_get_locale())

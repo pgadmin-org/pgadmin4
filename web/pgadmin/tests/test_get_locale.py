@@ -25,10 +25,14 @@ class GetLocaleTestCase(BaseTestGenerator):
     # connect_server().
     def setUp(self):
         self._orig_server_mode = config.SERVER_MODE
+        self._orig_default = getattr(config, 'DEFAULT_LANGUAGE', None)
         config.SERVER_MODE = True
+        # With no default, an unknown value falls through to 'en'.
+        config.DEFAULT_LANGUAGE = None
 
     def tearDown(self):
         config.SERVER_MODE = self._orig_server_mode
+        config.DEFAULT_LANGUAGE = self._orig_default
 
     def _get_locale(self):
         return self.app.extensions['babel'].locale_selector()
@@ -67,10 +71,10 @@ class GetLocaleTestCase(BaseTestGenerator):
                 '/', headers={'Cookie': 'PGADMIN_LANGUAGE=it'}):
             self.assertEqual(self._get_locale(), 'it')
 
-        # Values that aren't a key of config.LANGUAGES must fall back to the
-        # default and must never be stored in the session, since flask-babel
-        # raises on unknown locales and a stored bad value would then break
-        # every later request.
+        # Values that aren't a key of config.LANGUAGES must be skipped and
+        # must never be stored in the session, since flask-babel raises on
+        # unknown locales and a stored bad value would then break every
+        # later request.
         with self.app.test_request_context(
                 '/', headers={'Cookie': 'PGADMIN_LANGUAGE=xx'}):
             self.assertEqual(self._get_locale(), 'en')
@@ -79,12 +83,12 @@ class GetLocaleTestCase(BaseTestGenerator):
         with self.app.test_request_context(
                 '/', method='POST', data={'language': 'xx'}):
             self.assertEqual(self._get_locale(), 'en')
-            self.assertEqual(session.get('PGADMIN_LANGUAGE'), 'en')
+            self.assertNotIn('PGADMIN_LANGUAGE', session)
 
         with self.app.test_request_context(
                 '/', method='POST', data={'language': '<script>'}):
             self.assertEqual(self._get_locale(), 'en')
-            self.assertEqual(session.get('PGADMIN_LANGUAGE'), 'en')
+            self.assertNotIn('PGADMIN_LANGUAGE', session)
 
         # A session that already holds a bad value (for example one written
         # before this validation existed) must not be trusted either.
@@ -175,7 +179,7 @@ class GetLocaleDefaultTestCase(BaseTestGenerator):
                 '/', method='POST', data={'language': 'xx'}):
             self.assertEqual(
                 self.app.extensions['babel'].locale_selector(), 'de')
-            self.assertEqual(session.get('PGADMIN_LANGUAGE'), 'de')
+            self.assertNotIn('PGADMIN_LANGUAGE', session)
 
         # Through flask-babel, a bad setting and header must not raise.
         from flask_babel import get_locale as babel_get_locale
