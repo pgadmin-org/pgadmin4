@@ -123,8 +123,8 @@ Click the *Parameters* tab to continue.
     :align: center
 
 Use the fields in the *Parameters* tab to specify settings that will be applied
-when the function is invoked. Add a *Name*/*Value* entry in the *Parameters*
-table:
+when the function is invoked. Click the *Add row* button (+) above the table to
+add a *Name*/*Value* row:
 
 * Use the drop-down listbox in the *Name* column in the *Parameters* panel to
   select a parameter.

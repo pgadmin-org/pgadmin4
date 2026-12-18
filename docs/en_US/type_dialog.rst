@@ -152,16 +152,16 @@ disabled.
     :alt: Type dialog range section
     :align: center
 
-* Use the drop-down listbox next to *Sub-type* to select the element data type
+* Use the drop-down listbox next to *Subtype* to select the element data type
   for the range.
-* Use the drop-down listbox next to *Sub-type operator class* to select an
+* Use the drop-down listbox next to *Subtype operator class* to select an
   associated b-tree operator class (to determine the ordering of values for the
   range type).
 * Use the drop-down listbox next to *Collation* to use a non-default collation
   in the range's ordering if the sub-type is collatable.
 * Use the drop-down listbox next to *Canonical function* to convert range
   values to a canonical form.
-* Use the drop-down listbox next to *Sub-type diff function* to select a
+* Use the drop-down listbox next to *Subtype diff function* to select a
   user-defined subtype_diff function.
 * Specify the optional *Multirange type name* parameter to specify the
   name of the corresponding multirange type. If not specified, this name is
