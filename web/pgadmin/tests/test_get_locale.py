@@ -172,3 +172,52 @@ class GetLocaleDefaultTestCase(BaseTestGenerator):
             self.assertEqual(self._locale('de'), 'de')
         with patch.object(Preferences, 'raw_value', return_value='it'):
             self.assertEqual(self._locale('de'), 'it')
+
+
+class RegisterLanguageTestCase(BaseTestGenerator):
+    """A sign-in that doesn't post the login form's language (OAuth2,
+    Kerberos) keeps the language the login page was shown in, unless the
+    user already saved one (issue #5692).
+    """
+
+    def setUp(self):
+        self._orig_server_mode = config.SERVER_MODE
+        self._orig_default = getattr(config, 'DEFAULT_LANGUAGE', None)
+        config.SERVER_MODE = True
+        config.DEFAULT_LANGUAGE = None
+
+    def tearDown(self):
+        config.SERVER_MODE = self._orig_server_mode
+        config.DEFAULT_LANGUAGE = self._orig_default
+
+    def _sign_in(self, stored, **kwargs):
+        # Call this hook alone: the other user_logged_in receivers need a
+        # real user and write to the configuration database.
+        from unittest.mock import MagicMock, patch
+        from flask_login import user_logged_in
+        from pgadmin import Preferences
+        hook = next(r for r in user_logged_in.receivers_for(self.app)
+                    if getattr(r, '__name__', '') == 'register_language')
+        module = MagicMock()
+        with patch.object(Preferences, 'raw_value', return_value=stored), \
+                patch.object(Preferences, 'module', return_value=module), \
+                self.app.test_request_context('/', **kwargs):
+            hook(self.app, user=MagicMock(id=1))
+        return module.preference.return_value.set
+
+    def runTest(self):
+        french = {'Accept-Language': 'fr'}
+
+        self._sign_in(None, headers=french).assert_called_once_with('fr')
+        self._sign_in('it', headers=french).assert_not_called()
+        self._sign_in('it', method='POST', data={'language': 'ja'},
+                      headers=french).assert_called_once_with('ja')
+        # An unknown form value is never stored; the page fell back to
+        # English for that request, so English is what gets kept.
+        self._sign_in(None, method='POST', data={'language': 'xx'},
+                      headers=french).assert_called_once_with('en')
+
+        # Desktop mode has no login page, so there is no shown language to
+        # keep; saving one would pin the preference to DEFAULT_LANGUAGE.
+        config.SERVER_MODE = False
+        self._sign_in(None, headers=french).assert_not_called()

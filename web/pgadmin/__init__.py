@@ -49,7 +49,7 @@ from pgadmin.utils.locker import isolate_kerberos_credentials, \
 from pgadmin.utils.preferences import Preferences
 from pgadmin.utils.session import create_session_interface, pga_unauthorised
 from pgadmin.utils.ui_language import configured_default_language, \
-    match_browser_language
+    language_to_store, match_browser_language
 from pgadmin.utils.versioned_template_loader import VersionedTemplateLoader
 from datetime import timedelta, datetime
 from pgadmin.setup import get_version, set_version, check_db_tables
@@ -756,20 +756,21 @@ def create_app(app_name=None):
     ##########################################################################
     @user_logged_in.connect_via(app)
     def register_language(sender, user):
-        # After logged in, set the language in the preferences if we get from
-        # the login page
-        data = request.form
-        if 'language' in data:
-            language = data['language']
+        # Save the language picked on the login page as the user's
+        # preference. Sign-ins without the login form (OAuth2, Kerberos)
+        # keep the language the page was shown in, unless one is saved.
+        # Desktop mode has no login page.
+        language = language_to_store(
+            _known_language(request.form.get('language')),
+            Preferences.raw_value(
+                'misc', 'user_language', 'user_interface', user.id),
+            str(babel_get_locale()) if config.SERVER_MODE else None)
 
-            # Set the user language preference
-            misc_preference = Preferences.module('misc')
-            user_languages = misc_preference.preference(
-                'user_language'
-            )
-
-            if user_languages and language:
-                language = user_languages.set(language)
+        if language:
+            user_languages = Preferences.module('misc').preference(
+                'user_language')
+            if user_languages:
+                user_languages.set(language)
 
     ##########################################################################
     # Register any local servers we can discover
