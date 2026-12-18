@@ -38,10 +38,11 @@ Choosing the Language
 
 The *Login* page opens in the language you chose last time in that browser.
 Otherwise it uses the language the administrator set with ``DEFAULT_LANGUAGE``
-in ``config_local.py`` (``PGADMIN_CONFIG_DEFAULT_LANGUAGE`` in the container),
-then your browser's preferred language if pgAdmin has a translation for it,
-and English if neither applies. Use the *Language* box to choose another; your
-choice is kept for later logins.
+in ``config_local.py``, for example ``DEFAULT_LANGUAGE = 'fr'`` (in the
+container, set ``PGADMIN_CONFIG_DEFAULT_LANGUAGE`` to ``'fr'``, quotes
+included), then your browser's preferred language if pgAdmin has a translation
+for it, and English if neither applies. Where the page shows a *Language* box,
+use it to choose another; your choice is kept for later logins.
 
 Recovering a Lost Password
 **************************

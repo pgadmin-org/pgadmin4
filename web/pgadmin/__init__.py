@@ -482,7 +482,7 @@ def create_app(app_name=None):
                 language = config.DEFAULT_LANGUAGE
             else:
                 language = match_browser_language(
-                    request.accept_languages.values(),
+                    [lang for lang, q in request.accept_languages if q > 0],
                     config.LANGUAGES) or language
 
         return language

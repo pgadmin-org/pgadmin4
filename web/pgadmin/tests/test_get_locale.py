@@ -138,6 +138,10 @@ class GetLocaleDefaultTestCase(BaseTestGenerator):
             self._locale(None, headers=accept('zh-TW')), 'zh_Hant_TW')
         self.assertEqual(self._locale(None, headers=accept('xx')), 'en')
         self.assertEqual(self._locale(None), 'en')
+        # q=0 means the browser does not accept that language.
+        self.assertEqual(self._locale(None, headers=accept('fr;q=0')), 'en')
+        self.assertEqual(
+            self._locale(None, headers=accept('xx,fr;q=0')), 'en')
 
         # DEFAULT_LANGUAGE beats the browser, but not the user's choice.
         self.assertEqual(self._locale('de', headers=accept('fr')), 'de')
@@ -170,6 +174,11 @@ class GetLocaleDefaultTestCase(BaseTestGenerator):
         with self.app.test_request_context(
                 '/', headers=accept('fr')):
             self.assertIn('<html lang="fr">',
+                          render_template('base.html'))
+        # lang takes a BCP 47 tag, not the underscore key.
+        with self.app.test_request_context(
+                '/', headers=accept('zh-TW')):
+            self.assertIn('<html lang="zh-Hant-TW">',
                           render_template('base.html'))
 
         # Desktop mode: a saved preference wins, else DEFAULT_LANGUAGE.

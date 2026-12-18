@@ -45,9 +45,9 @@ def match_browser_language(accepted, languages):
             return key
 
         if subtags[0] == 'zh':
-            key = 'zh_Hant_TW' \
-                if _TRADITIONAL_CHINESE.intersection(subtags[1:]) \
-                else 'zh_Hans_CN'
+            traditional = 'hans' not in subtags and \
+                _TRADITIONAL_CHINESE.intersection(subtags[1:])
+            key = 'zh_Hant_TW' if traditional else 'zh_Hans_CN'
             if key in languages:
                 return key
             continue
@@ -61,9 +61,7 @@ def match_browser_language(accepted, languages):
 
 def language_to_store(form_language, stored, shown):
     """Return the language to save as the user's preference at login, or
-    None to leave it alone. A sign-in without the login form (OAuth2,
-    Kerberos) keeps the language the login page was shown in, unless the
-    user already has one saved.
+    None to leave it alone.
     """
     if form_language:
         return form_language

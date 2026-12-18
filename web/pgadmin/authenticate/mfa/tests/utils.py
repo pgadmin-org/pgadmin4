@@ -88,9 +88,9 @@ def test_create_dummy_app(name=__name__):
     app.register_logout_hook = types.MethodType(__dummy_logout_hook, app)
 
     # pgAdmin's real create_app() registers an @app.context_processor
-    # that exposes 'current_app' to Jinja, and Flask-WTF (loaded by the
-    # real app) registers a 'csrf_token' global. Neither is a Flask
-    # default. Templates inherited from production -- e.g.
+    # that exposes 'current_app' to Jinja and a 'ui_language' global, and
+    # Flask-WTF (loaded by the real app) registers a 'csrf_token' global.
+    # None is a Flask default. Templates inherited from production -- e.g.
     # mfa/validate.html -> security/render_page.html -> base.html --
     # reference both, so the dummy app needs the same surface to let
     # those templates render. The csrf_token stub returns a fixed
@@ -101,6 +101,7 @@ def test_create_dummy_app(name=__name__):
         return {'current_app': current_app}
 
     app.jinja_env.globals['csrf_token'] = lambda: 'dummy-csrf-token'
+    app.jinja_env.globals['ui_language'] = lambda: 'en'
 
     return app
 
