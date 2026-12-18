@@ -86,4 +86,82 @@ describe('ImportExportSchema', ()=>{
     });
   });
 
+  describe('json format and force_array (PG 19+)', ()=>{
+    const formatField = (schema = importExportSchemaObj)=>
+      schema.fields.find((f)=>f.id == 'format');
+    const forceArrayField = (schema = importExportSchemaObj)=>
+      schema.fields.find((f)=>f.id == 'force_array');
+
+    it('includes json option for export on PG 19+', ()=>{
+      const schema19 = new ImportExportSchema({columns: ()=>[], serverVersion: 190000});
+      const fieldProps = formatField(schema19).type({is_import: false});
+      const opts = fieldProps.options.map((o)=>o.value);
+      expect(opts).toContain('json');
+      expect(fieldProps.optionsReloadBasis).toBe(4);
+    });
+
+    it('excludes json option for import or PG < 19', ()=>{
+      const schema19 = new ImportExportSchema({columns: ()=>[], serverVersion: 190000});
+      const importOpts = formatField(schema19).type({is_import: true}).options.map((o)=>o.value);
+      expect(importOpts).not.toContain('json');
+
+      const schema18 = new ImportExportSchema({columns: ()=>[], serverVersion: 180000});
+      const export18Opts = formatField(schema18).type({is_import: false}).options.map((o)=>o.value);
+      expect(export18Opts).not.toContain('json');
+    });
+
+    it('resets format from json to csv when switching to import', ()=>{
+      expect(formatField().depChange({is_import: true, format: 'json'})).toEqual({format: 'csv'});
+      expect(formatField().depChange({is_import: false, format: 'json'})).toBeUndefined();
+    });
+
+    it('resets saved json format on load when unsupported', ()=>{
+      const schema18 = new ImportExportSchema({columns: ()=>[], serverVersion: 180000});
+      const export18 = {is_import: false, format: 'json'};
+      schema18.initialise(export18);
+      expect(export18.format).toBe('csv');
+
+      const schema19 = new ImportExportSchema({columns: ()=>[], serverVersion: 190000});
+      const import19 = {is_import: true, format: 'json'};
+      schema19.initialise(import19);
+      expect(import19.format).toBe('csv');
+
+      const export19 = {is_import: false, format: 'json'};
+      schema19.initialise(export19);
+      expect(export19.format).toBe('json');
+    });
+
+    it('requires PostgreSQL 19 for force_array', ()=>{
+      expect(forceArrayField().min_version).toBe(190000);
+    });
+
+    it.each([
+      ['json export', {is_import: false, format: 'json'}, false],
+      ['csv export', {is_import: false, format: 'csv'}, true],
+      ['text export', {is_import: false, format: 'text'}, true],
+      ['binary export', {is_import: false, format: 'binary'}, true],
+      ['json import', {is_import: true, format: 'json'}, true],
+    ])('force_array disabled for %s', (_desc, state, disabled)=>{
+      expect(forceArrayField().disabled(state)).toBe(disabled);
+      expect(forceArrayField().depChange({...state, force_array: true})).toEqual(
+        disabled ? {force_array: false} : undefined
+      );
+    });
+
+    it('disables delimiter, null_string, default_string, reject_limit, and force_quote_columns for json', ()=>{
+      const jsonState = {is_import: false, format: 'json', on_error: 'ignore'};
+      expect(importExportSchemaObj.fields.find((f)=>f.id == 'delimiter').disabled(jsonState)).toBe(true);
+      expect(importExportSchemaObj.fields.find((f)=>f.id == 'null_string').disabled(jsonState)).toBe(true);
+      expect(importExportSchemaObj.fields.find((f)=>f.id == 'default_string').disabled(jsonState)).toBe(true);
+      expect(importExportSchemaObj.fields.find((f)=>f.id == 'reject_limit').disabled(jsonState)).toBe(true);
+
+      const forceQuote = importExportSchemaObj.fields.find((f)=>f.id == 'force_quote_columns');
+      expect(forceQuote.disabled(jsonState)).toBe(true);
+      expect(forceQuote.disabled({...jsonState, is_query_export: true})).toBe(true);
+      expect(forceQuote.disabled({is_import: false, format: 'csv'})).toBe(false);
+      expect(forceQuote.disabled({is_import: true, format: 'csv', is_query_export: true})).toBe(false);
+      expect(forceQuote.disabled({is_import: true, format: 'csv'})).toBe(true);
+    });
+  });
+
 });

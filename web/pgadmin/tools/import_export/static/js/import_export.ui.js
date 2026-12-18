@@ -26,6 +26,7 @@ export default class ImportExportSchema extends BaseUISchema {
       escape: '\'',
       file: undefined,
       format: 'csv',
+      force_array: undefined,
       total_columns: 0,
       on_error: 'stop',
       log_verbosity: 'default',
@@ -55,13 +56,20 @@ export default class ImportExportSchema extends BaseUISchema {
     return serverVersion === undefined || serverVersion >= minVersion;
   }
 
+  initialise(state) {
+    if (state?.format === 'json' &&
+        (state.is_import || !this.supportsVersion(190000))) {
+      state.format = 'csv';
+    }
+  }
+
   isHeaderLinesDisabled(state) {
     return (state?.format != 'csv' || !state?.is_import || !state?.header);
   }
 
   isRejectLimitDisabled(state) {
-    return (state?.format == 'binary' || !state?.is_import ||
-      state?.on_error != 'ignore');
+    return (state?.format == 'binary' || state?.format == 'json' ||
+      !state?.is_import || state?.on_error != 'ignore');
   }
 
   get baseFields() {
@@ -96,7 +104,7 @@ export default class ImportExportSchema extends BaseUISchema {
             controlProps: {
               dialogType: state.is_import && !state?.is_query_export ? 'select_file' : 'create_file',
               dialogPurpose: 'import_export_data',
-              supportedTypes: ['csv', 'text','bin', '*'],
+              supportedTypes: ['csv', 'text', 'bin', 'json', '*'],
               dialogTitle: 'Select file',
             }
           };
@@ -107,22 +115,42 @@ export default class ImportExportSchema extends BaseUISchema {
         id: 'format',
         label: gettext('Format'),
         group: gettext('General'),
-        type: 'select',
-        controlProps: { allowClear: false, noEmpty: true },
-        options: [
-          {
-            label: gettext('binary'),
-            value: 'binary',
-          },
-          {
-            label: gettext('csv'),
-            value: 'csv',
-          },
-          {
-            label: gettext('text'),
-            value: 'text',
-          },
-        ]
+        deps: ['is_import'],
+        depChange: (state) => {
+          if (state.is_import && state.format === 'json') {
+            return { format: 'csv' };
+          }
+        },
+        type: (state) => {
+          const options = [
+            {
+              label: gettext('binary'),
+              value: 'binary',
+            },
+            {
+              label: gettext('csv'),
+              value: 'csv',
+            },
+            {
+              label: gettext('text'),
+              value: 'text',
+            },
+          ];
+          const serverVersion = obj.fieldOptions.serverVersion;
+          if (!state?.is_import &&
+              (serverVersion === undefined || serverVersion >= 190000)) {
+            options.push({
+              label: gettext('json'),
+              value: 'json',
+            });
+          }
+          return {
+            type: 'select',
+            controlProps: { allowClear: false, noEmpty: true },
+            options,
+            optionsReloadBasis: options.length,
+          };
+        },
       },
       {
         id: 'encoding',
@@ -153,7 +181,8 @@ export default class ImportExportSchema extends BaseUISchema {
         ],
         min_version: 170000,
         disabled: function(state) {
-          return (state?.format == 'binary' || !state?.is_import);
+          return (state?.format == 'binary' || state?.format == 'json' ||
+            !state?.is_import);
         },
         visible: !obj.isQueryExport,
         helpMessage: gettext('Specifies how to behave when encountering an error converting a column\'s input value into its data type. An error_action value of stop means fail the command, while ignore means discard the input row and continue with the next one. The default is stop. On PostgreSQL 19 and later, set_null means replace the field containing the invalid value with NULL and continue with the next field. The ignore and set_null options are applicable only for COPY FROM when the FORMAT is text or csv.')
@@ -180,7 +209,8 @@ export default class ImportExportSchema extends BaseUISchema {
         ],
         min_version: 170000,
         disabled: function(state) {
-          return (state?.format == 'binary' || !state?.is_import);
+          return (state?.format == 'binary' || state?.format == 'json' ||
+            !state?.is_import);
         },
         visible: !obj.isQueryExport,
         helpMessage: gettext('Specify the amount of messages emitted by a COPY command: default, verbose or (on PostgreSQL 18 and later) silent. If verbose is specified, additional messages are emitted during processing; silent suppresses both the verbose and the default messages. This is currently used in COPY FROM command when ON_ERROR option is set to ignore or set_null.')
@@ -201,6 +231,23 @@ export default class ImportExportSchema extends BaseUISchema {
         disabled: (state) => obj.isRejectLimitDisabled(state),
         visible: !obj.isQueryExport,
         helpMessage: gettext('Specifies the maximum number of errors tolerated while converting a column\'s input value to its data type. If the input causes more errors than this, the import fails. Leave empty to skip every row with an error. This option is allowed only for import, and only when On Error is set to ignore.')
+      },
+      {
+        id: 'force_array',
+        label: gettext('Force Array'),
+        type: 'switch',
+        group: gettext('Options'),
+        min_version: 190000,
+        deps: ['format', 'is_import'],
+        depChange: (state) => {
+          if (state.is_import || state.format !== 'json') {
+            return { force_array: false };
+          }
+        },
+        disabled: function(state) {
+          return (state?.format !== 'json' || state?.is_import);
+        },
+        helpMessage: gettext('Wrap the exported JSON rows in a top-level JSON array. This option is allowed only in COPY TO when using JSON format.'),
       },
       {
         id: 'header',
@@ -268,9 +315,9 @@ export default class ImportExportSchema extends BaseUISchema {
         },
         ],
         disabled: function(state) {
-          return (state?.format == 'binary');
+          return (state?.format == 'binary' || state?.format == 'json');
         },
-        helpMessage: gettext('Specifies the character that separates columns within each row (line) of the file. The default is a tab character in text format, a comma in CSV format. This must be a single one-byte character. This option is not allowed when using binary format.')
+        helpMessage: gettext('Specifies the character that separates columns within each row (line) of the file. The default is a tab character in text format, a comma in CSV format. This must be a single one-byte character. This option is not allowed when using binary or json format.')
       },
       {
         id: 'quote',
@@ -315,9 +362,9 @@ export default class ImportExportSchema extends BaseUISchema {
         type: 'text',
         deps: ['format'],
         disabled: function(state) {
-          return (state?.format == 'binary');
+          return (state?.format == 'binary' || state?.format == 'json');
         },
-        helpMessage: gettext('Specifies the string that represents a null value. The default is \\N (backslash-N) in text format, and an unquoted empty string in CSV format. You might prefer an empty string even in text format for cases where you don\'t want to distinguish nulls from empty strings. This option is not allowed when using binary format.'),
+        helpMessage: gettext('Specifies the string that represents a null value. The default is \\N (backslash-N) in text format, and an unquoted empty string in CSV format. You might prefer an empty string even in text format for cases where you don\'t want to distinguish nulls from empty strings. This option is not allowed when using binary or json format.'),
       },
       {
         id: 'default_string',
@@ -328,7 +375,8 @@ export default class ImportExportSchema extends BaseUISchema {
         min_version: 160000,
         visible: !obj.isQueryExport,
         disabled: function(state) {
-          return (state?.format == 'binary' || !state?.is_import);
+          return (state?.format == 'binary' || state?.format == 'json' ||
+            !state?.is_import);
         },
         helpMessage: gettext('Specifies the string that represents a default value. Each time the string is found in the input file, the default value of the corresponding column will be used. This option is allowed only in COPY FROM, and only when not using binary format.'),
       },
@@ -407,7 +455,7 @@ export default class ImportExportSchema extends BaseUISchema {
           }
         },
         disabled:function(state){
-          return (state?.format != 'csv' || state?.is_query_export ? false : state?.is_import);
+          return (state?.format != 'csv' || (state?.is_query_export ? false : state?.is_import));
         },
         helpMessage: gettext('Forces quoting to be used for all non-NULL values in each specified column. NULL output is never quoted. If * is specified, non-NULL values will be quoted in all columns. This option is allowed only in COPY TO, and only when using CSV format.'),
       },
