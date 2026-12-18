@@ -164,6 +164,14 @@ class GetLocaleDefaultTestCase(BaseTestGenerator):
                 self.app.jinja_env.from_string(
                     '{{ ui_language() }}').render(), 'de')
 
+        # The page's lang attribute names the language it is shown in.
+        from flask import render_template
+        config.DEFAULT_LANGUAGE = None
+        with self.app.test_request_context(
+                '/', headers=accept('fr')):
+            self.assertIn('<html lang="fr">',
+                          render_template('base.html'))
+
         # Desktop mode: a saved preference wins, else DEFAULT_LANGUAGE.
         from unittest.mock import patch
         from pgadmin import Preferences
