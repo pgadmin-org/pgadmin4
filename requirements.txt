@@ -24,7 +24,7 @@ azure-mgmt-resource>=24.0.0,<26.0.0
 azure-mgmt-subscription==3.1.1
 bcrypt==5.1.*
 boto3==1.42.*; python_version <= '3.9'
-boto3==1.44.*; python_version > '3.9'
+boto3==1.45.*; python_version > '3.9'
 certifi==2026.11.20
 cryptography==50.0.*; python_version <= '3.9'
 cryptography==51.0.*; python_version > '3.9'
