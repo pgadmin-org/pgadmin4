@@ -56,6 +56,7 @@ The following issues are considered out of scope for security reports:
 - Vulnerabilities in outdated or unsupported versions.
 - Issues related to non-security-impacting bugs or feature requests.
 - Vulnerabilities requiring physical access to the device or social engineering.
+- Bypasses of the guardrails on queries run by pgAdmin's AI features, such as the AI Assistant's read-only checks, including through prompt injection. These queries run with the privileges of the connected database user, which PostgreSQL enforces and which are the security boundary; the guardrails reduce the chance of the LLM making changes by mistake but are not designed to stop an attacker (see the *Security Model* section of the AI Reports documentation). Please report them as ordinary bugs on GitHub. Issues that let the AI features act beyond the connected user's database privileges, or affect pgAdmin itself (for example reading files or running commands on the pgAdmin server), remain in scope.
 
 
 

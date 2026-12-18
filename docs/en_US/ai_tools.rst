@@ -97,8 +97,8 @@ include schema definitions such as table, column, index and constraint names
 and data types; server and database configuration settings read from
 ``pg_settings``; query text; and EXPLAIN plan output. The *AI Assistant* in the
 Query Tool is also able to run queries against your database, within a read-only
-transaction and limited to 1000 rows, so row data may be included where the
-assistant determines it is needed to answer a question.
+transaction and limited to 1000 rows (see :ref:`ai_security_model`), so row data
+may be included where the assistant determines it is needed to answer a question.
 
 None of this is transmitted unless you invoke an AI feature, and none of it is
 transmitted at all when no provider has been configured, which is the default;
@@ -116,6 +116,40 @@ policies before enabling a cloud provider.
 The providers listed in pgAdmin reflect the APIs that pgAdmin is able to
 communicate with. Their inclusion is not a recommendation, and no provider is
 enabled by default.
+
+
+.. _ai_security_model:
+
+Security Model
+**************
+
+Anything the AI features do in your database is done as the database user that
+pgAdmin is connected as, and is limited by that user's privileges, which
+PostgreSQL enforces. Those privileges are the security boundary.
+
+The *AI Assistant* in the Query Tool runs the queries the LLM chooses, without
+asking you first, so that it can answer questions about your data. pgAdmin runs
+these queries in a read-only transaction and rejects statements that are not
+read-only queries, such as data changes, DDL and transaction control. These
+checks are guardrails that stop the model making changes by mistake; they are
+not a security boundary and cannot be relied upon to stop a determined attacker.
+PostgreSQL permits some statements and functions with side effects in a
+read-only transaction, and an LLM may follow instructions it finds in the data
+it reads, such as table and column comments, function definitions or row data,
+so anyone who can write to a database you use the AI Assistant with may be able
+to influence the queries it runs (a technique known as prompt injection).
+
+You should therefore:
+
+ * Use the AI features through a connection whose database user has only the
+   privileges needed, and never as a superuser or a member of the
+   ``pg_execute_server_program``, ``pg_read_server_files`` or
+   ``pg_write_server_files`` roles.
+
+ * Take particular care when using the AI Assistant with a privileged connection
+   on a database whose objects or data can be changed by users you do not trust.
+
+ * Review any SQL the AI Assistant suggests before running it yourself.
 
 
 Security Reports
