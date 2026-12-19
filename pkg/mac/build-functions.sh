@@ -1,9 +1,13 @@
 # shellcheck shell=bash
 
-# uname -m returns "x86_64" on Intel, but we need "x64"
-ARCH="x64"
-if [ "$(uname -m)" == "arm64" ]; then
-    ARCH="arm64"
+# Only Apple Silicon is built for; Intel (x86_64) macOS was dropped in issue
+# #11118. ARCH names the Electron download and the disk image, and is the
+# Mach-O architecture _strip_architecture keeps.
+ARCH="arm64"
+if [ "$(uname -m)" != "${ARCH}" ]; then
+    echo "ERROR: pgAdmin is only built for Apple Silicon (arm64) on macOS," >&2
+    echo "       but this machine is $(uname -m)." >&2
+    exit 1
 fi
 
 _setup_env() {
@@ -368,13 +372,12 @@ _complete_bundle() {
         # Jenkins console instead of an empty gap before the trap fires.
         # NODE_ENV mirrors the top-level "bundle" npm script (see
         # web/package.json). NODE_OPTIONS bumps V8's old-space ceiling
-        # past the 3 GB default the npm script uses: at 3 GB the macOS
-        # x64 builder OS-OOM-killed webpack inside TerserPlugin (build
-        # #1294, sealing asset processing at 92%). 6 GB was too much for
-        # the x64 VM's total RAM and pushed earlier steps into low-memory
-        # failures (build #1295), so we land at 4 GB — enough headroom
-        # for Terser without starving the rest of the build. Other build
-        # paths still get 3 GB via the npm script.
+        # past the 3 GB default the npm script uses: at 3 GB the former
+        # macOS x64 builder OS-OOM-killed webpack inside TerserPlugin
+        # (build #1294, sealing asset processing at 92%), and 6 GB was too
+        # much for that VM's total RAM (build #1295), so we land at 4 GB,
+        # enough headroom for Terser without starving the rest of the
+        # build. Other build paths still get 3 GB via the npm script.
         export NODE_ENV=production
         export NODE_OPTIONS=--max-old-space-size=4096
         echo "==> Running ESLint..."
@@ -419,25 +422,18 @@ _complete_bundle() {
 }
 
 _strip_architecture() {
-    # We only ship a single architecture (matching the build machine, via
-    # ${ARCH}), but some inputs arrive as fat/universal2 Mach-O binaries.
-    # In particular relocatable-python pulls the python.org *universal2*
-    # installer, so the entire Python.framework carries both arm64 and
-    # x86_64 slices; PostgreSQL-sourced dylibs (libpq, libssl, ...) may be
-    # universal too. Strip the foreign slice from every fat Mach-O so the
-    # bundle ships lean. Electron and its helpers are downloaded
+    # We only ship arm64 (${ARCH}), but some inputs arrive as fat/universal2
+    # Mach-O binaries. In particular relocatable-python pulls the python.org
+    # *universal2* installer, so the entire Python.framework carries both
+    # arm64 and x86_64 slices; PostgreSQL-sourced dylibs (libpq, libssl, ...)
+    # may be universal too. Strip the foreign slice from every fat Mach-O so
+    # the bundle ships lean. Electron and its helpers are downloaded
     # single-arch already, so the loop simply skips them.
     #
     # NB: lipo invalidates code signatures, so this MUST run before
     # _codesign_binaries / _codesign_bundle.
 
-    # Map the build ARCH ("arm64"/"x64") to the lipo/Mach-O arch name.
-    local LIPO_ARCH="arm64"
-    if [ "${ARCH}" == "x64" ]; then
-        LIPO_ARCH="x86_64"
-    fi
-
-    echo "Stripping foreign architectures, keeping ${LIPO_ARCH}..."
+    echo "Stripping foreign architectures, keeping ${ARCH}..."
 
     # Remove arch-specific stragglers shipped by the universal2 Python
     # installer: a pure-x86_64 launcher and a stray, never-executed build
@@ -454,11 +450,11 @@ _strip_architecture() {
     while IFS= read -r f; do
         archs=$(lipo -archs "${f}" 2>/dev/null) || continue   # not Mach-O
         case " ${archs} " in
-            *" ${LIPO_ARCH} "*) ;;                            # has our slice
+            *" ${ARCH} "*) ;;                                 # has our slice
             *)
                 # No slice for our target arch — thinning can't help; this
                 # would need a rebuild from the right arch. Warn loudly.
-                echo "WARNING: ${f} lacks a ${LIPO_ARCH} slice (${archs}); leaving as-is" >&2
+                echo "WARNING: ${f} lacks a ${ARCH} slice (${archs}); leaving as-is" >&2
                 continue
                 ;;
         esac
@@ -466,12 +462,12 @@ _strip_architecture() {
         if [ "$(echo "${archs}" | wc -w)" -le 1 ]; then
             continue
         fi
-        echo "Thinning ${f} (${archs} -> ${LIPO_ARCH})"
+        echo "Thinning ${f} (${archs} -> ${ARCH})"
         # lipo writes to a separate file, which loses the original mode
         # (notably the +x bit the signing pass relies on), so capture and
         # restore the permissions across the swap.
         perms=$(stat -f '%Lp' "${f}")
-        if lipo -thin "${LIPO_ARCH}" "${f}" -output "${f}.thin"; then
+        if lipo -thin "${ARCH}" "${f}" -output "${f}.thin"; then
             chmod "${perms}" "${f}.thin"
             mv -f "${f}.thin" "${f}"
         else
@@ -596,9 +592,7 @@ _set_codesign_args() {
     # arrived with, Electron's included. On Apple Silicon the kernel refuses to
     # execute a binary whose signature is broken or absent, so without this an
     # unsigned bundle cannot be launched at all on arm64, even once the
-    # quarantine attribute has been removed. On Intel it merely leaves every
-    # binary in the bundle carrying a signature that no longer matches its
-    # contents.
+    # quarantine attribute has been removed.
     if [ "${CODESIGN}" -eq 0 ]; then
         echo "Signing ad-hoc: the result will run locally once allowed, but"
         echo "cannot be distributed. Provide pkg/mac/codesign.conf to sign"
@@ -772,14 +766,14 @@ _create_dmg() {
     # The unmount was the problem. hdiutil waits on DiskArbitration with a
     # fixed 120 second timeout that nothing exposes a way to raise, and the
     # cost of unmounting scales with the bundle: measured on GitHub's hosted
-    # runners with an identical payload it takes about 20 seconds on arm64, 41
+    # runners with an identical payload it took about 20 seconds on arm64, 41
     # on macos-26-intel and 90 on macos-15-intel, and with the real bundle it
-    # exceeds 120 on both Intel images every time. `hdiutil detach -force` is
-    # no help, contrary to how it is usually described: it waits on
-    # DiskArbitration too, times out identically, and the conversion then fails
-    # with "Resource temporarily unavailable" because the image is still
-    # attached. `hdiutil create -srcfolder` never mounts anything, so none of
-    # that can arise.
+    # exceeded 120 on both of the Intel images we built on until issue #11118.
+    # `hdiutil detach -force` is no help, contrary to how it is usually
+    # described: it waits on DiskArbitration too, times out identically, and
+    # the conversion then fails with "Resource temporarily unavailable"
+    # because the image is still attached. `hdiutil create -srcfolder` never
+    # mounts anything, so none of that can arise.
     #
     # This also replaces create-dmg, which was cloned unpinned from its default
     # branch on every build and run against the signed bundle. Everything it

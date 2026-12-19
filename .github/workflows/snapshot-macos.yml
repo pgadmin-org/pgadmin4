@@ -49,8 +49,7 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { name: 'arm64', arch: 'arm64',  runner: 'macos-15' }
-          - { name: 'x64',   arch: 'x86_64', runner: 'macos-26-intel' }
+          - { name: 'arm64', arch: 'arm64', runner: 'macos-26' }
 
     timeout-minutes: 180
 
@@ -64,11 +63,9 @@ jobs:
       - name: Enable Corepack
         run: corepack enable
 
-      # Not from Homebrew: it no longer builds bottles for Intel macOS
-      # (a Tier 3 platform), so there `brew install syft` compiled Go and half
-      # a dozen libraries from source, taking over half an hour and failing
-      # whenever ftp.gnu.org did. This is the same pinned installer the Linux
-      # builds use. Electron is fetched with curl, so wget is not needed.
+      # The same pinned installer the Linux builds use, so the version does
+      # not move with Homebrew's. Electron is fetched with curl, so wget is
+      # not needed.
       # An explicit bash shell gets pipefail, so a failed download fails the
       # step rather than piping nothing into sh.
       # DOWNLOAD_TAG_INSTALL_SCRIPT=false stops the installer fetching its
@@ -143,8 +140,6 @@ jobs:
       - name: Build the signed appbundle
         run: |
           export PGADMIN_POSTGRES_DIR=/opt/pgbuild/postgresql
-          export OPENSSL_DIR=/opt/pgbuild/openssl
-          export OPENSSL_STATIC=1
 
           make appbundle BUILD_OPTS="--zip"
 

@@ -393,8 +393,8 @@ jobs:
           expect = {
               "apt": dirs("apt"),
               "yum": sorted(yum),
-              "macos": [a for a in ("arm64", "x64")
-                        if has(r"pgadmin4-[0-9.]+-%s\.dmg" % a)],
+              "macos": (["arm64"] if has(r"pgadmin4-[0-9.]+-arm64\.dmg")
+                        else []),
               "windows": has(r"pgadmin4-[0-9.]+-x64\.exe"),
               "artefacts": [k for k, p in (
                   ("tarball", r"pgadmin4-[0-9.]+\.tar\.gz"),
