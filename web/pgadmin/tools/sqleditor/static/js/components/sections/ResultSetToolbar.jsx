@@ -16,6 +16,7 @@ import FileCopyRoundedIcon from '@mui/icons-material/FileCopyRounded';
 import DeleteRoundedIcon from '@mui/icons-material/DeleteRounded';
 import TimelineRoundedIcon from '@mui/icons-material/TimelineRounded';
 import { PasteIcon, SQLQueryIcon, SaveDataIcon } from '../../../../../../static/js/components/ExternalIcon';
+import PushPinOutlinedIcon from '@mui/icons-material/PushPinOutlined';
 import GetAppRoundedIcon from '@mui/icons-material/GetAppRounded';
 import FastForwardRoundedIcon from '@mui/icons-material/FastForwardRounded';
 import FastRewindRoundedIcon from '@mui/icons-material/FastRewindRounded';
@@ -398,7 +399,7 @@ PaginationInputs.propTypes = {
   clearSelection: PropTypes.func,
   serverCursor: PropTypes.bool,
 };
-export function ResultSetToolbar({query, canEdit, canInsert, totalRowCount, pagination, allRowsSelect}) {
+export function ResultSetToolbar({query, canEdit, canInsert, totalRowCount, pagination, allRowsSelect, pinned=false, onPin, pinDisabled, disableShortcuts}) {
   const eventBus = useContext(QueryToolEventsContext);
   const queryToolCtx = useContext(QueryToolContext);
   const [dataOutputQueryBtn,setDataOutputQueryBtn] = useState(false);
@@ -510,7 +511,7 @@ export function ResultSetToolbar({query, canEdit, canInsert, totalRowCount, pagi
     },
   };
 
-  useKeyboardShortcuts([
+  useKeyboardShortcuts(disableShortcuts ? [] : [
     {
       shortcut: queryToolPref.btn_add_row,
       options: {
@@ -548,7 +549,8 @@ export function ResultSetToolbar({query, canEdit, canInsert, totalRowCount, pagi
     },
   ], queryToolCtx.mainContainerRef);
 
-  const copyDisabled = Boolean(buttonsDisabled['copy-rows']||(allRowsSelect=='ALL' && queryToolCtx.server_cursor));
+  const serverCursor = !pinned && queryToolCtx.server_cursor;
+  const copyDisabled = Boolean(buttonsDisabled['copy-rows']||(allRowsSelect=='ALL' && serverCursor));
 
   const clearSelection = ()=>{
     eventBus.fireEvent(QUERY_TOOL_EVENTS.CLEAR_ROWS_SELECTED);
@@ -564,6 +566,8 @@ export function ResultSetToolbar({query, canEdit, canInsert, totalRowCount, pagi
             gap: '4px'
           }}>
           <PgButtonGroup size="small">
+            {onPin && <PgIconButton title={gettext('Pin result')} icon={<PushPinOutlinedIcon />}
+              disabled={pinDisabled} onClick={onPin} />}
             <PgIconButton title={gettext('Add row')} icon={<PlaylistAddRoundedIcon style={{height: 'unset'}}/>}
               shortcut={queryToolPref.btn_add_row} disabled={!canInsert} onClick={addRow} />
             <PgIconButton title={gettext('Copy')} icon={<FileCopyRoundedIcon />}
@@ -573,7 +577,7 @@ export function ResultSetToolbar({query, canEdit, canInsert, totalRowCount, pagi
             <PgIconButton title={gettext('Paste')} icon={<PasteIcon />}
               shortcut={queryToolPref.btn_paste_row} disabled={!canInsert} onClick={pasteRows} />
             <PgIconButton title={gettext('Paste options')} icon={<KeyboardArrowDownIcon />} splitButton
-              name="menu-pasteoptions" ref={pasetMenuRef} onClick={openMenu} />
+              name="menu-pasteoptions" disabled={pinned} ref={pasetMenuRef} onClick={openMenu} />
             <PgIconButton title={gettext('Delete')} icon={<DeleteRoundedIcon />}
               shortcut={queryToolPref.btn_delete_row} disabled={buttonsDisabled['delete-rows'] || !canEdit} onClick={deleteRows} />
           </PgButtonGroup>
@@ -584,21 +588,21 @@ export function ResultSetToolbar({query, canEdit, canInsert, totalRowCount, pagi
           <PgButtonGroup size="small">
             <PgIconButton title={gettext('Save results to file')} icon={<GetAppRoundedIcon />}
               onClick={()=>downloadResult(DEFAULT_RESULT_DOWNLOAD_FORMAT)} shortcut={queryToolPref.download_results}
-              disabled={buttonsDisabled['save-result']} />
+              disabled={pinned || buttonsDisabled['save-result']} />
             <PgIconButton title={gettext('Save results options')} icon={<KeyboardArrowDownIcon />} splitButton
               name="menu-downloadoptions" ref={downloadMenuRef} onClick={openMenu}
-              disabled={buttonsDisabled['save-result']} />
+              disabled={pinned || buttonsDisabled['save-result']} />
           </PgButtonGroup>
           <PgButtonGroup size="small">
             <PgIconButton title={gettext('Graph Visualiser')} icon={<TimelineRoundedIcon />}
-              onClick={showGraphVisualiser} disabled={buttonsDisabled['save-result']} />
+              onClick={showGraphVisualiser} disabled={pinned || buttonsDisabled['save-result']} />
           </PgButtonGroup>
           {query &&
           <>
             <PgButtonGroup size="small">
               <PgIconButton title={gettext('SQL query of data')} icon={<SQLQueryIcon />}
                 ref={dataOutputQueryBtnRef} aria-haspopup="dialog" aria-expanded={dataOutputQueryBtn}
-                onClick={()=>{setDataOutputQueryBtn(prev=>!prev);}} disabled={!query} id='sql-query'/>
+                onClick={()=>{setDataOutputQueryBtn(prev=>!prev);}} disabled={!query} id={pinned ? undefined : 'sql-query'}/>
             </PgButtonGroup>
             { dataOutputQueryBtn && <ShowDataOutputQueryPopup query={query} anchorRef={dataOutputQueryBtnRef}
               onClose={()=>setDataOutputQueryBtn(false)} />}
@@ -627,7 +631,7 @@ export function ResultSetToolbar({query, canEdit, canInsert, totalRowCount, pagi
         </Box>
         {totalRowCount > 0 &&
         <Box>
-          <PaginationInputs key={JSON.stringify(pagination)} pagination={pagination} totalRowCount={totalRowCount} clearSelection={clearSelection} serverCursor={queryToolCtx.server_cursor}/>
+          <PaginationInputs key={JSON.stringify(pagination)} pagination={pagination} totalRowCount={totalRowCount} clearSelection={clearSelection} serverCursor={serverCursor}/>
         </Box>}
       </StyledDiv>
       <PgMenu
@@ -662,6 +666,10 @@ export function ResultSetToolbar({query, canEdit, canInsert, totalRowCount, pagi
 }
 
 ResultSetToolbar.propTypes = {
+  onPin: PropTypes.func,
+  pinDisabled: PropTypes.bool,
+  disableShortcuts: PropTypes.bool,
+  pinned: PropTypes.bool,
   query: PropTypes.string,
   canEdit: PropTypes.bool,
   canInsert: PropTypes.bool,

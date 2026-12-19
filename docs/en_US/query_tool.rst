@@ -274,6 +274,14 @@ You can:
 * Edit the data in the result set of a SELECT query if it is updatable.
 * Move between pages of data result.
 
+Use *Pin result* in the *Data Output* toolbar to keep a read-only result in
+a separate tab. Each tab keeps its own page. You can browse and copy rows
+without running the query again. New queries use *Data Output*.
+
+You can pin up to five results per Query Tool, subject to available memory.
+Close a pinned tab to release it. Pins last only for the current Query Tool
+connection and are unavailable with a server-side cursor.
+
 .. _updatable-result-set:
 
 A result set is updatable if:

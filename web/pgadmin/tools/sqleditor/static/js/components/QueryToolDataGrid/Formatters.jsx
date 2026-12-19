@@ -109,7 +109,7 @@ export function BinaryFormatter({row, column, ...props}) {
       {value === BINARY_PLACEHOLDER ?
         <span className='Formatters-disabledCell'>[{value}]</span> :
         <>{getTextCellDisplayValue(value, maxColumnDataDisplayLength)}</>}&nbsp;&nbsp;
-      {downloadBinaryData &&
+      {downloadBinaryData && !column.pinned &&
         <PgIconButton size="xs" title={gettext('Download binary data')} icon={<GetAppRoundedIcon />}
           onClick={()=>eventBus.fireEvent(QUERY_TOOL_EVENTS.TRIGGER_SAVE_BINARY_DATA, absoluteRowPos, column.pos)}/>}
     </StyledNullAndDefaultFormatter>
