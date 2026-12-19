@@ -59,7 +59,7 @@ import { QUERY_TOOL_EVENTS } from '../../../pgadmin/tools/sqleditor/static/js/co
 import { getClipboardExtra } from '../../../pgadmin/static/js/clipboard';
 
 describe('ResultSetToolbar Copy with all rows selected', () => {
-  const renderToolbar = (serverCursor) => {
+  const renderToolbar = (serverCursor, props={}) => {
     const eventBus = {
       fireEvent: jest.fn(),
       registerListener: jest.fn(),
@@ -75,7 +75,7 @@ describe('ResultSetToolbar Copy with all rows selected', () => {
         <QueryToolContext.Provider value={queryToolCtx}>
           <QueryToolEventsContext.Provider value={eventBus}>
             <ResultSetToolbar query="SELECT 1" canEdit={false} canInsert={false}
-              totalRowCount={2500} allRowsSelect="ALL"
+              totalRowCount={2500} allRowsSelect="ALL" {...props}
               pagination={{ page_size: 1000, page_no: 1, page_count: 3, rows_from: 1, rows_to: 1000 }} />
           </QueryToolEventsContext.Provider>
         </QueryToolContext.Provider>
@@ -110,6 +110,13 @@ describe('ResultSetToolbar Copy with all rows selected', () => {
     expect(eventBus.fireEvent).toHaveBeenCalledWith(QUERY_TOOL_EVENTS.COPY_DATA, true, 'markdown');
   });
 
+  it('copies a pin independently of the current cursor and blocks live downloads', () => {
+    const { container } = renderToolbar(true, {pinned: true});
+    expect(copyButton(container)).not.toBeDisabled();
+    expect(container.querySelector('button[data-label="Save results to file"]')).toBeDisabled();
+    expect(container.querySelector('button[data-label="Pin result"]')).toBeNull();
+  });
+
   it('disables Copy with a server cursor, which cannot fetch earlier rows', () => {
     const { container } = renderToolbar(true);
     expect(copyButton(container)).toBeDisabled();
@@ -123,6 +130,16 @@ describe('ResultSetUtils.getWindowRows', () => {
     const rsu = new ResultSetUtils({ get: jest.fn().mockResolvedValue({ data: { data } }) }, {}, 1, true);
     return rsu.getWindowRows(1, 2500);
   };
+
+  it('requests the pinned window without changing the live URL', async () => {
+    const api = { get: jest.fn().mockResolvedValue({ data: { data: { status: 'Success' } } }) };
+    const rsu = new ResultSetUtils(api, {}, 1, true);
+    await rsu.getWindowRows(1, 2500, 'abc');
+    await rsu.getWindowRows(1, 2500);
+    expect(api.get.mock.calls).toEqual([
+      ['/mock/sqleditor.fetch_window?pin=abc'], ['/mock/sqleditor.fetch_window'],
+    ]);
+  });
 
   it('returns the response for a successful fetch', async () => {
     const res = await getWindowRows({ status: 'Success', result: [[1]] });

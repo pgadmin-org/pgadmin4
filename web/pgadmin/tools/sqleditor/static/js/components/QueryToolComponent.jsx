@@ -535,7 +535,11 @@ export default function QueryToolComponent({params, pgWindow, pgAdmin, selectedN
     eventBus.current.registerListener(QUERY_TOOL_EVENTS.REINIT_QT_CONNECTION, initializeQueryTool);
 
     eventBus.current.registerListener(QUERY_TOOL_EVENTS.FOCUS_PANEL, (qtPanelId)=>{
-      docker.current?.focus(qtPanelId);
+      // A user may have switched to a pin while the query was running.
+      const active = docker.current?.find?.(PANELS.DATA_OUTPUT)?.parent?.activeId;
+      if(!active?.startsWith('pinned-') || ![PANELS.DATA_OUTPUT, PANELS.MESSAGES].includes(qtPanelId)) {
+        docker.current?.focus(qtPanelId);
+      }
     });
 
     eventBus.current.registerListener(QUERY_TOOL_EVENTS.SET_CONNECTION_STATUS, (status)=>{
