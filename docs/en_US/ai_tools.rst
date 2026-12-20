@@ -124,10 +124,11 @@ Security Model
 **************
 
 Anything the AI features do in your database is done as the database user and
-role set in the server's *Username* and *Role* fields (see
-:ref:`server_dialog`), and is limited by that user's privileges, which
-PostgreSQL enforces. Those privileges are the security boundary. This is so
-even when the Query Tool you use the *AI Assistant* from was opened as a
+role saved in the server's connection properties (see :ref:`server_dialog`):
+the *Username* field, or a ``user`` entry on the *Parameters* tab, which takes
+precedence over it, and the *Role* field. It is limited by that user's
+privileges, which PostgreSQL enforces, and those privileges are the security
+boundary. This is so even when the Query Tool you use the *AI Assistant* from was opened as a
 different user or role, which may have fewer privileges than the AI Assistant's
 own queries.
 
@@ -145,7 +146,7 @@ to influence the queries it runs (a technique known as prompt injection).
 
 You should therefore:
 
- * Use the AI features only with servers whose *Username* and *Role* have just
+ * Use the AI features only with servers whose saved user and role have just
    the privileges needed, and never as a superuser or a member of the
    ``pg_execute_server_program``, ``pg_read_server_files`` or
    ``pg_write_server_files`` roles.
