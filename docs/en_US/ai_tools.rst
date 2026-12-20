@@ -123,9 +123,13 @@ enabled by default.
 Security Model
 **************
 
-Anything the AI features do in your database is done as the database user that
-pgAdmin is connected as, and is limited by that user's privileges, which
-PostgreSQL enforces. Those privileges are the security boundary.
+Anything the AI features do in your database is done as the database user and
+role set in the server's *Username* and *Role* fields (see
+:ref:`server_dialog`), and is limited by that user's privileges, which
+PostgreSQL enforces. Those privileges are the security boundary. This is so
+even when the Query Tool you use the *AI Assistant* from was opened as a
+different user or role, which may have fewer privileges than the AI Assistant's
+own queries.
 
 The *AI Assistant* in the Query Tool runs the queries the LLM chooses, without
 asking you first, so that it can answer questions about your data. pgAdmin runs
@@ -141,8 +145,8 @@ to influence the queries it runs (a technique known as prompt injection).
 
 You should therefore:
 
- * Use the AI features through a connection whose database user has only the
-   privileges needed, and never as a superuser or a member of the
+ * Use the AI features only with servers whose *Username* and *Role* have just
+   the privileges needed, and never as a superuser or a member of the
    ``pg_execute_server_program``, ``pg_read_server_files`` or
    ``pg_write_server_files`` roles.
 
