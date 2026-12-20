@@ -128,9 +128,9 @@ role saved in the server's connection properties (see :ref:`server_dialog`):
 the *Username* field, or a ``user`` entry on the *Parameters* tab, which takes
 precedence over it, and the *Role* field. It is limited by that user's
 privileges, which PostgreSQL enforces, and those privileges are the security
-boundary. This is so even when the Query Tool you use the *AI Assistant* from was opened as a
-different user or role, which may have fewer privileges than the AI Assistant's
-own queries.
+boundary. This is so even when the Query Tool you use the *AI Assistant* from
+was opened as a different user or role, which may have fewer privileges than
+the AI Assistant's own queries.
 
 The *AI Assistant* in the Query Tool runs the queries the LLM chooses, without
 asking you first, so that it can answer questions about your data. pgAdmin runs
