@@ -152,15 +152,16 @@ disabled.
     :alt: Type dialog range section
     :align: center
 
-* Use the drop-down listbox next to *Sub-type* to select an associated b-tree
-  operator class (to determine the ordering of values for the range type).
-* Use the drop-down listbox next to *Sub-type operator class* to use a
-  non-default operator class.
+* Use the drop-down listbox next to *Subtype* to select the element data type
+  for the range.
+* Use the drop-down listbox next to *Subtype operator class* to select an
+  associated b-tree operator class (to determine the ordering of values for the
+  range type).
 * Use the drop-down listbox next to *Collation* to use a non-default collation
   in the range's ordering if the sub-type is collatable.
 * Use the drop-down listbox next to *Canonical function* to convert range
   values to a canonical form.
-* Use the drop-down listbox next to *Sub-type diff function* to select a
+* Use the drop-down listbox next to *Subtype diff function* to select a
   user-defined subtype_diff function.
 * Specify the optional *Multirange type name* parameter to specify the
   name of the corresponding multirange type. If not specified, this name is
@@ -226,8 +227,9 @@ in the *Type* dialog:
     :alt: Type dialog sql tab
     :align: center
 
-The example shown demonstrates creating a data type named *work_order*. The data
-type is an enumerated type with three labels: new, open and closed.
+The example shown demonstrates creating a base data type named *work_order*
+with *INPUT* set to *pg_catalog.diagonal* and *OUTPUT* set to
+*pg_catalog.date_ge*.
 
 * Click the *Info* button (i) to access online help.
 * Click the *Save* button to save work.
