@@ -1159,7 +1159,7 @@ export default function QueryToolComponent({params, pgWindow, pgAdmin, selectedN
     obtainingConn: qtState.obtaining_conn,
     connectionStatus: qtState.connection_status,
     serverVersion: qtState.serverVersion,
-  }), [qtState]);
+  }), [qtState.connected, qtState.obtaining_conn, qtState.connection_status, qtState.serverVersion]);
 
   /* Push only those things in context which do not change frequently */
   return (
