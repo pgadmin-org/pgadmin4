@@ -69,6 +69,21 @@ export default class CustomEditorView extends EditorView {
     return this.state.sliceDoc();
   }
 
+  /* Is pos inside a closed (...)?  A blank line there (in a subquery,
+   * function arguments or an IN list) cannot end a statement.  An
+   * unclosed ( is ignored: error recovery runs it to the end of the
+   * document, which would swallow every query after a typo.
+   */
+  _insideClosedParens(pos, tree) {
+    for (let node = tree.resolve(pos); node; node = node.parent) {
+      if (node.type.name === 'Parens' && node.from < pos && node.to > pos &&
+        node.lastChild?.type.name === ')') {
+        return true;
+      }
+    }
+    return false;
+  }
+
   /* Check whether a blank-line boundary cut through a SQL statement.
    *
    * Uses two checks:
@@ -155,7 +170,8 @@ export default class CustomEditorView extends EditorView {
       // If empty line then start with prev line
       // If empty line in between then that's it
       if(currLine.text.trim() == '') {
-        if(origLine.number != currLine.number && stopAtBlankLine) {
+        if(origLine.number != currLine.number && stopAtBlankLine &&
+          !this._insideClosedParens(currLine.from, tree)) {
           startPos = currLine.to + 1;
           break;
         }
@@ -214,7 +230,8 @@ export default class CustomEditorView extends EditorView {
       const currLine = this.state.doc.lineAt(endPos);
 
       // If empty line in between then that's it
-      if(currLine.text.trim() == '' && stopAtBlankLine) {
+      if(currLine.text.trim() == '' && stopAtBlankLine &&
+        !this._insideClosedParens(currLine.from, tree)) {
         break;
       }
 
