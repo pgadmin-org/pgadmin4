@@ -28,6 +28,7 @@ import moment from 'moment';
 import ConfirmSaveContent from '../../../../../../static/js/Dialogs/ConfirmSaveContent';
 import EmptyPanelMessage from '../../../../../../static/js/components/EmptyPanelMessage';
 import { GraphVisualiser } from './GraphVisualiser';
+import { RecordView } from './RecordView';
 import { usePgAdmin } from '../../../../../../static/js/PgAdminProvider';
 import pgAdmin from 'sources/pgadmin';
 import { connectServer, connectServerModal } from '../connectServer';
@@ -579,6 +580,33 @@ export class ResultSetUtils {
     );
   }
 
+  // Returns the table column comments of the result set columns, keyed by
+  // column key. Computed columns have no table OID and get no comment.
+  async getColumnComments(columns) {
+    const tableOids = _.uniq(_.compact(columns.map((c)=>c.table_oid)));
+    // No prototype, as a column can have any name, even __proto__.
+    const comments = Object.create(null);
+    if(tableOids.length == 0) {
+      return comments;
+    }
+    const res = await this.api.post(
+      url_for('sqleditor.column_comments', {
+        'trans_id': this.transId,
+      }), JSON.stringify({table_oids: tableOids})
+    );
+    const byTableColumn = {};
+    res.data.data.forEach((r)=>{
+      byTableColumn[`${r.table_oid}:${r.table_column}`] = r.description;
+    });
+    columns.forEach((c)=>{
+      const comment = byTableColumn[`${c.table_oid}:${c.table_column}`];
+      if(comment) {
+        comments[c.key] = comment;
+      }
+    });
+    return comments;
+  }
+
   getFinalColumn(c, isEditable, isPK, pgTypesOidMap) {
     let columnTypeInternal = pgTypesOidMap[c.type_code] || 'unknown';
     let columnType = (isPK ? '[PK] ' : '') + columnTypeInternal;
@@ -671,7 +699,9 @@ export class ResultSetUtils {
       'has_default_val': c.has_default_val,
       'is_array': arrayBracketIdx > -1 && arrayBracketIdx + 2 == columnTypeInternal.length,
       'seqtypid': c.seqtypid,
-      'isPK': isPK
+      'isPK': isPK,
+      'table_oid': c.table_oid,
+      'table_column': c.table_column,
     };
   }
 
@@ -929,6 +959,12 @@ export function ResultSet() {
     fireRowsColsCellChanged();
   };
   const [rowsResetKey, setRowsResetKey] = useState(0);
+  const [recordView, setRecordView] = useState(false);
+  const [recordIdx, setRecordIdx] = useState(0);
+  const [showColumnComments, setShowColumnComments] = useState(true);
+  // null until fetched for the current columns.
+  const [columnComments, setColumnComments] = useState(null);
+  const [columnCommentsFailed, setColumnCommentsFailed] = useState(false);
   const lastScrollRef = useRef(null);
   const isResettingScroll = useRef(true);
   const pgAdmin = usePgAdmin();
@@ -1764,6 +1800,73 @@ export function ResultSet() {
   }, [columns]);
 
   const rowKeyGetter = React.useCallback((row)=>row[rsu.current.clientPK]);
+
+  // Rows can go away, eg. on deleting a newly added row.
+  const recordRowIdx = Math.max(Math.min(recordIdx, rows.length - 1), 0);
+  const recordKey = recordView && rows[recordRowIdx] ? rowKeyGetter(rows[recordRowIdx]) : null;
+
+  const toggleRecordView = ()=>{
+    if(!recordView) {
+      // Start from the first selected row or the row of the selected cell. The
+      // rows go first, as in Copy, because the view itself selects them.
+      let idx = -1;
+      if(selectedRows.size > 0) {
+        idx = rows.findIndex((r)=>selectedRows.has(rowKeyGetter(r)));
+      } else if(selectedCell.current?.[0]) {
+        const cellRowKey = rowKeyGetter(selectedCell.current[0]);
+        idx = rows.findIndex((r)=>rowKeyGetter(r)==cellRowKey);
+      }
+      setRecordIdx(Math.max(idx, 0));
+    }
+    setRecordView((prev)=>!prev);
+  };
+
+  useEffect(()=>{
+    // Copy and Delete work on the grid selection, so keep exactly the viewed
+    // row selected, also after a save or a page change has cleared it.
+    if(_.isNull(recordKey)) {
+      return;
+    }
+    // Must not be left at ALL, or Delete would delete the whole result set.
+    setAllRowsSelect('NONE');
+    if(selectedColumns.size > 0) {
+      setSelectedColumns(new Set());
+    }
+    if(selectedRows.size != 1 || !selectedRows.has(recordKey)) {
+      setSelectedRows(new Set([recordKey]));
+    }
+  }, [recordKey, selectedRows, selectedColumns]);
+
+  useEffect(()=>{
+    // A new result set or page is loaded.
+    setRecordIdx(0);
+  }, [rowsResetKey, queryData?.pagination?.rows_from]);
+
+  useEffect(()=>{
+    setColumnComments(null);
+  }, [columns]);
+
+  useEffect(()=>{
+    if(!recordView || !showColumnComments || columnComments) {
+      return;
+    }
+    let cancelled = false;
+    setColumnCommentsFailed(false);
+    rsu.current.getColumnComments(columns)
+      .then((comments)=>{
+        !cancelled && setColumnComments(comments);
+      })
+      .catch((err)=>{
+        console.error(err);
+        // Not stored as fetched, so that opening the view or showing the
+        // comments again retries.
+        !cancelled && setColumnCommentsFailed(true);
+      });
+    return ()=>{
+      cancelled = true;
+    };
+  }, [recordView, showColumnComments, columnComments, columns]);
+
   return (
     <StyledBox ref={containerRef} tabIndex="0">
       <Loader message={loaderText} />
@@ -1772,13 +1875,33 @@ export function ResultSet() {
       }
       {queryData && <>
         <ResultSetToolbar containerRef={containerRef} query={dataOutputQuery}
-          canEdit={queryData.can_edit} canInsert={queryData.can_insert} totalRowCount={queryData?.rows_affected}
+          canEdit={queryData.can_edit} canInsert={queryData.can_insert && !recordView} totalRowCount={queryData?.rows_affected}
           pagination={queryData?.pagination ?? {}} allRowsSelect={allRowsSelect}
+          recordView={recordView} onRecordViewToggle={toggleRecordView}
         />
+        {recordView &&
+        <Box sx={{flexGrow: '1', minHeight: '0'}}>
+          <RecordView
+            rows={rows}
+            columns={columns}
+            rowIdx={recordRowIdx}
+            onRowIdxChange={setRecordIdx}
+            startRowNum={queryData?.pagination?.rows_from}
+            dataChangeStore={dataChangeStore}
+            rowKeyGetter={rowKeyGetter}
+            columnComments={columnComments}
+            columnCommentsFailed={columnCommentsFailed}
+            showComments={showColumnComments}
+            onShowCommentsChange={setShowColumnComments}
+            fontScale={queryToolCtx.preferences?.sqleditor?.results_grid_font_size}
+          />
+        </Box>}
+        {/* Hidden rather than unmounted, so that the grid keeps its state. */}
         <Box
           sx={{
             flexGrow: '1',
-            minHeight: '0'
+            minHeight: '0',
+            display: recordView ? 'none' : 'block'
           }}>
           <QueryToolDataGrid
             columns={columns}

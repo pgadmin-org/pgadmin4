@@ -169,6 +169,7 @@ class SqlEditorModule(PgAdminModule):
             'sqleditor.poll',
             'sqleditor.fetch_window',
             'sqleditor.fetch_all_from_start',
+            'sqleditor.column_comments',
             'sqleditor.save',
             'sqleditor.inclusive_filter',
             'sqleditor.exclusive_filter',
@@ -2580,6 +2581,76 @@ def download_binary_data(trans_id):
         download_name='binary_data',
         mimetype='application/octet-stream'
     )
+
+
+@blueprint.route(
+    '/column_comments/<int:trans_id>',
+    methods=["POST"], endpoint='column_comments'
+)
+@permissions_required(AllPermissionTypes.tools_query_tool)
+@pga_login_required
+def column_comments(trans_id):
+    """
+    This method returns the comments of the table columns of the result set.
+    The client sends the table OIDs of the result set columns and gets the
+    comments along with the table OID and column number, so that it can map
+    them back to the result set columns.
+    """
+    (status, error_msg, conn, trans_obj,
+     session_obj) = check_transaction_status(trans_id)
+
+    if isinstance(error_msg, Response):
+        return error_msg
+    if error_msg == ERROR_MSG_TRANS_ID_NOT_FOUND:
+        return make_json_response(
+            success=0,
+            errormsg=error_msg,
+            info='DATAGRID_TRANSACTION_REQUIRED',
+            status=404
+        )
+
+    if not status or conn is None or trans_obj is None:
+        return internal_server_error(
+            errormsg=TRANSACTION_STATUS_CHECK_FAILED
+        )
+
+    data = request.get_json(silent=True)
+    table_oids = data.get('table_oids') if isinstance(data, dict) else None
+    if not isinstance(table_oids, list) or \
+            not all(type(oid) is int and 0 < oid < 2 ** 32
+                    for oid in table_oids):
+        return bad_request(errormsg=gettext('Invalid table OIDs.'))
+
+    if not table_oids:
+        return make_json_response(data=[])
+
+    # Don't use the connection of the user's queries, as a failure here would
+    # abort a transaction they have open on it.
+    if getattr(trans_obj, 'conn_id_ac', None):
+        _, error_msg, conn, _, _ = \
+            check_transaction_status(trans_id, auto_comp=True)
+        if isinstance(error_msg, Response):
+            return error_msg
+    else:
+        # View/Edit Data has no second connection of its own.
+        conn = get_driver(PG_DEFAULT_DRIVER).connection_manager(
+            trans_obj.sid).connection(did=trans_obj.did)
+    if not conn.connected():
+        status, msg = connect_as_transaction_user(conn, trans_obj)
+        if not status:
+            return internal_server_error(errormsg=msg)
+
+    status, res = conn.execute_dict(
+        "SELECT objoid AS table_oid, objsubid AS table_column, description "
+        "FROM pg_catalog.pg_description "
+        "WHERE classoid = 'pg_catalog.pg_class'::pg_catalog.regclass "
+        "AND objsubid > 0 AND objoid = ANY(%s::pg_catalog.oid[]);",
+        [table_oids]
+    )
+    if not status:
+        return internal_server_error(errormsg=res)
+
+    return make_json_response(data=res['rows'])
 
 
 @blueprint.route(
