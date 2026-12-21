@@ -18,7 +18,7 @@ from authlib.integrations.flask_client import OAuth
 from authlib.integrations.flask_client.apps import FlaskOAuth2App
 from authlib.integrations.requests_client import OAuth2Session
 from flask import current_app, url_for, session, request, \
-    redirect, Flask, flash, Response
+    redirect, Flask, flash, Response, g
 from markupsafe import escape
 from flask_babel import gettext
 from flask_security import login_user, current_user
@@ -95,8 +95,10 @@ def auto_login_redirect():
             'OAuth2 auto-login to provider "%s" failed: %s', provider, e)
         return None
 
-    # The /authorize callback reads the provider from the session.
+    # The /authorize callback reads the provider from the session, and
+    # the language of a button login only if one started this callback.
     session['oauth2_current_client'] = provider
+    session.pop('oauth2_login_language', None)
     return response
 
 
@@ -179,6 +181,7 @@ def init_app(app):
         # Consumed here, so a callback that fails before login() returns
         # leaves no provider context for another outstanding callback.
         oauth2_client = session.pop('oauth2_current_client', None)
+        login_language = session.pop('oauth2_login_language', None)
         if not oauth2_client:
             current_app.logger.warning(
                 "OAuth2 callback received without provider context; "
@@ -201,6 +204,9 @@ def init_app(app):
         # user who is signed in, and must not switch to another user.
         renew_user = session.pop('oauth2_renew_user', None)
         pass_enc_key = session.get('pass_enc_key')
+        if renew_user is None:
+            # For register_language(): this callback has no login form.
+            g.oauth2_login_language = login_language
 
         try:
             status, msg = auth_obj.login()

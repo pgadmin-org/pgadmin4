@@ -218,9 +218,9 @@ class GetLocaleDefaultTestCase(BaseTestGenerator):
 
 
 class RegisterLanguageTestCase(BaseTestGenerator):
-    """A sign-in that doesn't post the login form's language (OAuth2,
-    Kerberos) keeps the language the login page was shown in, unless the
-    user already saved one (issue #5692).
+    """A sign-in that doesn't post the login form's language (Kerberos,
+    OAuth2 auto-login) keeps the language the login page was shown in,
+    unless the user already saved one (issue #5692).
     """
 
     def setUp(self):
@@ -233,10 +233,12 @@ class RegisterLanguageTestCase(BaseTestGenerator):
         config.SERVER_MODE = self._orig_server_mode
         config.DEFAULT_LANGUAGE = self._orig_default
 
-    def _sign_in(self, stored, **kwargs):
+    def _sign_in(self, stored, oauth2_language=None, stale_language=None,
+                 **kwargs):
         # Call this hook alone: the other user_logged_in receivers need a
         # real user and write to the configuration database.
         from unittest.mock import MagicMock, patch
+        from flask import g, session
         from flask_login import user_logged_in
         from pgadmin import Preferences
         hook = next(r for r in user_logged_in.receivers_for(self.app)
@@ -245,6 +247,10 @@ class RegisterLanguageTestCase(BaseTestGenerator):
         with patch.object(Preferences, 'raw_value', return_value=stored), \
                 patch.object(Preferences, 'module', return_value=module), \
                 self.app.test_request_context('/', **kwargs):
+            if oauth2_language:
+                g.oauth2_login_language = oauth2_language
+            if stale_language:
+                session['oauth2_login_language'] = stale_language
             hook(self.app, user=MagicMock(id=1))
         return module.preference.return_value.set
 
@@ -259,6 +265,21 @@ class RegisterLanguageTestCase(BaseTestGenerator):
         # the browser's French, so French is what gets kept.
         self._sign_in(None, method='POST', data={'language': 'xx'},
                       headers=french).assert_called_once_with('fr')
+
+        # The OAuth2 callback hands over the language posted with the
+        # button; it is saved like a form login's.
+        self._sign_in('it', oauth2_language='ja',
+                      headers=french).assert_called_once_with('ja')
+        self._sign_in(None, oauth2_language='xx',
+                      headers=french).assert_called_once_with('fr')
+        # A bad form value posted to the callback does not hide it.
+        self._sign_in('it', oauth2_language='ja', method='POST',
+                      data={'language': 'xx'},
+                      headers=french).assert_called_once_with('ja')
+        # An abandoned OAuth2 attempt's choice is not used by another
+        # sign-in without the form, such as Kerberos.
+        self._sign_in('it', stale_language='ja',
+                      headers=french).assert_not_called()
 
         # Desktop mode has no login page, so there is no shown language to
         # keep; saving one would pin the preference to DEFAULT_LANGUAGE.

@@ -746,11 +746,13 @@ def create_app(app_name=None):
     @user_logged_in.connect_via(app)
     def register_language(sender, user):
         # Save the language picked on the login page as the user's
-        # preference. Sign-ins without the login form (OAuth2, Kerberos)
-        # keep the language the page was shown in, unless one is saved.
-        # Desktop mode has no login page.
+        # preference; the OAuth2 callback passes it on in g. Other
+        # sign-ins without the form (Kerberos) keep the language the page
+        # was shown in, unless one is saved. Desktop mode has no login
+        # page.
         language = language_to_store(
-            _known_language(request.form.get('language')),
+            _known_language(request.form.get('language')) or
+            _known_language(g.get('oauth2_login_language')),
             Preferences.raw_value(
                 'misc', 'user_language', 'user_interface', user.id),
             str(babel_get_locale()) if config.SERVER_MODE else None)
