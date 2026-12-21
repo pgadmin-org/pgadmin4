@@ -622,7 +622,10 @@ class SequenceView(PGChildNodeView, SchemaDiffObjectCompare):
                             "Could not find the required parameter ({})."
                         ).format(arg)
                     )
-        sql, _name = self.get_SQL(gid, sid, did, data, scid, seid)
+        result = self.get_SQL(gid, sid, did, data, scid, seid)
+        if not isinstance(result, tuple):
+            return result
+        sql, _name = result
         # Most probably this is due to error
         if not isinstance(sql, str):
             return sql
