@@ -12,11 +12,11 @@
 import secrets
 from unittest.mock import patch
 
+import config
 from pgadmin.browser.server_groups.servers.databases.tests import utils as \
     database_utils
 from pgadmin.tools.sqleditor.tests.execute_query_test_utils import \
     execute_query
-from pgadmin.tools.sqleditor.utils import pinned_results
 from pgadmin.utils.route import BaseTestGenerator
 from regression.python_test_utils import test_utils
 
@@ -59,24 +59,32 @@ class TestPinnedResults(BaseTestGenerator):
             return self.tester.get('/sqleditor/fetch_window/{}/{}/{}'.format(
                 trans, first, last), query_string={'pin': result['result_id']})
 
+        def assert_refused(result, message):
+            response = self.tester.post(pin_url(result))
+            self.assertEqual(response.status_code, 400)
+            self.assertEqual(response.get_json()['errormsg'], message)
+
+        too_large = 'Not enough memory to pin this result.'
         first = execute("SELECT i, NULL, 'é' FROM generate_series(1,4001) i")
-        with patch.object(pinned_results, 'MAX_RESULT_BYTES', 1024):
-            self.assertEqual(self.tester.post(pin_url(first)).status_code, 400)
+        with patch.object(config, 'MAX_PINNED_RESULT_BYTES', 1024):
+            assert_refused(first, too_large)
         self.assertEqual(self.tester.post(pin_url(first)).status_code, 200)
         self.assertEqual(self.tester.post(pin_url(first)).status_code, 200)
         second = execute("SELECT 'other'")
-        self.assertEqual(self.tester.post(pin_url(first)).status_code, 400)
-        for limit in ('MAX_PINS', 'MAX_USER_BYTES', 'MAX_WORKER_BYTES'):
-            with self.subTest(limit=limit), patch.object(
-                    pinned_results, limit, 1):
-                self.assertEqual(
-                    self.tester.post(pin_url(second)).status_code, 400)
+        assert_refused(first, 'This result cannot be pinned.')
+        for limit in ('MAX_PINNED_BYTES_PER_USER',
+                      'MAX_PINNED_BYTES_PER_WORKER'):
+            with self.subTest(limit=limit), patch.object(config, limit, 1):
+                assert_refused(second, too_large)
         with patch('pgadmin.tools.sqleditor._pin_owner',
                    return_value=(0, 'another-session', trans)):
             self.assertEqual(fetch(first, 1, 1).status_code, 400)
             self.tester.delete(pin_url(first))
         self.assertEqual(self.tester.post(pin_url(second)).status_code, 200)
-        execute("SELECT 42")
+        live_result = execute("SELECT 42")
+        with patch.object(config, 'MAX_PINNED_RESULTS', 2):
+            assert_refused(live_result, 'Close a pinned result first. '
+                           'You can pin up to 2 results.')
         last = fetch(first, 4001, 6000).get_json()['data']
         self.assertEqual(last['result'], [[4001, None, 'é']])
         self.assertEqual(last['pagination']['page_no'], 3)
@@ -94,6 +102,30 @@ class TestPinnedResults(BaseTestGenerator):
         empty = execute('SELECT 1 WHERE FALSE')
         self.assertEqual(self.tester.post(pin_url(empty)).status_code, 200)
         self.assertEqual(fetch(empty, 1, 1).get_json()['data']['result'], [])
+
+        for sql, expected in (("SET application_name = 'x'; SELECT 1", 1),
+                              ('SELECT 1; SELECT 2', 2)):
+            with self.subTest(sql=sql):
+                result = execute(sql)
+                self.assertIsNotNone(result['result_id'])
+                response = self.tester.post(pin_url(result))
+                self.assertEqual(response.status_code, 200)
+                page = fetch(result, 1, 1).get_json()['data']
+                self.assertEqual(page['result'], [[expected]])
+                self.tester.delete(pin_url(result))
+
+        with patch.object(config, 'MAX_PINNED_RESULTS', 0):
+            assert_refused(result, 'Pinning query results is disabled.')
+            self.assertIsNone(execute('SELECT 1')['result_id'])
+
+        # Even a client knowing the execution ID cannot pin a final INSERT.
+        with patch('pgadmin.utils.driver.psycopg3.connection.secrets') as ids:
+            ids.token_hex.return_value = 'a' * 32
+            dml = execute('CREATE TEMP TABLE t(i int); '
+                          'INSERT INTO t VALUES(1)')
+            self.assertIsNone(dml['result_id'])
+            assert_refused({'result_id': ids.token_hex.return_value},
+                           'Could not pin this result.')
 
     def drop_database(self, name):
         """Remove the temporary database after closing its Query Tool."""

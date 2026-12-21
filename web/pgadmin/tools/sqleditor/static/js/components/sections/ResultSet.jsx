@@ -978,6 +978,9 @@ export function ResultSet({pin} = {}) {
     setSelectedColumns(new Set());
   };
 
+  // The connection may already be gone. Keep the original error, if any.
+  const discardPin = (url)=>api.delete(url).catch(()=>{});
+
   // The dock caches each tab. A private event bus keeps paging, selection
   // and copy events local to that grid while live SQL continues to run.
   const pinResult = async ()=>{
@@ -995,10 +998,12 @@ export function ResultSet({pin} = {}) {
     try {
       await api.post(url);
       if(owner !== pins.current || execution !== rsu.current.executionCount) {
-        await api.delete(url);
+        await discardPin(url);
         return;
       }
+      const entry = {url, count: queryData.rows_affected};
       const snapshot = {
+        onFocus: ()=>setActivePin(entry),
         query: dataOutputQuery, rows,
         columns: columns.map(col=>({...col, can_edit: false, pinned: true})),
         data: {
@@ -1007,7 +1012,6 @@ export function ResultSet({pin} = {}) {
           can_edit: false, can_insert: false,
         },
       };
-      const entry = {url, count: queryData.rows_affected};
       owner.set(id, entry);
       layoutDocker.openTab({
         id, title: gettext('Pinned result %s', ++pinNumber.current), closable: true,
@@ -1017,6 +1021,11 @@ export function ResultSet({pin} = {}) {
       }, PANELS.DATA_OUTPUT, 'after-tab');
       setActivePin(entry);
     } catch(error) {
+      // A lost response can leave a snapshot without a tab.
+      owner.delete(id);
+      if(!error.response || error.response.status >= 500) {
+        discardPin(url);
+      }
       pgAdmin.Browser.notifier.errorText(parseApiError(error));
     } finally {
       setPinning(false);
@@ -1026,14 +1035,16 @@ export function ResultSet({pin} = {}) {
   useEffect(()=>{
     if(pin || !layoutDocker?.eventBus) return;
     const owner = pins.current;
-    const activate = layoutDocker.eventBus.registerListener(LAYOUT_EVENTS.ACTIVE, ()=>{
-      const id = layoutDocker.find(PANELS.DATA_OUTPUT)?.parent?.activeId;
-      setActivePin(owner.get(id) ?? null);
+    const activate = layoutDocker.eventBus.registerListener(LAYOUT_EVENTS.ACTIVE, (id)=>{
+      if(id === PANELS.DATA_OUTPUT || owner.has(id)) {
+        setActivePin(owner.get(id) ?? null);
+      }
     });
     const remove = layoutDocker.eventBus.registerListener(LAYOUT_EVENTS.REMOVE, (id)=>{
       const entry = owner.get(id);
       if(entry) {
         owner.delete(id);
+        setActivePin(current=>current === entry ? null : current);
         api.delete(entry.url).catch(error=>pgAdmin.Browser.notifier.errorText(parseApiError(error)));
       }
     });
@@ -1042,7 +1053,10 @@ export function ResultSet({pin} = {}) {
       remove();
       setActivePin(null);
       pins.current = new Map();
-      owner.forEach((_, id)=>layoutDocker.close(id));
+      owner.forEach(({url}, id)=>{
+        discardPin(url);
+        layoutDocker.close(id);
+      });
     };
   }, [queryToolCtx.params.trans_id, connected, layoutDocker]);
 
@@ -1868,7 +1882,8 @@ export function ResultSet({pin} = {}) {
 
   const rowKeyGetter = React.useCallback((row)=>row[rsu.current.clientPK]);
   return (
-    <StyledBox ref={containerRef} tabIndex="0">
+    // Moving between two visible grids in a split layout need not change tabs.
+    <StyledBox ref={containerRef} tabIndex="0" onFocusCapture={pin ? pin.onFocus : ()=>setActivePin(null)}>
       <Loader message={loaderText} />
       {!queryData && !loaderText &&
         <EmptyPanelMessage text={gettext('No data output. Execute a query to get output.')}/>
@@ -1918,6 +1933,7 @@ export function ResultSet({pin} = {}) {
 
 ResultSet.propTypes = {
   pin: PropTypes.shape({
+    onFocus: PropTypes.func,
     query: PropTypes.string, data: PropTypes.object,
     rows: PropTypes.array, columns: PropTypes.array,
   }),

@@ -15,13 +15,10 @@ import threading
 import weakref
 
 from flask_babel import gettext
+
+import config
 from pgadmin.utils.ajax import DataTypeJSONEncoder
 
-
-MAX_PINS = 5
-MAX_RESULT_BYTES = 16 * 1024 * 1024
-MAX_USER_BYTES = 64 * 1024 * 1024
-MAX_WORKER_BYTES = 256 * 1024 * 1024
 
 # The driver releases the physical connection on disconnect, logout and
 # idle-session cleanup. Do not retain it, its cursors or the Flask session.
@@ -35,18 +32,22 @@ class PinError(Exception):
 
 def _check_budget(owner, pins):
     """Include in-flight snapshots in both worker-local byte limits."""
-    if len(pins) >= MAX_PINS:
+    if config.MAX_PINNED_RESULTS <= 0:
+        raise PinError(gettext('Pinning query results is disabled.'))
+    if len(pins) >= config.MAX_PINNED_RESULTS:
         raise PinError(gettext(
-            'Close a pinned result first. You can pin up to %s results.',
-            MAX_PINS))
+            'Close a pinned result first. '
+            'You can pin up to %(limit)s results.',
+            limit=config.MAX_PINNED_RESULTS))
     worker = user = 0
     for group in _results.values():
         for key, (size, _) in group.items():
             worker += size
             if key[0] == owner[0]:
                 user += size
-    return min(MAX_RESULT_BYTES, MAX_USER_BYTES - user,
-               MAX_WORKER_BYTES - worker)
+    return min(config.MAX_PINNED_RESULT_BYTES,
+               config.MAX_PINNED_BYTES_PER_USER - user,
+               config.MAX_PINNED_BYTES_PER_WORKER - worker)
 
 
 def _capture(rows, count, limit):

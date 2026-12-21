@@ -1597,7 +1597,8 @@ WHERE db.datname = current_database()""")
             raise ValueError(self.CURSOR_NOT_FOUND)
         with _connection_lock(cur.connection):
             if (cur is not self.__async_cursor or cur.closed or
-                    self.result_id != result_id or cur.rownumber is None):
+                    self.result_id != result_id or cur.description is None or
+                    cur.rownumber is None):
                 raise ValueError(self.CURSOR_NOT_FOUND)
             pos = cur.rownumber
             count = cur.get_rowcount()
@@ -1673,7 +1674,8 @@ WHERE db.datname = current_database()""")
             self.__notifies = []
             self.execution_aborted = False
             cur.execute(query, params)
-            if not server_cursor and cur.description is not None:
+            # poll() advances to the last result before checking its columns.
+            if not server_cursor:
                 cur.result_id = secrets.token_hex(16)
         except psycopg.Error as pe:
             errmsg = self._formatted_exception_msg(pe, formatted_exception_msg)

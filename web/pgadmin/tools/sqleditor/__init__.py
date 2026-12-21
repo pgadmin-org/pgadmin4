@@ -1469,7 +1469,8 @@ def poll(trans_id):
             'data_obj': data_obj,
             'pagination': pagination,
             'result_id': (conn.result_id if status == 'Success' and
-                          columns_info and not trans_obj.server_cursor and
+                          config.MAX_PINNED_RESULTS > 0 and columns_info and
+                          not trans_obj.server_cursor and
                           isinstance(trans_obj, QueryToolCommand) else None),
             'server_cursor': trans_obj.server_cursor,
         }

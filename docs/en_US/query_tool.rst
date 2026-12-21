@@ -278,7 +278,8 @@ Use *Pin result* in the *Data Output* toolbar to keep a read-only result in
 a separate tab. Each tab keeps its own page. You can browse and copy rows
 without running the query again. New queries use *Data Output*.
 
-You can pin up to five results per Query Tool, subject to available memory.
+By default, you can pin up to five results per Query Tool, subject to memory
+limits. Your administrator can change these limits or disable pinning.
 Close a pinned tab to release it. Pins last only for the current Query Tool
 connection and are unavailable with a server-side cursor.
 
