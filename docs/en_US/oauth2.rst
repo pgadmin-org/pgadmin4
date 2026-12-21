@@ -30,6 +30,14 @@ file and modify the values for the following parameters.
    provider is configured in ``OAUTH2_CONFIG``, it logs a warning at startup
    to highlight the misconfiguration.
 
+   The only ``OAUTH2_*`` settings that live at the top level of the
+   configuration (outside ``OAUTH2_CONFIG``) are ``OAUTH2_AUTO_CREATE_USER``
+   and ``OAUTH2_AUTO_LOGIN``. They are ignored if placed inside an
+   ``OAUTH2_CONFIG`` provider entry and can be set directly in
+   *config_local.py* / *config_system.py* or via the
+   ``PGADMIN_CONFIG_OAUTH2_AUTO_CREATE_USER`` and
+   ``PGADMIN_CONFIG_OAUTH2_AUTO_LOGIN`` environment variables.
+
 OAuth2 vs OpenID Connect (OIDC)
 ================================
 
@@ -85,12 +93,14 @@ and secure.
     "OAUTH2_ICON", "The Font Awesome icon to be placed on the oauth2 button. A brand icon name (e.g. fa-github) uses the brands style by default; to use another style, include the style class explicitly (e.g. 'fas fa-key')."
     "OAUTH2_BUTTON_COLOR", "Oauth2 button color"
     "OAUTH2_USERNAME_CLAIM", "The claim which is used for the username. If the value is empty, **for OIDC providers** pgAdmin will use: 1) email, 2) preferred_username, or 3) sub (in that order). **For OAuth2 providers** without OIDC, email is required. Ex: *oid* (for AzureAD), *email* (for Github), *preferred_username* (for Keycloak)"
-    "OAUTH2_AUTO_CREATE_USER", "Set the value to *True* if you want to automatically
+    "OAUTH2_AUTO_CREATE_USER", "**Top-level setting** (outside ``OAUTH2_CONFIG``). Set the value to *True* if you want to automatically
     create a pgAdmin user corresponding to a successfully authenticated Oauth2 user.
-    Please note that password is not stored in the pgAdmin database."
-    "OAUTH2_AUTO_LOGIN", "Set the value to *True* to send users straight to the OAuth2 provider
+    Please note that password is not stored in the pgAdmin database. The default is *True*;
+    if placed inside an ``OAUTH2_CONFIG`` provider entry, it is ignored."
+    "OAUTH2_AUTO_LOGIN", "**Top-level setting** (outside ``OAUTH2_CONFIG``). Set the value to *True* to send users straight to the OAuth2 provider
     instead of showing the pgAdmin login page. This only takes effect when *oauth2* is the only
-    value in AUTHENTICATION_SOURCES and exactly one provider is configured. The default is *False*.
+    value in AUTHENTICATION_SOURCES and exactly one provider is configured. The default is *False*;
+    if placed inside an ``OAUTH2_CONFIG`` provider entry, it is ignored.
     See :ref:`oauth2_auto_login` below."
     "OAUTH2_ADDITIONAL_CLAIMS", "If a dictionary is provided, pgAdmin will check for a matching key and value on the **ID token first** (for OIDC providers), then fall back to the userinfo endpoint response. In case there is no match with the provided config, the user will receive an authorization error. Useful for checking AzureAD_ *wids* or *groups*, GitLab_ *owner*, *maintainer* and *reporter* claims."
     "OAUTH2_SERVER_GROUP_CLAIM", "The name of a claim listing the server groups whose shared servers the user may access. If set, shared servers owned by other users are only visible and accessible if the name of their server group is in the claim. See :ref:`oauth2_server_group_claims` below."
