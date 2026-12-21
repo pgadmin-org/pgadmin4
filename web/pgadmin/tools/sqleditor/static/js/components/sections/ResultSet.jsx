@@ -1915,6 +1915,7 @@ export function ResultSet() {
             }
             maxColumnDataDisplayLength={queryToolCtx.preferences?.sqleditor?.max_column_data_display_length}
             key={rowsResetKey}
+            hidden={recordView}
             rowKeyGetter={rowKeyGetter}
             onRowsChange={onRowsChange}
             dataChangeStore={dataChangeStore}

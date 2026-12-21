@@ -140,6 +140,7 @@ describe('ResultSet Single Record View', () => {
     expect(button('Single Record View')).toHaveAttribute('aria-pressed', 'true');
     expect(screen.getByText('Row 2 (2 of 3 on this page)')).toBeInTheDocument();
     expect(selected()).toEqual(['2']);
+    expect(mockGridProps.hidden).toBe(true);
     await click('Next row (Right arrow)');
     expect(selected()).toEqual(['3']);
   });
