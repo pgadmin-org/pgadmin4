@@ -33,10 +33,10 @@ file and modify the values for the following parameters.
    The only ``OAUTH2_*`` settings that live at the top level of the
    configuration (outside ``OAUTH2_CONFIG``) are ``OAUTH2_AUTO_CREATE_USER``
    and ``OAUTH2_AUTO_LOGIN``. They are ignored if placed inside an
-   ``OAUTH2_CONFIG`` provider entry and can be set directly in
-   *config_local.py* / *config_system.py* or via the
+   ``OAUTH2_CONFIG`` provider entry and can be set in
+   *config_local.py* / *config_system.py*. In container deployments, the
    ``PGADMIN_CONFIG_OAUTH2_AUTO_CREATE_USER`` and
-   ``PGADMIN_CONFIG_OAUTH2_AUTO_LOGIN`` environment variables.
+   ``PGADMIN_CONFIG_OAUTH2_AUTO_LOGIN`` environment variables also set them.
 
 OAuth2 vs OpenID Connect (OIDC)
 ================================
