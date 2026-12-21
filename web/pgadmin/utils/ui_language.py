@@ -45,8 +45,15 @@ def match_browser_language(accepted, languages):
             return key
 
         if subtags[0] == 'zh':
-            traditional = 'hans' not in subtags and \
-                _TRADITIONAL_CHINESE.intersection(subtags[1:])
+            # A one-letter subtag starts an extension or private use, so
+            # nothing after it is a script or a region.
+            head = []
+            for sub in subtags[1:]:
+                if len(sub) == 1:
+                    break
+                head.append(sub)
+            traditional = 'hans' not in head and \
+                _TRADITIONAL_CHINESE.intersection(head)
             key = 'zh_Hant_TW' if traditional else 'zh_Hans_CN'
             if key in languages:
                 return key
