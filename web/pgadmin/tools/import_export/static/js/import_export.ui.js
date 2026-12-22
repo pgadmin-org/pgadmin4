@@ -23,7 +23,7 @@ export default class ImportExportSchema extends BaseUISchema {
       freeze: undefined,
       delimiter: ',',
       quote: '"',
-      escape: '\'',
+      escape: undefined,
       file: undefined,
       format: 'csv',
       total_columns: 0,
