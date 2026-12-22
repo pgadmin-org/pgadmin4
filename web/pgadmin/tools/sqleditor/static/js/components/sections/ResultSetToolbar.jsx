@@ -15,7 +15,7 @@ import PlaylistAddRoundedIcon from '@mui/icons-material/PlaylistAddRounded';
 import FileCopyRoundedIcon from '@mui/icons-material/FileCopyRounded';
 import DeleteRoundedIcon from '@mui/icons-material/DeleteRounded';
 import TimelineRoundedIcon from '@mui/icons-material/TimelineRounded';
-import { PasteIcon, SQLQueryIcon, SaveDataIcon } from '../../../../../../static/js/components/ExternalIcon';
+import { PasteIcon, RecordViewIcon, SQLQueryIcon, SaveDataIcon } from '../../../../../../static/js/components/ExternalIcon';
 import GetAppRoundedIcon from '@mui/icons-material/GetAppRounded';
 import FastForwardRoundedIcon from '@mui/icons-material/FastForwardRounded';
 import FastRewindRoundedIcon from '@mui/icons-material/FastRewindRounded';
@@ -398,7 +398,7 @@ PaginationInputs.propTypes = {
   clearSelection: PropTypes.func,
   serverCursor: PropTypes.bool,
 };
-export function ResultSetToolbar({query, canEdit, canInsert, totalRowCount, pagination, allRowsSelect}) {
+export function ResultSetToolbar({query, canEdit, canInsert, totalRowCount, pagination, allRowsSelect, recordView, onRecordViewToggle}) {
   const eventBus = useContext(QueryToolEventsContext);
   const queryToolCtx = useContext(QueryToolContext);
   const [dataOutputQueryBtn,setDataOutputQueryBtn] = useState(false);
@@ -593,6 +593,12 @@ export function ResultSetToolbar({query, canEdit, canInsert, totalRowCount, pagi
             <PgIconButton title={gettext('Graph Visualiser')} icon={<TimelineRoundedIcon />}
               onClick={showGraphVisualiser} disabled={buttonsDisabled['save-result']} />
           </PgButtonGroup>
+          <PgButtonGroup size="small">
+            {/* Stays enabled while on, so that the view can be left even with no rows. */}
+            <PgIconButton title={gettext('Single Record View')} icon={<RecordViewIcon />}
+              onClick={onRecordViewToggle} color={recordView ? 'primary' : 'default'} aria-pressed={Boolean(recordView)}
+              disabled={!recordView && buttonsDisabled['save-result']} />
+          </PgButtonGroup>
           {query &&
           <>
             <PgButtonGroup size="small">
@@ -668,4 +674,6 @@ ResultSetToolbar.propTypes = {
   totalRowCount: PropTypes.number,
   allRowsSelect: PropTypes.string,
   pagination: PropTypes.object,
+  recordView: PropTypes.bool,
+  onRecordViewToggle: PropTypes.func,
 };

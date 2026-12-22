@@ -228,6 +228,14 @@ Data Editing Options
    +----------------------+---------------------------------------------------------------------------------------------------+----------------+
    | Graph Visualiser     | Use the Graph Visualiser button to generate graphs of the query results.                          |                |
    +----------------------+---------------------------------------------------------------------------------------------------+----------------+
+   | Single Record View   | Use the Single Record View button to toggle between the grid and a vertical view of one row. Each |                |
+   |                      | column is shown on its own line with its name, data type, value and column comment. The view      |                |
+   |                      | opens on the row of the selected cell or row. Use the navigation buttons (or the Left/Right arrow |                |
+   |                      | keys) to move between the rows on the current page, the filter box to find columns by name, and   |                |
+   |                      | the *Show comments* checkbox to hide or show the comments. The row being viewed is selected in    |                |
+   |                      | the grid, so *Copy* and *Delete* act on it. The view is read-only; return to the grid to edit,    |                |
+   |                      | add or paste rows, or to use *Filter by Selection* and *Exclude by Selection*.                    |                |
+   +----------------------+---------------------------------------------------------------------------------------------------+----------------+
    | SQL                  | Use the SQL button to check the current query that gave the data. Click the *Copy SQL* icon in    |                |
    |                      | the top right corner of the popup to copy the query to the clipboard.                             |                |
    +----------------------+---------------------------------------------------------------------------------------------------+----------------+

@@ -92,7 +92,7 @@ NumberFormatter.propTypes = FormatterPropTypes;
 // The backend sends this in place of a bytea value unless the "Show binary
 // data as hex?" preference was on when the query ran, in which case it sends
 // PostgreSQL's text form, which can never equal it.
-const BINARY_PLACEHOLDER = 'binary data';
+export const BINARY_PLACEHOLDER = 'binary data';
 
 export function BinaryFormatter({row, column, ...props}) {
   let value = row[column.key];
