@@ -33,7 +33,8 @@ from pgadmin.utils.ajax import make_json_response, bad_request, \
 from pgadmin.utils.crypto import encrypt
 from pgadmin.utils.master_password import get_crypt_key
 from pgadmin.utils.text_sanitize import sanitize_external_text
-from pgadmin.utils.tls import ca_file_env, get_ca_file
+from pgadmin.utils.tls import ca_file_env, create_ssl_context, \
+    get_ca_file
 
 MODULE_NAME = 'starfleet'
 TENANTS = '/account/v1/tenants'
@@ -98,7 +99,8 @@ def _auth0_app():
 def _auth0_client(app=None):
     app = app or _auth0_app()
     return Auth0Client(app['domain'], app['client_id'], app['audience'],
-                       ca_certs=get_ca_file())
+                       ca_certs=get_ca_file(),
+                       ssl_context=create_ssl_context())
 
 
 def get_session_client(pid=None):
@@ -111,7 +113,8 @@ def get_session_client(pid=None):
     return StarfleetClient(_api_url(), token=state['access_token'],
                            expires_at=state.get('expires_at'),
                            tenant_id=state.get('tenant_id'),
-                           ca_certs=get_ca_file())
+                           ca_certs=get_ca_file(),
+                           ssl_context=create_ssl_context())
 
 
 def _revoke(refresh_token):
@@ -208,7 +211,8 @@ def verify_credentials():
         secret = {}
     client = StarfleetClient(_api_url(), secret.get('client_id'),
                              secret.get('client_secret'),
-                             ca_certs=get_ca_file())
+                             ca_certs=get_ca_file(),
+                             ssl_context=create_ssl_context())
     try:
         client.get_token()
         tenants = client.get(TENANTS) or []
@@ -369,7 +373,8 @@ def _tenant_options(token, tenant_ids):
     them; the IDs alone still work if it does not."""
     names = {}
     client = StarfleetClient(_api_url(), token=token,
-                             ca_certs=get_ca_file())
+                             ca_certs=get_ca_file(),
+                             ssl_context=create_ssl_context())
     try:
         for t in client.get(TENANTS) or []:
             if isinstance(t, dict) and isinstance(t.get('name'), str):

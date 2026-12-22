@@ -17,7 +17,7 @@ from flask_babel import gettext
 from flask_security import current_user
 from pgadmin.utils import PgAdminModule, get_invalid_connection_param_key, \
     ServiceNotAllowed, check_connection_params_allowed
-from pgadmin.model import db, Server
+from pgadmin.model import db, Server, SharedServer
 from pgadmin.utils.server_access import get_server, get_server_group, \
     get_server_groups_for_user
 from pgadmin.utils.driver import get_driver
@@ -284,8 +284,28 @@ def adhoc_connect_server():
                 if group is None:
                     return bad_request(gettext('Server group not found.'))
 
-                # Clone the server object
-                server = server.clone()
+                if config.SERVER_MODE and server.shared and \
+                        server.user_id != current_user.id:
+                    shared_server = SharedServer.query.filter_by(
+                        user_id=current_user.id, osid=server.id).first()
+                    server = get_driver(
+                        PG_DEFAULT_DRIVER)._manager_source(server)
+                    server.id = None
+                    # The copy carries the owner's password exec command,
+                    # which this user must not inherit or run. Keep only
+                    # the command they chose themselves, if any; an empty
+                    # or unset choice means none, as the clone has no owner
+                    # to inherit from.
+                    own_name = shared_server.passexec_name \
+                        if shared_server else None
+                    server.passexec_cmd = None
+                    server.passexec_name = own_name or None
+                    server.passexec_expiration = \
+                        shared_server.passexec_expiration \
+                        if own_name else None
+                else:
+                    # Clone the server object
+                    server = server.clone()
                 # Set the relationship, not just the column: clone() copies
                 # the source's loaded servergroup, which would otherwise put
                 # the source's group back on flush.

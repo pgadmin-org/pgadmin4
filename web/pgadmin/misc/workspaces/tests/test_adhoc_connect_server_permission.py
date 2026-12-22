@@ -244,6 +244,15 @@ class AdhocConnectServerStoredRoutingTestCase(BaseTestGenerator):
         self.shared_sid = json.loads(
             response.data.decode('utf-8'))['node']['_id']
 
+        # Deleting a shared server does not delete its SharedServer rows,
+        # and SQLite reuses the Server id, so an earlier test can leave a
+        # row for this id. A clone takes its name from that row, not from
+        # the source, so clear it to be order-independent.
+        from pgadmin.model import db, SharedServer
+        with self.app.app_context():
+            SharedServer.query.filter_by(osid=self.shared_sid).delete()
+            db.session.commit()
+
     def _adhoc_params(self):
         from pgadmin.model import Server
         with self.app.app_context():

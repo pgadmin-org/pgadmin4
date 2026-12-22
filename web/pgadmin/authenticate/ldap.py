@@ -16,6 +16,7 @@ from ldap3 import Connection, Server, Tls, ALL, ALL_ATTRIBUTES, ANONYMOUS,\
 from ldap3.core.exceptions import LDAPSocketOpenError, LDAPBindError,\
     LDAPInvalidScopeError, LDAPAttributeError, LDAPInvalidFilterError,\
     LDAPStartTLSError, LDAPSSLConfigurationError
+from ldap3.core.tls import check_hostname
 from ldap3.utils.conv import escape_filter_chars
 from flask_babel import gettext
 from urllib.parse import urlparse
@@ -25,6 +26,7 @@ from pgadmin.model import User, ServerGroup, db, Role
 from flask import current_app
 from pgadmin.tools.user_management import create_user
 from pgadmin.utils.constants import LDAP
+from pgadmin.utils.tls import apply_tls_settings
 from sqlalchemy import func
 from flask_security import login_user
 
@@ -37,6 +39,54 @@ ERROR_CONNECTING_LDAP_SERVER = gettext(
 if config.LDAP_IGNORE_MALFORMED_SCHEMA:
     set_config_parameter('IGNORE_MALFORMED_SCHEMA',
                          config.LDAP_IGNORE_MALFORMED_SCHEMA)
+
+
+class PgAdminTls(Tls):
+    """
+    An ldap3 Tls that builds its SSL context with pgAdmin's TLS_MIN_VERSION
+    and TLS_GROUPS settings applied.
+
+    ldap3 2.9.1 offers no hook for the context it creates: with a version
+    it calls ssl.SSLContext(version), which cannot express a minimum
+    version, and ssl_options can only use the deprecated ssl.OP_NO_TLS*
+    flags. So wrap_socket is reimplemented here, following
+    ldap3.core.tls.Tls.wrap_socket for the SSLContext case. As a result
+    the Tls version and ssl_options arguments are ignored.
+    """
+
+    def wrap_socket(self, connection, do_handshake=False):
+        context = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+        if self.ca_certs_file or self.ca_certs_path or self.ca_certs_data:
+            context.load_verify_locations(
+                self.ca_certs_file, self.ca_certs_path, self.ca_certs_data)
+        elif self.validate != ssl.CERT_NONE:
+            context.load_default_certs(ssl.Purpose.SERVER_AUTH)
+        if self.certificate_file:
+            context.load_cert_chain(
+                self.certificate_file, keyfile=self.private_key_file,
+                password=self.private_key_password)
+        # ldap3 checks the host name itself, after the handshake, so that
+        # it can honour valid_names.
+        context.check_hostname = False
+        context.verify_mode = self.validate
+        apply_tls_settings(context)
+        if self.ciphers:
+            try:
+                context.set_ciphers(self.ciphers)
+            except ssl.SSLError:
+                pass
+
+        kwargs = {'server_side': False,
+                  'do_handshake_on_connect': do_handshake}
+        if self.sni:
+            kwargs['server_hostname'] = self.sni
+        wrapped_socket = context.wrap_socket(connection.socket, **kwargs)
+
+        if do_handshake and self.validate in (ssl.CERT_REQUIRED,
+                                              ssl.CERT_OPTIONAL):
+            check_hostname(wrapped_socket, connection.server.host,
+                           self.valid_names)
+        connection.socket = wrapped_socket
 
 
 class LDAPAuthentication(BaseAuthentication):
@@ -223,11 +273,10 @@ class LDAPAuthentication(BaseAuthentication):
         cert_validate = ssl.CERT_REQUIRED if cert_required else ssl.CERT_NONE
 
         try:
-            tls = Tls(
+            tls = PgAdminTls(
                 local_private_key_file=key_file,
                 local_certificate_file=cert_file,
                 validate=cert_validate,
-                version=ssl.PROTOCOL_TLSv1_2,
                 ca_certs_file=ca_cert_file)
         except LDAPSSLConfigurationError as e:
             current_app.logger.exception(

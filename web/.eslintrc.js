@@ -81,6 +81,14 @@ module.exports = [
         'only-multiline',
       ],
       'no-console': ['error', { allow: ['warn', 'error', 'trace'] }],
+      // MUI v9 Box forwards CSS-named props to the DOM; wrap a plain div.
+      'no-restricted-syntax': [
+        'error',
+        {
+          'selector': 'CallExpression[callee.name="styled"][arguments.0.name="Box"]',
+          'message': 'Use styled(\'div\') instead of styled(Box).',
+        },
+      ],
       // We need to exclude below for RegEx case
       'no-useless-escape': 'off',
       'no-prototype-builtins': 'off',

@@ -44,6 +44,11 @@ Use the fields in the *Definition* tab to set parameters:
   called to check the generic options given to the foreign data wrapper, as
   well as options for foreign servers, user mappings and foreign tables using
   the foreign data wrapper.
+* Select the name of the connection function from the drop-down listbox in the
+  *Connection function* field. This is the name of an existing function that
+  will be called to build the connection string for a subscription that uses a
+  foreign server of this foreign data wrapper. This option is available only
+  on PostgreSQL 19 and above.
 
 Click the *Options* tab to continue.
 
@@ -98,9 +103,9 @@ the *Foreign Data Wrapper* dialog:
     :align: center
 
 The example creates a foreign data wrapper named *lib_qp_debug* that uses
-pre-existing validator and handler functions, *dblink_fdw_validator* and
-*libpg_fdw_handler*.  Selections on the *Options* tab set *debug* equal to
-*true*.  The foreign data wrapper is owned by *postgres*.
+pre-existing validator and handler functions, *edb_dblink_fdw_validator* and
+*libpq_fdw_handler*.  Selections on the *Options* tab set *debug* equal to
+*true*.  The foreign data wrapper is owned by *enterprisedb*.
 
 * Click the *Help* button (?) to access online help.
 * Click the *Save* button to save work.

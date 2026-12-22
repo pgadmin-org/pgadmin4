@@ -35,6 +35,11 @@ jest.mock('../../../pgadmin/static/js/components/JsonEditor', () => ({
   default: () => null,
 }));
 
+jest.mock('../../../pgadmin/static/js/clipboard', () => ({
+  getClipboardExtra: jest.fn(),
+  copyToClipboard: jest.fn(),
+}));
+
 // ResultSet.jsx pulls in the map and chart viewers, which this test never
 // renders and whose ESM-only dependencies Jest cannot load.
 jest.mock('../../../pgadmin/tools/sqleditor/static/js/components/sections/GeometryViewer', () => ({
@@ -51,6 +56,7 @@ import { QueryToolContext, QueryToolEventsContext } from '../../../pgadmin/tools
 import { ResultSetToolbar } from '../../../pgadmin/tools/sqleditor/static/js/components/sections/ResultSetToolbar';
 import { ResultSetUtils } from '../../../pgadmin/tools/sqleditor/static/js/components/sections/ResultSet';
 import { QUERY_TOOL_EVENTS } from '../../../pgadmin/tools/sqleditor/static/js/components/QueryToolConstants';
+import { getClipboardExtra } from '../../../pgadmin/static/js/clipboard';
 
 describe('ResultSetToolbar Copy with all rows selected', () => {
   const renderToolbar = (serverCursor) => {
@@ -145,14 +151,28 @@ describe('ResultSetUtils.getWindowRows', () => {
 describe('ResultSetUtils.processRows from the clipboard', () => {
   const columns = [{ key: 'id', pos: 0, cell: 'number' }, { key: 'note', pos: 1, cell: 'string' }];
 
-  afterEach(() => localStorage.removeItem('copied-rows'));
+  afterEach(() => getClipboardExtra.mockReset());
 
   it('pastes rows when no copied row objects are stored', () => {
-    localStorage.removeItem('copied-rows');
+    getClipboardExtra.mockReturnValue(undefined);
     const rsu = new ResultSetUtils({}, {}, 1, true);
     const rows = rsu.processRows([['1', 'one'], ['2', '']], columns, { fromClipboard: true });
     expect(rows.map(({ id, note }) => ({ id, note }))).toEqual([
       { id: '1', note: 'one' }, { id: '2', note: '' },
+    ]);
+  });
+
+  // The CSV text alone can't tell a NULL from an empty string -- both are
+  // blank cells -- so processRows falls back to the raw row objects kept
+  // alongside the copy (getClipboardExtra().rows) to decide.
+  it('tells a NULL from an empty string using the raw copied row objects', () => {
+    getClipboardExtra.mockReturnValue({
+      rows: JSON.stringify([{ id: 1, note: null }, { id: 2, note: '' }]),
+    });
+    const rsu = new ResultSetUtils({}, {}, 1, true);
+    const rows = rsu.processRows([['1', ''], ['2', '']], columns, { fromClipboard: true });
+    expect(rows.map(({ id, note }) => ({ id, note }))).toEqual([
+      { id: '1', note: null }, { id: '2', note: '' },
     ]);
   });
 });

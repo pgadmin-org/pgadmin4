@@ -23,7 +23,7 @@ import CloseIcon from '@mui/icons-material/CloseRounded';
 import PropTypes from 'prop-types';
 import Table from '../components/Table';
 
-const StyledBox = styled(Box)(({theme}) => ({
+const StyledBox = styled('div')(({theme}) => ({
   '& .Graphical-explainDetails': {
     minWidth: '200px',
     maxWidth: '300px',
@@ -94,7 +94,7 @@ PolyLine.propTypes = {
   arrowOpts: PropTypes.object,
 };
 
-function Multitext({currentXpos, currentYpos, label, maxWidth}) {
+export function Multitext({currentXpos, currentYpos, label, maxWidth}) {
   const theme = useTheme();
   const abc = 'abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ';
   let xmlns = 'http://www.w3.org/2000/svg';
@@ -123,7 +123,11 @@ function Multitext({currentXpos, currentYpos, label, maxWidth}) {
     wordBreakIndex = Math.round((maxWidth / letterWidth)) - 1;
   svgElem.remove();
 
-  let words = label?.split(' ') ?? '',
+  /*
+  * Skip the empty words produced by leading, trailing or consecutive
+  * spaces; they yield no lines below. SVG collapses whitespace anyway.
+  */
+  let words = label?.split(' ').filter(Boolean) ?? [],
     widthSoFar = 0,
     lines = [],
     currLine = '',
@@ -418,8 +422,21 @@ export default function Graphical({planData, ctx}) {
   }, [planData]);
 
   return (
-    <StyledBox ref={graphContainerRef} height="100%" width="100%" overflow="auto">
-      <Box position="absolute" top="4px" left="4px" gap="4px" display="flex">
+    <StyledBox
+      ref={graphContainerRef}
+      sx={{
+        height: '100%',
+        width: '100%',
+        overflow: 'auto'
+      }}>
+      <Box
+        sx={{
+          position: 'absolute',
+          top: '4px',
+          left: '4px',
+          gap: '4px',
+          display: 'flex'
+        }}>
         <PgButtonGroup size="small">
           <PgIconButton title={gettext('Zoom in')} icon={<ZoomInIcon />} onClick={()=>onCmdClick('in')}/>
           <PgIconButton title={gettext('Zoom to original')} icon={<ZoomOutMapIcon />} onClick={()=>onCmdClick()}/>
@@ -434,9 +451,13 @@ export default function Graphical({planData, ctx}) {
       />
       {Boolean(explainPlanDetails) &&
       <Card className='Graphical-explainDetails' data-label="explain-details">
-        <CardHeader title={<Box display="flex">
+        <CardHeader title={<Box sx={{
+          display: 'flex'
+        }}>
           {explainPlanTitle}
-          <Box marginLeft="auto">
+          <Box sx={{
+            marginLeft: 'auto'
+          }}>
             <PgIconButton title={gettext('Close')} icon={<CloseIcon />} size="xs" noBorder onClick={()=>setExplainPlanDetails([null, null])}/>
           </Box>
         </Box>} />

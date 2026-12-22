@@ -17,14 +17,15 @@ import {Buffer} from 'buffer';
 import gettext from 'sources/gettext';
 import Theme from 'sources/Theme';
 import PropTypes from 'prop-types';
-import { Box } from '@mui/material';
 import EmptyPanelMessage from '../../../../../../static/js/components/EmptyPanelMessage';
 import { PANELS } from '../QueryToolConstants';
 import { QueryToolContext } from '../QueryToolComponent';
 import usePreferences from '../../../../../../preferences/static/js/store';
-import { getCustomTileProvider, getMapCrs, getBaseLayers } from './GeometryViewerUtils';
+import {
+  getCustomTileProvider, getMapCrs, getBaseLayers, hasRenderableCoordinates,
+} from './GeometryViewerUtils';
 
-const StyledBox = styled(Box)(({theme}) => ({
+const StyledBox = styled('div')(({theme}) => ({
   position: 'relative',
   '& .GeometryViewer-mapContainer': {
     backgroundColor: theme.palette.background.default,
@@ -62,6 +63,7 @@ function parseEwkbData(rows, column) {
     supportedGeometries = [],
     unsupportedRows = [],
     geometryItemMap = new Map(),
+    geoJSONMap = new Map(),
     geometryTotalByteLength = 0,
     tooLargeDataSize = false,
     tooManyGeometries = false,
@@ -80,6 +82,11 @@ function parseEwkbData(rows, column) {
         geometries3D.push(geometry);
         return true;
       }
+      let geoJSON = geometry.toGeoJSON();
+      if (!hasRenderableCoordinates(geoJSON)) {
+        unsupportedRows.push(item);
+        return true;
+      }
       geometryTotalByteLength += buffer.byteLength;
       if (geometryTotalByteLength > maxRenderByteLength) {
         tooLargeDataSize = true;
@@ -95,6 +102,7 @@ function parseEwkbData(rows, column) {
       }
       supportedGeometries.push(geometry);
       geometryItemMap.set(geometry, item);
+      geoJSONMap.set(geometry, geoJSON);
     } catch {
       unsupportedRows.push(item);
     }
@@ -115,6 +123,7 @@ function parseEwkbData(rows, column) {
   return [
     supportedGeometries,
     geometryItemMap,
+    geoJSONMap,
     infoList
   ];
 }
@@ -134,6 +143,7 @@ function parseData(rows, columns, column) {
   let [
     supportedGeometries,
     geometryItemMap,
+    geoJSONMap,
     infoList
   ] = parseEwkbData(rows, column);
 
@@ -160,7 +170,7 @@ function parseData(rows, columns, column) {
   let selectedGeometries = selectedPair[1];
 
   let geoJSONs = _.map(selectedGeometries, function (geometry) {
-    return geometry.toGeoJSON();
+    return geoJSONMap.get(geometry);
   });
 
   let getPopupContent;
@@ -227,7 +237,9 @@ function GeoJsonLayer({data, setHomeCoordinates}) {
   useEffect(() => {
     if(!vectorLayerRef.current) return;
     if(data.geoJSONs.length <= 0) return;
-    let bounds = vectorLayerRef.current.getBounds().pad(0.1);
+    let bounds = vectorLayerRef.current.getBounds();
+    if(!bounds.isValid()) return;
+    bounds = bounds.pad(0.1);
     let maxLength = Math.max(bounds.getNorth() - bounds.getSouth(),
       bounds.getEast() - bounds.getWest());
     let minZoom = 0;
@@ -453,7 +465,13 @@ export function GeometryViewer({rows, columns, column}) {
     ? `${customTileProvider.crs}|${customTileProvider.url}|${customTileProvider.name}|${customTileProvider.maxZoom}|${customTileProvider.attribution}`
     : 'default';
   return (
-    <StyledBox ref={contentRef} width="100%" height="100%" key={`${data.selectedSRID}-${currentColumnKey || 'none'}-${providerKey}`}>
+    <StyledBox
+      ref={contentRef}
+      key={`${data.selectedSRID}-${currentColumnKey || 'none'}-${providerKey}`}
+      sx={{
+        width: '100%',
+        height: '100%'
+      }}>
       <MapContainer
         crs={getMapCrs(data.selectedSRID, customTileProvider)}
         zoom={2} center={[20, 100]}

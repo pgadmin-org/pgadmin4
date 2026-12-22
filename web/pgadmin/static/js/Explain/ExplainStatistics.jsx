@@ -8,14 +8,14 @@
 //////////////////////////////////////////////////////////////
 import React from 'react';
 import { styled } from '@mui/material/styles';
-import { Box, Grid } from '@mui/material';
+import { Grid } from '@mui/material';
 import gettext from 'sources/gettext';
 import _ from 'lodash';
 import PropTypes from 'prop-types';
 import Table from '../components/Table';
 
 
-const StyledBox = styled(Box)(({theme}) => ({
+const StyledBox = styled('div')(({theme}) => ({
   '& .ExplainStatistics-title': {
     fontWeight: 'bold',
     padding: '4px',
@@ -38,7 +38,7 @@ export default function ExplainStatistics({explainTable}) {
   // _renderStatisticsTable
 
   return (
-    <StyledBox p={1}>
+    <StyledBox sx={{ p: 1 }}>
       <Grid container spacing={1}>
         <Grid size={{ lg: 6, md: 12 }}>
           <div className='ExplainStatistics-title'>{gettext('Statistics per Node Type')}</div>

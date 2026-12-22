@@ -33,7 +33,8 @@ from pgadmin.utils.constants import MIMETYPE_APP_JS, INTERNAL, \
 from pgadmin.utils.validation_utils import validate_email
 from pgadmin.model import db, Role, User, UserPreference, Server, \
     ServerGroup, Process, Setting, roles_users, SharedServer
-from pgadmin.utils.paths import create_users_storage_directory
+from pgadmin.utils.paths import create_users_storage_directory, \
+    mark_old_storage_dir_deleted
 from pgadmin.tools.user_management.PgAdminPermissions import PgAdminPermissions
 from sqlalchemy import func
 
@@ -139,6 +140,7 @@ def current_user_info():
 )
 @blueprint.route('/user/<int:uid>', methods=['GET'], endpoint='user')
 @roles_required('Administrator')
+@pga_login_required
 def user(uid):
     """
 
@@ -185,6 +187,7 @@ def user(uid):
 
 @blueprint.route('/change_owner', methods=['POST'], endpoint='change_owner')
 @roles_required('Administrator')
+@pga_login_required
 def change_owner():
     """
 
@@ -263,6 +266,7 @@ def change_owner():
     '/shared_servers/<int:uid>', methods=['GET'], endpoint='shared_servers'
 )
 @roles_required('Administrator')
+@pga_login_required
 def get_shared_servers(uid):
     """
 
@@ -315,6 +319,7 @@ def get_shared_servers(uid):
     '/admin_users/<int:uid>', methods=['GET'], endpoint='admin_users'
 )
 @roles_required('Administrator')
+@pga_login_required
 def admin_users(uid=None):
     """
 
@@ -431,6 +436,7 @@ def delete_role(rid):
 )
 @blueprint.route('/role/<int:rid>', methods=['GET'], endpoint='role')
 @roles_required('Administrator')
+@pga_login_required
 def role(rid):
     """
 
@@ -473,6 +479,7 @@ def role(rid):
 )
 @blueprint.route('/role/<int:id>', methods=['DELETE'], endpoint='role_delete')
 @roles_required('Administrator')
+@pga_login_required
 def role_save(id):
     """
 
@@ -511,6 +518,7 @@ def auth_sources():
 @blueprint.route('/save', methods=['POST'], endpoint='save')
 @blueprint.route('/save/<int:id>', methods=['DELETE'], endpoint='save_id')
 @roles_required('Administrator')
+@pga_login_required
 def save(id=None):
     """
     This function is used to add/update/delete users.
@@ -756,6 +764,8 @@ def delete_user(uid):
     if not usr:
         return False, _("Unable to update user '{0}'").format(uid)
 
+    username = usr.username
+
     try:
         server_groups = ServerGroup.query.filter_by(user_id=uid).all()
         sg = [server_group.id for server_group in server_groups]
@@ -782,6 +792,10 @@ def delete_user(uid):
     except Exception as e:
         return False, str(e)
 
+    if config.SERVER_MODE is True:
+        mark_old_storage_dir_deleted(
+            getattr(config, 'STORAGE_DIR', None), username)
+
     return True, ''
 
 
@@ -789,6 +803,7 @@ def delete_user(uid):
                  methods=['GET'],
                  endpoint='all_permissions')
 @roles_required('Administrator')
+@pga_login_required
 def get_all_permissions():
     return ajax_response(
         status=200,
@@ -799,6 +814,7 @@ def get_all_permissions():
 @blueprint.route('/save_permissions/<int:id>',
                  methods=['PUT'], endpoint='save_permissions')
 @roles_required('Administrator')
+@pga_login_required
 def save_permissions(id):
     data = request.form if request.form else json.loads(
         request.data

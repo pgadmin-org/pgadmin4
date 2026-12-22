@@ -41,7 +41,7 @@ def init_dummy_auth_class():
         def validation_view(self):
             return "View"
 
-        def registration_view(self):
+        def registration_view(self, form_data):
             return "Registration"
 
         def register_url_endpoints(self, blueprint):

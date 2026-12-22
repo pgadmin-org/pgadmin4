@@ -10,19 +10,23 @@
 
 import base64
 from typing import Union
-from urllib.parse import urljoin, urlparse
+from urllib.parse import urlsplit
 
 from flask import Response, render_template, request, flash, \
     current_app, url_for, redirect, session
 from flask_babel import gettext as _
 from flask_login import current_user, login_required
 from flask_login.utils import login_url
+from flask_security.utils import logout_user
 
-from pgadmin.utils.csrf import pgCSRFProtect
+from pgadmin.utils import get_safe_post_logout_redirect
 from pgadmin.utils.ajax import bad_request
+from pgadmin.utils.csrf import pgCSRFProtect
 from .utils import user_supported_mfa_methods, mfa_user_registered, \
     mfa_suppored_methods, ValidationException, mfa_delete, is_mfa_enabled, \
-    is_mfa_session_authenticated, user_unavailable_mfa_methods
+    is_mfa_session_authenticated, user_unavailable_mfa_methods, \
+    user_has_registered_mfa_method, TooManyAttemptsException, \
+    mfa_start_attempt, mfa_attempt_succeeded, mfa_attempts_exhausted
 from pgadmin.utils.constants import MessageType
 
 
@@ -35,22 +39,31 @@ _NO_CACHE_HEADERS = dict({
 
 
 def _is_safe_redirect_url(target: Union[str, None]) -> bool:
-    """Return True only when *target* is a same-origin URL safe to redirect to.
+    """Return True only when *target* is a same-site relative path.
 
-    Allows relative paths and absolute URLs whose scheme is http(s) and whose
-    host matches the current request host. Rejects external hosts, non-http
-    schemes (e.g. ``javascript:``, ``data:``) and targets containing
-    backslashes, which some browsers normalize and can be abused for
-    protocol-relative bypasses such as ``/\\evil.example``.
+    pgAdmin itself only ever passes a path (plus an optional query string)
+    as the 'next' value, because flask_login.login_url() strips the scheme
+    and host from same-origin URLs, so absolute URLs are never needed and
+    are rejected outright. This avoids having to predict how a browser will
+    parse a URL that Python's urllib reads differently: for example,
+    urljoin() treats 'http:///evil.example' and 'http:/evil.example' as
+    paths on the current host, whereas browsers follow the WHATWG URL
+    rules and go to 'evil.example'.
+
+    Rejects empty targets, anything containing a backslash (browsers treat
+    it as a forward slash), ASCII control characters or spaces (browsers
+    strip tabs and newlines, so '/\\t/evil.example' becomes
+    '//evil.example'), anything not starting with a single '/', and
+    anything urlsplit() finds a scheme or network location in.
     """
-    if not target or '\\' in target:
+    if not target or not isinstance(target, str):
         return False
-    ref_url = urlparse(request.host_url)
-    test_url = urlparse(urljoin(request.host_url, target))
-    return (
-        test_url.scheme in ('http', 'https') and
-        ref_url.netloc == test_url.netloc
-    )
+    if any(c == '\\' or ord(c) <= 0x20 or ord(c) == 0x7f for c in target):
+        return False
+    if not target.startswith('/') or target.startswith('//'):
+        return False
+    parts = urlsplit(target)
+    return not parts.scheme and not parts.netloc
 
 
 def __handle_mfa_validation_request(
@@ -69,9 +82,14 @@ def __handle_mfa_validation_request(
         user_mfa_auths (dict): List of the user supported authentication method
         form_data (dict)     : Form data in the request
 
+    Every attempt is counted against the user, whatever the method, so
+    that the codes cannot be guessed: see mfa_start_attempt().
+
     Raises:
         ValidationException: Raise the exception when user is not registered
                              for the given method, or not a valid MFA method.
+        TooManyAttemptsException: Raise the exception when the user has made
+                                  too many failed attempts.
     """
 
     if mfa_method is None:
@@ -84,7 +102,14 @@ def __handle_mfa_validation_request(
             "No user supported authentication method provided"
         ))
 
-    mfa_auth.validate(**form_data)
+    mfa_start_attempt(current_user.id)
+    try:
+        mfa_auth.validate(**form_data)
+    except ValidationException:
+        if mfa_attempts_exhausted(current_user.id):
+            raise TooManyAttemptsException('Too many failed attempts.')
+        raise
+    mfa_attempt_succeeded(current_user.id)
 
 
 @pgCSRFProtect.exempt
@@ -103,6 +128,13 @@ def validate_view() -> Response:
                   otherwise - a view with listing down all the supported auth
                   methods, and it's supporting views.
     """
+
+    # The view is exempt from the automatic CSRF check because pgAdmin
+    # checks GET requests too, and a browser can't add the token header when
+    # it is redirected here after the login. The POST that submits the code
+    # carries the token in the form, so check it here.
+    if request.method == 'POST':
+        pgCSRFProtect.protect()
 
     # Load at runtime to avoid circular dependency
     from pgadmin.authenticate import get_logout_url
@@ -137,6 +169,19 @@ def validate_view() -> Response:
 
             return redirect(next_url)
 
+        except TooManyAttemptsException:
+            # Make the user log in again, as well as wait, before the next
+            # attempt.
+            current_app.logger.warning((
+                "MFA validation refused for the user '{}': too many failed "
+                "attempts."
+            ).format(current_user.username))
+            flash(_(
+                "Too many failed attempts to verify the code. Please wait "
+                "a few minutes, and log in again."
+            ), MessageType.ERROR)
+            logout_user()
+            return redirect(get_safe_post_logout_redirect())
         except ValidationException as ve:
             current_app.logger.warning((
                 "MFA validation failed for the user '{}' with an error: "
@@ -362,7 +407,21 @@ def registration_view() -> Response:
         Response: A response object with list of auth methods, a registration
                   view, or redirect to 'next' url
     """
+    # Exempt from the automatic CSRF check for the same reason as
+    # validate_view: opening the page is a plain navigation that can't carry
+    # the token header. The POSTs that change the methods carry it in the
+    # form, so check it before anything is done.
+    if request.method == 'POST':
+        pgCSRFProtect.protect()
+
     next_url = request.args.get("next", None)
+
+    # The 'next' value is rendered into the registration page as a hidden
+    # form field, so drop anything that is not safe to redirect to before it
+    # reaches the page. 'internal' is a sentinel used by the in-app dialog.
+    if next_url != 'internal' and not _is_safe_redirect_url(next_url):
+        next_url = None
+
     if not current_user.is_authenticated:
         flash(_("Session expired. Please refresh the page."),
               MessageType.ERROR)
@@ -374,6 +433,29 @@ def registration_view() -> Response:
 
     mfa_auths = mfa_suppored_methods()
     mfa_list = list()
+
+    # Seeing or changing the registered methods needs the second factor
+    # too, or a session that knows only the password could remove the
+    # methods (and with them the second factor), or add one of its own. A
+    # user with no registered method yet is let through, so that they can
+    # register one when MFA_FORCE_REGISTRATION sends them here.
+    #
+    # This checks the stored methods directly and fails closed: a method
+    # that is registered but unavailable right now (e.g. email while email
+    # is off) still protects the account, so mfa_auths (available methods
+    # only) must not be used for this test.
+    if is_mfa_enabled() is True and \
+            is_mfa_session_authenticated() is False and \
+            user_has_registered_mfa_method():
+        if request.method == 'POST':
+            next_url = request.form.get('next', None)
+        if next_url is None or next_url == 'internal' or \
+                not _is_safe_redirect_url(next_url):
+            next_url = url_for(_INDEX_URL)
+        flash(_("Complete the authentication process first. If none of your "
+                "methods is available, contact your administrator."),
+              MessageType.ERROR)
+        return redirect(login_url("mfa.validate", next_url=next_url))
 
     if request.method == 'POST':
         next_url, response, mfa_auths = \
@@ -401,11 +483,6 @@ def registration_view() -> Response:
                 "Can't access this page, when multi factor authentication is "
                 "disabled."
             )
-        elif is_mfa_session_authenticated() is False and \
-                found_one_mfa is True:
-            flash(_("Complete the authentication process first"),
-                  MessageType.ERROR)
-            return redirect(login_url("mfa.validate", next_url=next_url))
         elif found_one_mfa is False:
             _flash_unavailable_mfa_methods(len(mfa_list) > 0)
 

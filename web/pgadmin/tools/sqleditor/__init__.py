@@ -23,6 +23,7 @@ import json
 
 from sqlalchemy import or_
 
+import config
 from config import PG_DEFAULT_DRIVER, ALLOW_SAVE_PASSWORD
 from werkzeug.user_agent import UserAgent
 from flask import Response, url_for, render_template, session, current_app, \
@@ -46,7 +47,8 @@ from pgadmin.utils import PgAdminModule
 from pgadmin.utils import get_storage_directory, str_to_bool
 from pgadmin.utils.ajax import make_json_response, bad_request, \
     success_return, internal_server_error, service_unavailable, gone
-from pgadmin.utils.driver import get_driver
+from pgadmin.utils.driver import get_driver, new_conn_id, \
+    release_conn_by_id
 from pgadmin.utils.driver.abstract import BaseDriver
 from pgadmin.utils.crypto import encrypt
 from pgadmin.utils.master_password import get_crypt_key
@@ -93,6 +95,12 @@ _NODES_SQL = 'nodes.sql'
 # part-way through on Windows (#9915).
 DOWNLOAD_BATCH_SIZE = 2000
 sqleditor_close_session_lock = Lock()
+# Query Tool connection ids. A prefix keeps a newly chosen id from matching
+# a numeric id that another tool still generates, or a numeric entry left in
+# the connection manager. The suffix is a UUID4 in hex, so two Query Tool
+# connections cannot pick the same id either. Transaction ids stay numeric.
+_CONN_ID_PREFIX = 'qt_'
+_CONN_ID_AC_PREFIX = 'qtac_'
 # SQLAutoComplete objects, keyed by _auto_complete_key(). Each one holds a
 # live connection belonging to the session that created it, so the key must
 # include the session as well as the client-chosen transaction id; otherwise
@@ -286,8 +294,9 @@ def initialize_viewdata(trans_id, cmd_type, obj_type, sgid, sid, did, obj_id):
     else:
         kwargs['encpass'] = None
 
-    # Create asynchronous connection using random connection id.
-    conn_id = str(secrets.choice(range(1, 9999999)))
+    # Create the asynchronous connection with an id that cannot collide
+    # with a numeric id already held by the connection manager.
+    conn_id = new_conn_id(_CONN_ID_PREFIX)
     try:
         manager = get_driver(PG_DEFAULT_DRIVER).connection_manager(sid)
         # default_conn is same connection which is created when user connect to
@@ -609,13 +618,15 @@ def _has_custom_credentials(manager, **kwargs):
 
 
 def _init_sqleditor(trans_id, connect, sgid, sid, did, dbname=None, **kwargs):
-    # Create asynchronous connection using random connection id.
-    conn_id = kwargs['conn_id'] if 'conn_id' in kwargs else str(
-        secrets.choice(range(1, 9999999)))
+    # Reuse a connection id the caller already opened, so this session
+    # keeps that connection. Otherwise mint one that cannot collide with
+    # a numeric id.
     if 'conn_id' in kwargs:
-        kwargs.pop('conn_id')
+        conn_id = kwargs.pop('conn_id')
+    else:
+        conn_id = new_conn_id(_CONN_ID_PREFIX)
 
-    conn_id_ac = str(secrets.choice(range(1, 9999999)))
+    conn_id_ac = new_conn_id(_CONN_ID_AC_PREFIX)
     server = get_server(sid)
     if server is None:
         return True, internal_server_error(
@@ -882,6 +893,7 @@ def close(trans_id):
     '/filter/validate/<int:sid>/<int:did>/<int:obj_id>',
     methods=["PUT", "POST"], endpoint='filter_validate'
 )
+@permissions_required(AllPermissionTypes.tools_query_tool)
 @pga_login_required
 def validate_filter(sid, did, obj_id):
     """
@@ -925,40 +937,28 @@ def close_sqleditor_session(trans_id):
     # connection about to be released.
     auto_complete_objects.pop(_auto_complete_key(trans_id), None)
 
-    if 'gridData' in session and str(trans_id) in session['gridData']:
-        cmd_obj_str = session['gridData'][str(trans_id)]['command_obj']
-        # Use pickle.loads function to get the command object
-        cmd_obj = pickle.loads(cmd_obj_str)
+    if 'gridData' not in session or str(trans_id) not in session['gridData']:
+        return
 
-        # if connection id is None then no need to release the connection
-        if cmd_obj.conn_id is not None:
-            manager = get_driver(
-                PG_DEFAULT_DRIVER).connection_manager(cmd_obj.sid)
-            if manager is not None:
-                conn = manager.connection(
-                    did=cmd_obj.did, conn_id=cmd_obj.conn_id)
+    cmd_obj_str = session['gridData'][str(trans_id)]['command_obj']
+    # Use pickle.loads function to get the command object
+    cmd_obj = pickle.loads(cmd_obj_str)
 
-                # Release the connection
-                if conn.connected():
-                    conn.cancel_transaction(cmd_obj.conn_id, cmd_obj.did)
-                    manager.release(did=cmd_obj.did, conn_id=cmd_obj.conn_id)
-                    # Check if all the connections of the adhoc server is
-                    # closed then delete the server from the pgadmin database.
-                    check_and_delete_adhoc_server(cmd_obj.sid)
+    manager = get_driver(PG_DEFAULT_DRIVER).connection_manager(cmd_obj.sid)
+    if manager is None:
+        return
 
-        # Close the auto complete connection
-        if hasattr(cmd_obj, 'conn_id_ac') and cmd_obj.conn_id_ac is not None:
-            manager = get_driver(
-                PG_DEFAULT_DRIVER).connection_manager(cmd_obj.sid)
-            if manager is not None:
-                conn = manager.connection(
-                    did=cmd_obj.did, conn_id=cmd_obj.conn_id_ac)
+    # if connection id is None then no need to release the connection
+    release_conn_by_id(manager, cmd_obj.conn_id, cmd_obj.did)
+    # A command stored by an older version, or a View/Edit Data command,
+    # has no autocomplete connection id.
+    if hasattr(cmd_obj, 'conn_id_ac'):
+        release_conn_by_id(manager, cmd_obj.conn_id_ac, cmd_obj.did)
 
-                # Release the connection
-                if conn.connected():
-                    conn.cancel_transaction(cmd_obj.conn_id_ac, cmd_obj.did)
-                    manager.release(did=cmd_obj.did,
-                                    conn_id=cmd_obj.conn_id_ac)
+    # Check if all the connections of the adhoc server are closed, then
+    # delete the server. Done after both releases, so a disconnected
+    # entry that was just removed is not still counted as open.
+    check_and_delete_adhoc_server(cmd_obj.sid)
 
 
 def check_transaction_status(trans_id, auto_comp=False):
@@ -1036,6 +1036,7 @@ def check_transaction_status(trans_id, auto_comp=False):
     '/view_data/start/<int:trans_id>',
     methods=["GET"], endpoint='view_data_start'
 )
+@permissions_required(AllPermissionTypes.tools_query_tool)
 @pga_login_required
 def start_view_data(trans_id):
     """
@@ -1166,6 +1167,7 @@ def start_view_data(trans_id):
     '/query_tool/start/<int:trans_id>',
     methods=["PUT", "POST"], endpoint='query_tool_start'
 )
+@permissions_required(AllPermissionTypes.tools_query_tool)
 @pga_login_required
 def start_query_tool(trans_id):
     """
@@ -1205,6 +1207,7 @@ def extract_sql_from_network_parameters(request_data, request_arguments,
 
 
 @blueprint.route('/poll/<int:trans_id>', methods=["GET"], endpoint='poll')
+@permissions_required(AllPermissionTypes.tools_query_tool)
 @pga_login_required
 def poll(trans_id):
     """
@@ -1292,7 +1295,13 @@ def poll(trans_id):
                 if conn._Connection__async_cursor and
                 conn._Connection__async_cursor._query else 0
             }
-            return internal_server_error(result, query_len_data)
+            # The poll request itself succeeded; it is the query that
+            # failed. Return the error with HTTP 200 so that proxies which
+            # replace the body of 5xx responses do not hide it from the
+            # Query Tool.
+            return make_json_response(
+                success=0, errormsg=result, data=query_len_data
+            )
         elif status == ASYNC_OK:
             status = 'Success'
             rows_affected = conn.rows_affected()
@@ -1466,6 +1475,7 @@ def poll(trans_id):
     '/fetch_window/<int:trans_id>/<int:from_rownum>/<int:to_rownum>',
     methods=["GET"], endpoint='fetch_window'
 )
+@permissions_required(AllPermissionTypes.tools_query_tool)
 @pga_login_required
 def fetch_window(trans_id, from_rownum=0, to_rownum=0):
     result = None
@@ -1535,6 +1545,7 @@ def fetch_window(trans_id, from_rownum=0, to_rownum=0):
     '/fetch_all_from_start/<int:trans_id>/<int:limit>', methods=["GET"],
     endpoint='fetch_all_from_start'
 )
+@permissions_required(AllPermissionTypes.tools_query_tool)
 @pga_login_required
 def fetch_all_from_start(trans_id, limit=-1):
     """
@@ -1666,6 +1677,7 @@ def _check_and_connect(trans_obj):
 @blueprint.route(
     '/save/<int:trans_id>', methods=["PUT", "POST"], endpoint='save'
 )
+@permissions_required(AllPermissionTypes.tools_query_tool)
 @pga_login_required
 def save(trans_id):
     """
@@ -2207,6 +2219,7 @@ def set_server_cursor(trans_id):
     '/autocomplete/<int:trans_id>',
     methods=["PUT", "POST"], endpoint='autocomplete'
 )
+@permissions_required(AllPermissionTypes.tools_query_tool)
 @pga_login_required
 def auto_complete(trans_id):
     """
@@ -2226,6 +2239,15 @@ def auto_complete(trans_id):
     if len(data) > 0:
         full_sql = data[0]
         text_before_cursor = data[1]
+
+    # Working out the suggestions means parsing both texts in full, which
+    # takes longer the longer they are (and longer still on some crafted
+    # input), so offer no suggestions for very long text rather than let
+    # one request hold up the server.
+    max_len = config.AUTOCOMPLETE_MAX_QUERY_LENGTH
+    if max_len and (len(full_sql) > max_len or
+                    len(text_before_cursor) > max_len):
+        return make_json_response(data={'status': True, 'result': {}})
 
     connect = 'connect' in request.args and request.args['connect'] == '1'
 
@@ -2273,11 +2295,46 @@ def auto_complete(trans_id):
     return make_json_response(data={'status': status, 'result': res})
 
 
+# Python codec names that are not IANA charset labels. utf-8-sig maps to
+# utf-8 because its BOM is part of the body.
+_CHARSET_LABELS = {
+    'utf-8-sig': 'utf-8',
+    'utf-16-le': 'utf-16le',
+    'utf-16-be': 'utf-16be',
+    'utf-32-le': 'utf-32le',
+    'utf-32-be': 'utf-32be',
+    'ascii': 'us-ascii',
+    'euc_jp': 'euc-jp',
+    'euc_kr': 'euc-kr',
+    'iso2022_jp': 'iso-2022-jp',
+    'big5hkscs': 'big5-hkscs',
+    'cp932': 'windows-31j',
+    'cp437': 'ibm437',
+    'cp850': 'ibm850',
+    'cp866': 'ibm866',
+    'mac-roman': 'macintosh',
+}
+
+
+def charset_label(codec_name):
+    """Return the charset label to send for a canonical codec name."""
+    if codec_name in _CHARSET_LABELS:
+        return _CHARSET_LABELS[codec_name]
+    match = re.fullmatch(r'cp(125[0-8]|874)', codec_name)
+    if match:
+        return 'windows-' + match.group(1)
+    match = re.fullmatch(r'iso8859-(\d+)', codec_name)
+    if match:
+        return 'iso-8859-' + match.group(1)
+    return codec_name
+
+
 @blueprint.route(
     '/query_tool/download/<int:trans_id>',
     methods=["POST"],
     endpoint='query_tool_download'
 )
+@permissions_required(AllPermissionTypes.tools_query_tool)
 @pga_login_required
 def start_query_download_tool(trans_id):
     (status, error_msg, sync_conn, trans_obj,
@@ -2419,7 +2476,8 @@ def start_query_download_tool(trans_id):
 
         r = Response(
             encoded_gen(str_gen),
-            mimetype='{0}; charset={1}'.format(base_mimetype, output_encoding)
+            content_type='{0}; charset={1}'.format(
+                base_mimetype, charset_label(output_encoding))
         )
 
         import time
@@ -2467,6 +2525,7 @@ def start_query_download_tool(trans_id):
     '/download_binary_data/<int:trans_id>',
     methods=["POST"], endpoint='download_binary_data'
 )
+@permissions_required(AllPermissionTypes.tools_query_tool)
 @pga_login_required
 def download_binary_data(trans_id):
     """
@@ -2679,9 +2738,18 @@ def get_new_connection_data(sgid=None, sid=None):
             manager = driver.connection_manager(server.id)
             conn = manager.connection()
             connected = conn.connected()
-            server_group_data[server.servergroup.name].append({
+            group_name = server.servergroup.name
+            # The group the Object Explorer lists the server under, which
+            # for a shared server is the owner's, not the one in this
+            # user's overlay.
+            group_id = server.servergroup_id
+            # A user who does not own a shared server is shown their own
+            # view of it, never the owner's credentials.
+            server = driver._manager_source(server)
+            server_group_data[group_name].append({
                 'label': server.name,
                 "value": server.id,
+                'sgid': group_id,
                 'image': server_icon_and_background(connected, manager,
                                                     server),
                 'fgcolor': server.fgcolor,
@@ -3171,6 +3239,7 @@ def _clear_saved_password(server):
     '/filter_dialog/<int:trans_id>',
     methods=["PUT"], endpoint='set_filter_data'
 )
+@permissions_required(AllPermissionTypes.tools_query_tool)
 @pga_login_required
 def set_filter_data(trans_id):
     """
@@ -3318,6 +3387,8 @@ def user_macros(json_resp=True):
     endpoint='nlq_chat_stream'
 )
 @pgCSRFProtect.exempt
+@permissions_required(AllPermissionTypes.tools_query_tool,
+                      AllPermissionTypes.tools_ai)
 @pga_login_required
 def nlq_chat_stream(trans_id):
     """
@@ -3609,6 +3680,8 @@ def _parse_explain_analysis(response_text):
     endpoint='explain_analyze_stream'
 )
 @pgCSRFProtect.exempt
+@permissions_required(AllPermissionTypes.tools_query_tool,
+                      AllPermissionTypes.tools_ai)
 @pga_login_required
 def explain_analyze_stream(trans_id):
     """

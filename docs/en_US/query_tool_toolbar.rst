@@ -146,6 +146,9 @@ Query Execution
    |                      |                                                                                                   |                |
    |                      |  * Select *Generic Plan* to include the information on the Generic Plan.                          |                |
    |                      |                                                                                                   |                |
+   |                      |  * Select *I/O* to include prefetch and I/O activity for scan nodes in EXPLAIN ANALYZE.           |                |
+   |                      |    This option is available on PostgreSQL 19 and later.                                           |                |
+   |                      |                                                                                                   |                |
    |                      |  * Select *Memory* to include the information on memory consumption by the query planning phase.  |                |
    |                      |                                                                                                   |                |
    |                      |  * Select *Serialize* to include information on the cost of serializing the query's output data,  |                |

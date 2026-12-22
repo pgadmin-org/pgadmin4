@@ -10,5 +10,5 @@ JOIN
 JOIN
     pg_catalog.pg_attribute a ON a.attrelid = c.oid AND NOT a.attisdropped AND a.attnum>0
 WHERE
-    c.oid = {{attrelid}}::OID
+    c.oid = {{ attrelid|qtLiteral(conn) }}::OID
 {% endif %}

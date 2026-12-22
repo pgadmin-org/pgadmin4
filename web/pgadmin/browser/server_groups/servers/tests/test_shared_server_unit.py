@@ -42,6 +42,9 @@ def _make_server(**overrides):
             'sslmode': 'verify-full',
             'sslcert': '/home/owner/.ssl/cert.pem',
             'sslkey': '/home/owner/.ssl/key.pem',
+            'sslpassword': 'owner-key-passphrase',
+            'oauth_client_secret': 'owner-oauth-secret',
+            'password': 'owner-param-password',
             'sslrootcert': '/home/owner/.ssl/ca.pem',
             'sslcrl': '/home/owner/.ssl/crl.pem',
             'sslcrldir': '/home/owner/.ssl/crl.d',
@@ -182,9 +185,13 @@ class TestGetSharedServerProperties(BaseTestGenerator):
     def test_strips_owner_ssl_paths(self):
         result = self._merge()
         cp = result.connection_params
-        # Owner had sslkey, sslrootcert, sslcrl, sslcrldir,
-        # passfile — SharedServer did not — should be removed.
+        # Owner had sslkey, sslpassword, oauth_client_secret, password,
+        # sslrootcert, sslcrl, sslcrldir and passfile, but the
+        # SharedServer did not, so they should be removed.
         self.assertNotIn('sslkey', cp)
+        self.assertNotIn('sslpassword', cp)
+        self.assertNotIn('oauth_client_secret', cp)
+        self.assertNotIn('password', cp)
         self.assertNotIn('sslcrl', cp)
         self.assertNotIn('sslcrldir', cp)
         self.assertNotIn('sslrootcert', cp)
@@ -286,6 +293,8 @@ class TestCreateSharedServerSanitization(BaseTestGenerator):
          dict(test_method='test_does_not_copy_passfile')),
         ('Copies tags from owner on creation',
          dict(test_method='test_copies_tags')),
+        ('Gives the SharedServer its own copy of the tags',
+         dict(test_method='test_tags_are_a_separate_copy')),
         ('Copies tunnel_port from owner',
          dict(test_method='test_copies_tunnel_port')),
         ('Copies tunnel_keep_alive from owner',
@@ -324,8 +333,9 @@ class TestCreateSharedServerSanitization(BaseTestGenerator):
         self._create()
         cp = self.captured_kwargs.get('connection_params', {})
         # Sensitive keys must be stripped
-        for key in ('sslcert', 'sslkey', 'sslrootcert',
-                    'sslcrl', 'sslcrldir', 'passfile'):
+        for key in ('sslcert', 'sslkey', 'sslpassword', 'sslrootcert',
+                    'sslcrl', 'sslcrldir', 'passfile',
+                    'oauth_client_secret', 'password'):
             self.assertNotIn(
                 key, cp,
                 'Sensitive key "{0}" should be stripped '
@@ -352,6 +362,19 @@ class TestCreateSharedServerSanitization(BaseTestGenerator):
         self.assertEqual(
             self.captured_kwargs.get('tags'),
             [{'text': 'prod', 'color': '#f00'}])
+
+    def test_tags_are_a_separate_copy(self):
+        # The SharedServer must not hold the owner's live list, or an
+        # edit to one user's tags would change the owner's.
+        owner_tags = [{'text': 'prod', 'color': '#f00'}]
+        self._create(_make_server(tags=owner_tags))
+        copied = self.captured_kwargs.get('tags')
+        self.assertEqual(copied, owner_tags)
+        self.assertIsNot(copied, owner_tags)
+        self.assertIsNot(copied[0], owner_tags[0])
+        copied[0]['text'] = 'changed'
+        copied.append({'text': 'extra', 'color': '#000'})
+        self.assertEqual(owner_tags, [{'text': 'prod', 'color': '#f00'}])
 
     def test_copies_tunnel_port(self):
         server = _make_server(tunnel_port=2222)

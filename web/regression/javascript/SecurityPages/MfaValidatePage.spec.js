@@ -63,6 +63,46 @@ describe('MfaValidatePage', ()=>{
     expect(ctrl.container.querySelector('input[name="mfa_method"]')).toHaveValue('email');
   });
 
+  it('includes the CSRF token in the form for either method', async ()=>{
+    // The validate form is CSRF-protected, so the POST must carry the token
+    // whichever method is selected; without it the POST would be rejected.
+    const views = (emailSelected)=>({
+      'email': {
+        id: 'email', label: 'Email', icon: '', selected: emailSelected,
+        view: {
+          description: 'description', otp_placeholder: 'otp_placeholder',
+          button_label: 'button_label',
+          button_label_sending: 'button_label_sending'
+        }
+      },
+      'authenticator': {
+        id: 'authenticator', label: 'Authenticator', icon: '',
+        selected: !emailSelected,
+        view: {auth_description: 'auth_description',
+          otp_placeholder: 'otp_placeholder'}
+      }
+    });
+
+    for (const emailSelected of [true, false]) {
+      let ctrl;
+      await act(async ()=>{
+        ctrl = await ctrlMount({
+          actionUrl: '/mfa/validate',
+          views: views(emailSelected),
+          logoutUrl: '/logout/url',
+          sendEmailUrl: '/send/email',
+          csrfHeader: 'csrfHeader',
+          csrfToken: 'some-token',
+        });
+      });
+      const csrfInput =
+        ctrl.container.querySelector('form input[name="csrf_token"]');
+      expect(csrfInput).not.toBeNull();
+      expect(csrfInput.value).toBe('some-token');
+      ctrl.unmount();
+    }
+  });
+
   it('email code input shown again after an invalid code', async ()=>{
     let ctrl;
     await act(async ()=>{

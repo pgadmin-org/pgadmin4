@@ -23,12 +23,15 @@ import config
 import flask
 from flask_security.utils import hash_password
 
-from pgadmin.authenticate.registry import AuthSourceRegistry
 from pgadmin.model import db, User
 from pgadmin.utils.constants import INTERNAL, KERBEROS, LDAP, OAUTH2
 from pgadmin.utils.route import BaseTestGenerator
-from regression.python_test_utils.test_utils import login_tester_account
+from regression.python_test_utils.test_utils import login_tester_account, \
+    load_ldap_auth_source
 from regression.python_test_utils.user_utils import add_user
+
+# pgAdmin only loads the LDAP source when it is configured, so load it here.
+LDAPAuthentication = load_ldap_auth_source().LDAPAuthentication
 
 USERNAME = 'locked-internal-user@example.com'
 PASSWORD = 'internal-password'
@@ -147,9 +150,9 @@ class LockedInternalAccountTestCase(BaseTestGenerator):
                              logs.output)
         return (res.status_code, res.headers.get('Location')), flashed
 
-    @patch.object(AuthSourceRegistry._registry[LDAP], 'search_ldap_user',
+    @patch.object(LDAPAuthentication, 'search_ldap_user',
                   return_value=[True, ''])
-    @patch.object(AuthSourceRegistry._registry[LDAP], 'connect')
+    @patch.object(LDAPAuthentication, 'connect')
     def runTest(self, connect_mock, search_mock):
         connect_mock.return_value = [True, 'Done'] if self.ldap_accepts \
             else [False, 'Invalid credentials']

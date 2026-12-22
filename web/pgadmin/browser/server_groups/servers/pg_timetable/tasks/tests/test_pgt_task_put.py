@@ -49,6 +49,13 @@ class PgtTaskPutTestCase(BaseTestGenerator):
             response = tasks_utils.api_put(self)
 
             utils.assert_status_code(self, response)
+
+            if ('live' in self.data and
+                    pgt_utils.pgtimetable_task_live_column_exists(self)):
+                self.assertEqual(
+                    pgt_utils.get_pgtimetable_task_live(self, self.task_id),
+                    self.data['live']
+                )
         else:
             if self.mocking_required:
                 with patch(self.mock_data["function_name"],

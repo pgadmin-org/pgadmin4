@@ -28,28 +28,28 @@ import {
 } from '../../../pgadmin/tools/sqleditor/static/js/components/QueryToolDataGrid';
 
 function mouseDown(columnKey, shiftKey) {
-  const selectCell = jest.fn();
+  const setActivePosition = jest.fn();
   const e = {shiftKey, preventGridDefault: jest.fn()};
-  onCellMouseDown({column: {key: columnKey}, selectCell}, e);
-  return {selectCell, e};
+  onCellMouseDown({column: {key: columnKey}, setActivePosition}, e);
+  return {setActivePosition, e};
 }
 
 describe('QueryToolDataGrid onCellMouseDown', () => {
   it('selects the row number cell on shift + mousedown', () => {
-    const {selectCell, e} = mouseDown(ROWNUM_KEY, true);
+    const {setActivePosition, e} = mouseDown(ROWNUM_KEY, true);
     expect(e.preventGridDefault).toHaveBeenCalled();
-    expect(selectCell).toHaveBeenCalled();
+    expect(setActivePosition).toHaveBeenCalled();
   });
 
   it('leaves shift + mousedown on a data cell to the grid', () => {
-    const {selectCell, e} = mouseDown('col1', true);
+    const {setActivePosition, e} = mouseDown('col1', true);
     expect(e.preventGridDefault).not.toHaveBeenCalled();
-    expect(selectCell).not.toHaveBeenCalled();
+    expect(setActivePosition).not.toHaveBeenCalled();
   });
 
   it('leaves a plain mousedown on the row number cell to the grid', () => {
-    const {selectCell, e} = mouseDown(ROWNUM_KEY, false);
+    const {setActivePosition, e} = mouseDown(ROWNUM_KEY, false);
     expect(e.preventGridDefault).not.toHaveBeenCalled();
-    expect(selectCell).not.toHaveBeenCalled();
+    expect(setActivePosition).not.toHaveBeenCalled();
   });
 });

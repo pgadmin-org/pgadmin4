@@ -24,6 +24,7 @@ from pgadmin.utils import PgAdminModule, filename_with_file_manager_path
 from pgadmin.utils.text_sanitize import sanitize_external_text
 from pgadmin.user_login_check import pga_login_required
 from pgadmin.utils.tls import ca_file_env
+from pgadmin.utils.tls_requests import mount_tls_adapter
 from flask import session, current_app, request
 from flask_babel import gettext as _
 
@@ -412,6 +413,28 @@ def _google_sdk():
     return SimpleNamespace(discovery=discovery, HttpError=HttpError)
 
 
+def _tls_http(credentials):
+    """
+    Return an authorised httplib2 client for googleapiclient's `http`
+    argument that honours TLS_MIN_VERSION. httplib2 only takes a minimum
+    version, so TLS_GROUPS does not apply to these API calls. The timeout
+    and redirect codes follow googleapiclient.http.build_http().
+    """
+    import socket
+    import google_auth_httplib2
+    import httplib2
+    from googleapiclient.http import DEFAULT_HTTP_TIMEOUT_SEC
+    from pgadmin.utils.tls import get_tls_min_version
+    timeout = socket.getdefaulttimeout()
+    if timeout is None:
+        timeout = DEFAULT_HTTP_TIMEOUT_SEC
+    http = httplib2.Http(timeout=timeout,
+                         tls_minimum_version=get_tls_min_version())
+    # Google APIs use 308 for resumable uploads, not as a redirect.
+    http.redirect_codes = http.redirect_codes - {308}
+    return google_auth_httplib2.AuthorizedHttp(credentials, http=http)
+
+
 class Google:
     def __init__(self, client_config=None):
         # Google cloud sql api versions. Only the discovery documents for
@@ -537,6 +560,7 @@ class Google:
             flow = InstalledAppFlow.from_client_config(
                 client_config=self._client_config, scopes=self._scopes,
                 redirect_uri=self._redirect_url)
+            mount_tls_adapter(flow.oauth2session)
             flow.fetch_token(authorization_response=authorization_response)
             self._credentials = flow.credentials
             self.credentials_json = \
@@ -581,7 +605,8 @@ class Google:
                     self._credentials.has_scopes(scopes):
                 # Defer Request (heavy import, user action only, cached)
                 from google.auth.transport.requests import Request
-                self._credentials.refresh(Request())
+                from pgadmin.utils.tls_requests import create_session
+                self._credentials.refresh(Request(session=create_session()))
                 return self._credentials
         return self._credentials
 
@@ -601,7 +626,7 @@ class Google:
             service = sdk.discovery.build(
                 'cloudresourcemanager',
                 self._cloud_resource_manager_api_version,
-                credentials=credentials)
+                http=_tls_http(credentials))
             req = service.projects().list()
             res = req.execute()
             for project in res.get('projects', []):
@@ -629,7 +654,7 @@ class Google:
             credentials = self._get_credentials(self._scopes)
             service = sdk.discovery.build('compute',
                                           self._compute_api_version,
-                                          credentials=credentials)
+                                          http=_tls_http(credentials))
             req = service.regions().list(project=project)
             res = req.execute()
             for item in res.get('items', []):
@@ -677,7 +702,7 @@ class Google:
             credentials = self._get_credentials(self._scopes)
             service = sdk.discovery.build('sqladmin',
                                           self._sqladmin_api_version,
-                                          credentials=credentials)
+                                          http=_tls_http(credentials))
             req = service.tiers().list(project=project)
             res = req.execute()
             for item in res.get('items', []):
@@ -729,7 +754,7 @@ class Google:
             credentials = self._get_credentials(self._scopes)
             service = sdk.discovery.build('sqladmin',
                                           self._sqladmin_api_version,
-                                          credentials=credentials)
+                                          http=_tls_http(credentials))
             req = service.flags().list()
             res = req.execute()
             for item in res.get('items', []):

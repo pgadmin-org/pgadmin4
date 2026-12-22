@@ -17,7 +17,12 @@ SELECT
             to_char((el.finished - el.last_run), 'HH24"h" MI"m" SS"s"')
     END AS duration,
     j.run_at,
-    CASE WHEN j.live THEN timetable.next_run(j.run_at) ELSE NULL END AS next_run,
+    -- timetable.next_run() only understands five-field cron expressions, and
+    -- raises an error for the @every, @after and @reboot forms.
+    CASE
+        WHEN j.live AND j.run_at NOT LIKE '@%' THEN timetable.next_run(j.run_at)
+        ELSE NULL
+    END AS next_run,
     COALESCE(ac.client_name, 'Not running') AS currently_running_on
 FROM
     timetable.chain j

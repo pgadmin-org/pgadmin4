@@ -28,7 +28,8 @@ from pgadmin.utils.driver import get_driver
 from pgadmin.utils.constants import PREF_LABEL_DISPLAY, \
     ERROR_MSG_TRANS_ID_NOT_FOUND
 from sqlalchemy import or_
-from pgadmin.authenticate import socket_permissions_required
+from pgadmin.authenticate import socket_login_required, \
+    socket_permissions_required
 from pgadmin import socketio
 from pgadmin.tools.user_management.PgAdminPermissions import AllPermissionTypes
 from pgadmin.utils.server_access import \
@@ -1030,6 +1031,7 @@ def compare_pre_validation(trans_id, source_sid, target_sid):
 
 
 @socketio.on('connect', namespace=SOCKETIO_NAMESPACE)
+@socket_login_required
 def connect():
     """
     Connect to the server through socket.

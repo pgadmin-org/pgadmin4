@@ -11,7 +11,10 @@
 import ColumnSchema from '../../../pgadmin/browser/server_groups/servers/databases/schemas/tables/columns/static/js/column.ui';
 import BaseUISchema from '../../../pgadmin/static/js/SchemaView/base_schema.ui';
 import _ from 'lodash';
-import {addNewDatagridRow, genericBeforeEach, getCreateView, getEditView, getPropertiesView} from '../genericFunctions';
+import {addNewDatagridRow, genericBeforeEach, getCreateView, getEditView, getPropertiesView, withBrowser} from '../genericFunctions';
+import SchemaView from '../../../pgadmin/static/js/SchemaView';
+import { act, render, screen } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import { initializeSchemaWithData } from './utils';
 
 class MockSchema extends BaseUISchema {
@@ -250,6 +253,71 @@ describe('ColumnSchema', ()=>{
       cltype: 'numeric',
       min_val_attprecision: -140391,
       max_val_attprecision: 140391,
+    });
+  });
+
+  describe('attgenerated', ()=>{
+    const getField = (schema)=>_.find(schema.fields, (f)=>f.id=='attgenerated');
+
+    it('offers STORED and VIRTUAL from PostgreSQL 18', ()=>{
+      let field = getField(createSchemaObj());
+      expect(field.min_version).toBe(180000);
+      expect(field.options.map((o)=>o.value)).toEqual(['s', 'v']);
+    });
+
+    it.each([
+      ['VIRTUAL on PostgreSQL 18', 180000, {colconstype: 'g'}, {attgenerated: 'v'}],
+      ['STORED on PostgreSQL 17', 170000, {colconstype: 'g'}, {attgenerated: 's'}],
+      ['nothing once a kind is chosen', 180000, {colconstype: 'g', attgenerated: 's'}, undefined],
+      ['nothing for a column that is not generated', 180000, {colconstype: 'n'}, undefined],
+      ['nothing for an existing column', 180000, {attnum: 2, colconstype: 'g'}, undefined],
+    ])('a new generated column defaults to %s', (_desc, version, state, expected)=>{
+      let schema = createSchemaObj();
+      schema.nodeInfo = {server: {version: version}};
+      expect(getField(schema).depChange(state)).toEqual(expected);
+    });
+
+    it('shows VIRTUAL when GENERATED is chosen in the dialog on PostgreSQL 18', async ()=>{
+      const SchemaViewWithBrowser = withBrowser(SchemaView);
+      let schema = createSchemaObj();
+      schema.nodeInfo = {server: {version: 180000}, schema: {}, table: {}};
+      const user = userEvent.setup();
+      await act(async ()=>{
+        render(<SchemaViewWithBrowser
+          formType='dialog'
+          schema={schema}
+          viewHelperProps={{mode: 'create', serverInfo: {type: 'pg', version: 180000}}}
+          onSave={()=>{/*This is intentional (SonarQube)*/}}
+          onClose={()=>{/*This is intentional (SonarQube)*/}}
+          onHelp={()=>{/*This is intentional (SonarQube)*/}}
+          onEdit={()=>{/*This is intentional (SonarQube)*/}}
+          onDataChange={()=>{/*This is intentional (SonarQube)*/}}
+          confirmOnCloseReset={false}
+          hasSQL={false}
+        />);
+      });
+      await user.click(screen.getByRole('tab', {name: 'Constraints'}));
+      expect(screen.queryByText('Kind')).toBeNull();
+      await user.click(screen.getByRole('button', {name: 'GENERATED'}));
+      expect(screen.getByText('Kind')).toBeInTheDocument();
+      expect(screen.getByText('VIRTUAL')).toBeInTheDocument();
+      expect(schema.state.data.attgenerated).toBe('v');
+    });
+
+    it('is shown only for a generated column', ()=>{
+      let schema = createSchemaObj();
+      let field = getField(schema);
+      expect(field.deps).toContain('colconstype');
+      expect(field.visible.call(schema, {colconstype: 'g'})).toBe(true);
+      expect(field.visible.call(schema, {colconstype: 'n'})).toBe(false);
+      expect(field.visible.call(schema, {colconstype: 'i'})).toBe(false);
+    });
+
+    it('can be set only on a new column', ()=>{
+      let schema = createSchemaObj();
+      let readonly = getField(schema).readonly;
+      expect(readonly.call(schema, {attnum: undefined, colconstype: 'g'})).toBe(false);
+      expect(readonly.call(schema, {attnum: 2, colconstype: 'g', attgenerated: 'v'})).toBe(true);
     });
   });
 

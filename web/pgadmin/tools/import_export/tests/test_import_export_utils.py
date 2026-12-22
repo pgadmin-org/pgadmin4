@@ -14,6 +14,8 @@ import uuid
 
 from regression import parent_node_dict
 
+from pgadmin.utils import IS_WIN
+
 from pgadmin.browser.server_groups.servers.databases.schemas.tables.tests \
     import utils as tables_utils
 from pgadmin.browser.server_groups.servers.databases.schemas.tests import \
@@ -23,6 +25,18 @@ from pgadmin.browser.server_groups.servers.databases.tests import utils as \
 from regression.python_test_utils import test_utils as utils
 from pgadmin.browser.server_groups.servers.databases.schemas.\
     tables.columns.tests import utils as columns_utils
+
+
+# The scenarios list the plain 'COPY' that is sent to psql everywhere but
+# Windows. Only Windows is still sent a psql \copy command (see
+# create_import_export_job() in pgadmin.tools.import_export), where the
+# keyword is lowercase and starts with a backslash.
+COPY_COMMAND = '\\copy' if IS_WIN else 'COPY'
+
+
+def expected_cmd_opt(opt):
+    """Translate an option a scenario expects for this platform."""
+    return COPY_COMMAND if opt == 'COPY' else opt
 
 
 def create_import_export_job(tester, url, params, assert_equal):
@@ -81,7 +95,7 @@ def run_import_export_job(tester, job_id, expected_params, assert_in,
 
     if expected_params['expected_cmd_opts']:
         for opt in expected_params['expected_cmd_opts']:
-            assert_in(opt, the_process['details']['cmd'])
+            assert_in(expected_cmd_opt(opt), the_process['details']['cmd'])
     if expected_params['not_expected_cmd_opts']:
         for opt in expected_params['not_expected_cmd_opts']:
             assert_not_in(opt, the_process['details']['cmd'])

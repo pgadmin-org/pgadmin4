@@ -42,16 +42,16 @@ on:
       - '.github/workflows/check-container-build.yml'
   pull_request:
     branches: [ "master" ]
+    # Pull requests build only when the packaging itself, or what it pulls
+    # in, changes. An ordinary code change rarely breaks a build, and the
+    # push to master after merging still builds on every web/** change.
     paths:
       - 'Dockerfile'
       - 'pkg/docker/**'
-      - 'web/**'
-      # Not the message catalogues: a .po change cannot break a build or a
-      # test, and check-translations already compiles them, which is the
-      # check that would catch a malformed one.
-      - '!web/pgadmin/translations/**'
+      - 'web/package.json'
+      - 'web/yarn.lock'
+      - 'web/.yarnrc.yml'
       - 'requirements.txt'
-      - 'docs/**'
       - '.dockerignore'
       - 'LICENSE'
       - '.github/workflows/check-container-build.yml'

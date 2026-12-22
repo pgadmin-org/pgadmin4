@@ -69,7 +69,9 @@ class KerberosLoginAuthSourceTestCase(BaseTestGenerator):
         self.authenticated_uid = add_user(self, AUTHENTICATED, KERBEROS)
         add_user(self, TYPED, KERBEROS, role_name='Administrator')
 
-    def runTest(self):
+    def _login_and_read_session(self):
+        """Run one Kerberos login with a fixed SPNEGO token and return
+        (negotiate_called, logged_in_user_id, pass_enc_key)."""
         source = AuthSourceRegistry._registry[KERBEROS]
         context = MagicMock(initiator_name=AUTHENTICATED)
 
@@ -82,14 +84,34 @@ class KerberosLoginAuthSourceTestCase(BaseTestGenerator):
             self.tester.login(TYPED, self.password, True,
                               headers={'Authorization': 'Negotiate CTOKEN'})
 
+        with self.tester.session_transaction() as sess:
+            return negotiate.called, sess.get('_user_id'), \
+                sess.get('pass_enc_key')
+
+    def runTest(self):
+        negotiate_called, user_id, key1 = self._login_and_read_session()
+
         expected_id = None
         if self.expect:
             with self.app.app_context():
                 expected = db.session.get(User, self.authenticated_uid)
                 expected_id = expected.get_id()
-        self.assertEqual(negotiate.called, bool(self.expect))
-        with self.tester.session_transaction() as sess:
-            self.assertEqual(sess.get('_user_id'), expected_id)
+        self.assertEqual(negotiate_called, bool(self.expect))
+        self.assertEqual(user_id, expected_id)
+
+        if self.expect:
+            # The password encryption key must be random, not derived from
+            # the SPNEGO token (whose start is a fixed ASN.1 header and the
+            # token length - much the same for every user, #10140).
+            self.assertGreaterEqual(len(key1), 32)
+
+            # Discriminating check: a second login with the identical token
+            # must still get a different key. A token-derived key would
+            # repeat; a random one cannot.
+            self.tester.logout()
+            _, _, key2 = self._login_and_read_session()
+            self.assertGreaterEqual(len(key2), 32)
+            self.assertNotEqual(key1, key2)
 
     def tearDown(self):
         self.tester.logout()

@@ -7,15 +7,22 @@
 //
 //////////////////////////////////////////////////////////////
 
-jest.mock('sources/clipboard', () => ({
-  copyToClipboard: jest.fn(),
-  getFromClipboard: jest.fn(),
-}));
+jest.mock('sources/clipboard', () => {
+  const actual = jest.requireActual('sources/clipboard');
+  return {...actual, copyToClipboard: jest.fn(actual.copyToClipboard)};
+});
 
+const actualClipboard = jest.requireActual('sources/clipboard');
 import * as clipboard from 'sources/clipboard';
+import { getClipboardExtra, clearClipboard } from 'sources/clipboard';
 import CopyData from '../../../pgadmin/tools/sqleditor/static/js/components/QueryToolDataGrid/CopyData';
 
+
 describe('CopyData quoting', () => {
+  beforeEach(() => {
+    clipboard.copyToClipboard.mockImplementation(() => Promise.resolve(true));
+  });
+
   const columns = [
     {key: 'id', name: 'id', cell: 'number'},
     {key: 'name', name: 'name', cell: 'string'},
@@ -63,5 +70,52 @@ describe('CopyData quoting', () => {
     expect(copied({
       quote_single_cell: quoteSingle, quoting: 'strings', field_separator: ',',
     }, rows, columns)).toBe('1,"a""b"\n2,"c"');
+  });
+});
+
+
+const storeColumns = [
+  {key: 'id', name: 'id', cell: 'number'},
+  {key: 'name', name: 'name', cell: 'string'},
+];
+const storeRows = [
+  {id: 1, name: 'one'},
+  {id: 2, name: null},
+];
+
+describe('CopyData paste', ()=>{
+  beforeEach(()=>{
+    clipboard.copyToClipboard.mockImplementation(actualClipboard.copyToClipboard);
+    localStorage.clear();
+    sessionStorage.clear();
+    clearClipboard();
+    Object.defineProperty(navigator, 'clipboard', {
+      value: {writeText: jest.fn(()=>Promise.resolve())},
+      configurable: true,
+    });
+  });
+
+  it('pastes back the rows it copied, without using browser storage', ()=>{
+    const copyData = new CopyData();
+    copyData.copyRowsToCsv(storeRows, storeColumns, false);
+    expect(navigator.clipboard.writeText).toHaveBeenCalledWith('1\t"one"\n2\t');
+    expect(copyData.getCopiedRows()).toEqual([['1', 'one'], ['2', '']]);
+    /* The raw rows are kept for telling NULLs from empty strings. */
+    expect(JSON.parse(getClipboardExtra().rows)).toEqual(storeRows);
+    expect(localStorage.length).toBe(0);
+    expect(sessionStorage.length).toBe(0);
+  });
+
+  it('skips the header row when pasting rows copied with headers', ()=>{
+    const copyData = new CopyData();
+    copyData.copyRowsToCsv(storeRows, storeColumns, true);
+    expect(copyData.getCopiedRows()).toEqual([['1', 'one'], ['2', '']]);
+  });
+
+  it('has nothing to paste after the clipboard is cleared', ()=>{
+    const copyData = new CopyData();
+    copyData.copyRowsToCsv(storeRows, storeColumns, false);
+    clearClipboard();
+    expect(copyData.getCopiedRows()).toEqual([]);
   });
 });

@@ -1,0 +1,2 @@
+ALTER PUBLICATION test_publication_except
+    SET ALL TABLES, ALL SEQUENCES;

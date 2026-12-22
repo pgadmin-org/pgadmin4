@@ -11,10 +11,12 @@ import MainMenuFactory from './MainMenuFactory';
 import _ from 'lodash';
 import { checkMasterPassword, showQuickSearch } from '../../../static/js/Dialogs/index';
 import { send_heartbeat, stop_heartbeat } from './heartbeat';
+import { recordRecentServer } from '../../../dashboard/static/js/recent_servers';
 import getApiInstance from '../../../static/js/api_instance';
 import usePreferences, { setupPreferenceBroadcast } from '../../../preferences/static/js/store';
 import checkNodeVisibility from '../../../static/js/check_node_visibility';
 import {appAutoUpdateNotifier} from '../../../static/js/helpers/appAutoUpdateNotifier';
+import { getUpgradeCheckParams } from '../../../static/js/helpers/upgradeCheckParams';
 
 define('pgadmin.browser', [
   'sources/gettext', 'sources/url_for', 'sources/pgadmin',
@@ -191,6 +193,8 @@ define('pgadmin.browser', [
         'pgadmin:server:disconnect', stop_heartbeat.bind(obj)
       );
 
+      obj.Events.on('pgadmin:server:connected', recordRecentServer);
+
       obj.check_corrupted_db_file();
       obj.Events.on('pgadmin:browser:tree:add', obj.onAddTreeNode.bind(obj));
       obj.Events.on('pgadmin:browser:tree:update', obj.onUpdateTreeNode.bind(obj));
@@ -272,8 +276,9 @@ define('pgadmin.browser', [
     },
 
     check_version_update: async function(trigger_update_check=false) {
+      const params = await getUpgradeCheckParams(trigger_update_check);
       getApiInstance().get(
-        url_for('misc.upgrade_check') + '?trigger_update_check=' + trigger_update_check
+        url_for('misc.upgrade_check') + params
       ).then((res)=> {
         const data = res.data.data;
         window.electronUI?.sendDataForAppUpdate({

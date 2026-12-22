@@ -8,7 +8,6 @@
 //////////////////////////////////////////////////////////////
 import React, {useContext, useCallback, useEffect, useState} from 'react';
 import { styled } from '@mui/material/styles';
-import { Box } from '@mui/material';
 import { PgButtonGroup, PgIconButton } from '../../../../../../static/js/components/Buttons';
 import FolderRoundedIcon from '@mui/icons-material/FolderRounded';
 import KeyboardArrowDownIcon from '@mui/icons-material/KeyboardArrowDown';
@@ -36,7 +35,7 @@ import { LayoutDocker } from '../../../../../../static/js/helpers/Layout';
 import CloseRunningDialog from '../dialogs/CloseRunningDialog';
 import { useApplicationState } from '../../../../../../settings/static/ApplicationStateProvider';
 
-const StyledBox = styled(Box)(({theme}) => ({
+const StyledBox = styled('div')(({theme}) => ({
   padding: '2px 4px',
   display: 'flex',
   alignItems: 'center',
@@ -74,7 +73,7 @@ export const RESTORABLE_TOOLBAR_OPTIONS = [
   'open_in_new_tab',
   'explain_verbose', 'explain_costs', 'explain_buffers', 'explain_timing',
   'explain_summary', 'explain_settings', 'explain_wal', 'explain_generic_plan',
-  'explain_memory', 'explain_serialize_text', 'explain_serialize_binary',
+  'explain_memory', 'explain_io', 'explain_serialize_text', 'explain_serialize_binary',
 ];
 
 // Keep only the known options with boolean values from saved tab state.
@@ -98,6 +97,7 @@ export function MainToolBar({containerRef, onFilterClick, onManageMacros, onAddT
     queryToolCtxRef.current = queryToolCtx;
   }, [queryToolCtx]);
   const queryToolConnCtx = useContext(QueryToolConnectionContext);
+  const supportsExplainIO = queryToolConnCtx.serverVersion >= 190000;
   const modalId = MODAL_DIALOGS.QT_CONFIRMATIONS;
 
   const [highlightFilter, setHighlightFilter] = useState(false);
@@ -179,10 +179,11 @@ export function MainToolBar({containerRef, onFilterClick, onManageMacros, onAddT
       wal: analyze ? Boolean(checkedMenuItems['explain_wal']) : false,
       generic_plan: analyze ? false: Boolean(checkedMenuItems['explain_generic_plan']),
       memory: Boolean(checkedMenuItems['explain_memory']),
+      io: analyze && supportsExplainIO && Boolean(checkedMenuItems['explain_io']),
       serialize_binary: analyze ? Boolean(checkedMenuItems['explain_serialize_binary']) : false,
       serialize_text: analyze ? Boolean(checkedMenuItems['explain_serialize_text']) : false,
     });
-  }, [checkedMenuItems]);
+  }, [checkedMenuItems, supportsExplainIO]);
 
   const explainAnalyse = useCallback(()=>{
     explain(true);
@@ -360,8 +361,10 @@ export function MainToolBar({containerRef, onFilterClick, onManageMacros, onAddT
     eventBus.registerListener(QUERY_TOOL_EVENTS.LOAD_FILE_DONE, ()=>{
       setDisableButton('save', true);
     });
-    eventBus.registerListener(QUERY_TOOL_EVENTS.SAVE_FILE_DONE, ()=>{
-      setDisableButton('save', true);
+    eventBus.registerListener(QUERY_TOOL_EVENTS.SAVE_FILE_DONE, (_fileName, success, isDirty)=>{
+      if(success) {
+        setDisableButton('save', !isDirty);
+      }
     });
     eventBus.registerListener(QUERY_TOOL_EVENTS.DATAGRID_CHANGED, (isDirty)=>{
       setDisableButton('save-data', !isDirty);
@@ -834,6 +837,10 @@ export function MainToolBar({containerRef, onFilterClick, onManageMacros, onAddT
           onClick={checkMenuClick}>{gettext('Generic Plan')}</PgMenuItem>
         <PgMenuItem hasCheck value="explain_memory" checked={checkedMenuItems['explain_memory']}
           onClick={checkMenuClick}>{gettext('Memory')}</PgMenuItem>
+        {supportsExplainIO && (
+          <PgMenuItem hasCheck value="explain_io" checked={Boolean(checkedMenuItems.explain_io)}
+            onClick={checkMenuClick}>{gettext('I/O')}</PgMenuItem>
+        )}
         <PgSubMenu alignCheck key="SERIALIZE" label={gettext('Serialize')}>
           <PgMenuItem hasCheck value="explain_serialize_text" checked={checkedMenuItems['explain_serialize_text']}
             onClick={checkMenuClick}>{gettext('Text')}</PgMenuItem>

@@ -7,7 +7,7 @@
 //
 //////////////////////////////////////////////////////////////
 
-import { render, screen, waitFor } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import axios from 'axios';
 import MockAdapter from 'axios-mock-adapter';
@@ -15,6 +15,7 @@ import Theme from '../../../../pgadmin/static/js/Theme';
 import {
   StarfleetPasswordContent,
 } from '../../../../pgadmin/misc/cloud/static/js/StarfleetPasswordDialog';
+import { copyToClipboard, getFromClipboard } from 'sources/clipboard';
 
 const SAVE_URL = '/misc/cloud/starfleet/save_password/7';
 
@@ -85,6 +86,24 @@ describe('StarfleetPasswordContent', ()=>{
     expect(screen.queryByRole('textbox')).not.toBeInTheDocument();
     expect(screen.queryByRole('button', {name: 'Save password'})).not.toBeInTheDocument();
     expect(screen.queryByRole('button', {name: 'Copy'})).not.toBeInTheDocument();
+  });
+
+  it('copies the password to the system clipboard only, never to pgAdmin storage', async ()=>{
+    const writeText = jest.fn(()=>Promise.resolve());
+    Object.defineProperty(navigator, 'clipboard', {value: {writeText}, configurable: true});
+    localStorage.clear();
+    sessionStorage.clear();
+    await copyToClipboard('earlier grid rows');
+    renderDialog(makeNode());
+    /* fireEvent rather than userEvent, which installs its own clipboard. */
+    fireEvent.click(screen.getByRole('button', {name: 'Copy'}));
+    await waitFor(()=>expect(writeText).toHaveBeenCalledWith('Not-A-Real-Password-1'));
+    expect(getFromClipboard()).toBeNull();
+    for(const storage of [localStorage, sessionStorage]) {
+      for(let i = 0; i < storage.length; i++) {
+        expect(storage.getItem(storage.key(i))).not.toContain('Not-A-Real-Password-1');
+      }
+    }
   });
 
   it('calls onClose when Close is clicked', async ()=>{

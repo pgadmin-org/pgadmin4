@@ -63,13 +63,12 @@ _build_runtime() {
     fi
 
     pushd "${BUILD_ROOT}" > /dev/null || exit
-        while true;do
-            wget "https://github.com/electron/electron/releases/download/v${ELECTRON_VERSION}/electron-v${ELECTRON_VERSION}-darwin-${ARCH}.zip" && break
-            rm "electron-v${ELECTRON_VERSION}-darwin-${ARCH}.zip"
-        done
+        curl --fail --silent --show-error --location \
+             --retry 5 --retry-all-errors --retry-delay 10 \
+             -o "electron-v${ELECTRON_VERSION}-darwin-${ARCH}.zip" \
+             "https://github.com/electron/electron/releases/download/v${ELECTRON_VERSION}/electron-v${ELECTRON_VERSION}-darwin-${ARCH}.zip"
         unzip "electron-v${ELECTRON_VERSION}-darwin-${ARCH}.zip"
     popd > /dev/null || exit
-    # WGET END
 
 
     mv "${BUILD_ROOT}/Electron.app" "${BUNDLE_DIR}"
@@ -81,6 +80,7 @@ _build_runtime() {
     cp -R "${SOURCE_DIR}/runtime/src" "${BUNDLE_DIR}/Contents/Resources/app/"
     cp "${SOURCE_DIR}/runtime/package.json" "${BUNDLE_DIR}/Contents/Resources/app/"
     cp "${SOURCE_DIR}/runtime/.yarnrc.yml" "${BUNDLE_DIR}/Contents/Resources/app/"
+    cp "${SOURCE_DIR}/runtime/yarn.lock" "${BUNDLE_DIR}/Contents/Resources/app/"
 
     # Install the runtime node_modules, then replace the package.json
     pushd "${BUNDLE_DIR}/Contents/Resources/app/" > /dev/null || exit
@@ -90,10 +90,17 @@ _build_runtime() {
             exit 1
         fi
         yarn set version "${YARN_VERSION}"
+        # Install from the committed lockfile, failing if it does not match
+        # package.json. 'yarn workspaces focus' has no --immutable option and
+        # silently re-resolves anything the lockfile does not cover, so a full
+        # immutable install (without running build scripts, such as the
+        # electron download) checks the lockfile first, and the focused
+        # install then drops the dev dependencies.
+        yarn install --immutable --mode=skip-build
         yarn workspaces focus --production
 
-        # remove the yarn cache
-        rm -rf .yarn .yarn*
+        # remove the yarn cache and lockfile
+        rm -rf .yarn .yarn* yarn.lock
     popd > /dev/null || exit
 }
 
@@ -621,6 +628,24 @@ _set_codesign_args() {
                    --sign "${DEVELOPER_ID}")
 }
 
+# codesign with --timestamp asks Apple's timestamp server to countersign, and
+# that server intermittently fails to answer, which codesign reports as "A
+# timestamp was expected but was not found". That says nothing about the
+# signature itself, so retry a few times, backing off, before failing the
+# build.
+_codesign_retry() {
+    local attempt attempts=5
+    for attempt in $(seq 1 "${attempts}"); do
+        codesign "$@" && return 0
+        if [ "${attempt}" -lt "${attempts}" ]; then
+            echo "codesign failed (attempt ${attempt} of ${attempts}); retrying in $((attempt * 15)) seconds."
+            sleep $((attempt * 15))
+        fi
+    done
+    echo "codesign failed ${attempts} times; giving up."
+    return 1
+}
+
 _codesign_binaries() {
     echo "Purging build-machine pollution (pycache) before signing..."
     find "${BUNDLE_DIR}" -name "__pycache__" -type d -exec rm -rf {} +
@@ -637,13 +662,13 @@ _codesign_binaries() {
                awk -F":" '{print $1}' | \
                uniq)
     do
-        codesign "${CODESIGN_ARGS[@]}" "$i"
+        _codesign_retry "${CODESIGN_ARGS[@]}" "$i"
     done
     unset IFS
 
     echo Signing "${BUNDLE_DIR}" libraries...
     while IFS= read -r lib; do
-        codesign "${CODESIGN_ARGS[@]}" "${lib}"
+        _codesign_retry "${CODESIGN_ARGS[@]}" "${lib}"
     done < <(find "${BUNDLE_DIR}" -type f -name "*.dylib*")
 }
 
@@ -651,7 +676,7 @@ _codesign_bundle() {
     # CODESIGN_ARGS is set by _codesign_binaries, which always runs first and
     # signs ad-hoc when there is no Developer ID; see _set_codesign_args.
     echo Signing "${BUNDLE_DIR}"...
-    codesign "${CODESIGN_ARGS[@]}" "${BUNDLE_DIR}"
+    _codesign_retry "${CODESIGN_ARGS[@]}" "${BUNDLE_DIR}"
 
     echo "Verifying the signature from bundle dir..."
     codesign --verify --deep --verbose=4 "${BUNDLE_DIR}"
@@ -710,7 +735,37 @@ open(sys.argv[2], "w").write(tpl)' "${template}" "${plist}"
     }
 }
 
+_check_dmg_ds_store() {
+    # dmg.DS_Store holds the disk image's window and icon layout, and its
+    # background image alias records the path of the volume it was made on,
+    # /Volumes/<name>. On a volume with any other name Finder ignores the
+    # background and the icon positions without complaint, so the image would
+    # ship unstyled whilst the build succeeded. The name is read from the file
+    # itself, so this cannot drift from what the file actually contains.
+    local ds_store="${SCRIPT_DIR}/dmg.DS_Store"
+    local expected
+
+    expected=$(strings -a "${ds_store}" | sed -n 's|^.\{0,1\}/Volumes/||p' | sort -u)
+
+    if [ -z "${expected}" ] || [ "$(echo "${expected}" | wc -l)" -ne 1 ]; then
+        echo "ERROR: Could not find a single volume name in ${ds_store}."
+        echo "       See 'Disk image layout' in pkg/mac/README.md."
+        exit 1
+    fi
+
+    if [ "${expected}" != "${APP_NAME}" ]; then
+        echo "ERROR: ${ds_store} was made for a volume named '${expected}', but"
+        echo "       APP_NAME is '${APP_NAME}', so the disk image would have no"
+        echo "       background or icon layout. Regenerate the file for the new"
+        echo "       name as described under 'Disk image layout' in"
+        echo "       pkg/mac/README.md."
+        exit 1
+    fi
+}
+
 _create_dmg() {
+    _check_dmg_ds_store
+
     # Build the image straight from a staged directory, rather than mounting a
     # read/write volume, populating it and unmounting again.
     #
@@ -754,20 +809,42 @@ _create_dmg() {
     ln -s /Applications "${stage}/Applications"
 
     # C marks the volume root as having a custom icon, so .VolumeIcon.icns is
-    # used; E hides the bundle's extension in Finder. These are what create-dmg
-    # set via --volicon and --hide-extension.
+    # used. This is what create-dmg set via --volicon.
+    #
+    # Nothing may set attributes on the bundle itself: it is already signed,
+    # and a com.apple.FinderInfo attribute on it (which is what SetFile -a E,
+    # create-dmg's --hide-extension, wrote to hide the .app extension) makes
+    # `codesign --verify --strict` reject the app on the volume and wherever
+    # it is copied to. Finder hides the extension of an application anyway.
+    # See issue #11002.
     SetFile -a C "${stage}" || echo "WARNING: could not set the custom icon attribute"
-    SetFile -a E "${stage}/${APP_NAME}.app" || echo "WARNING: could not hide the bundle extension"
 
+    echo "Verifying the staged bundle's signature strictly..."
+    codesign --verify --deep --strict --verbose=2 "${stage}/${APP_NAME}.app" || {
+        echo 'ERROR: The staged bundle failed strict signature verification.'
+        exit 1
+    }
+
+    # hdiutil occasionally fails with "Resource busy" on the hosted runners,
+    # so it gets a few attempts before the build fails.
     echo "Creating the disk image..."
-    rm -f "${DMG_NAME}"
-    hdiutil create \
-        -srcfolder "${stage}" \
-        -volname "${APP_NAME}" \
-        -fs HFS+ \
-        -format UDBZ \
-        -ov \
-        "${DMG_NAME}" || { echo 'ERROR: Failed to create the disk image.'; exit 1; }
+    local attempt attempts=3
+    for attempt in $(seq 1 "${attempts}"); do
+        rm -f "${DMG_NAME}"
+        hdiutil create \
+            -srcfolder "${stage}" \
+            -volname "${APP_NAME}" \
+            -fs HFS+ \
+            -format UDBZ \
+            -ov \
+            "${DMG_NAME}" && break
+        if [ "${attempt}" -eq "${attempts}" ]; then
+            echo 'ERROR: Failed to create the disk image.'
+            exit 1
+        fi
+        echo "hdiutil create failed (attempt ${attempt} of ${attempts}); retrying in 30 seconds."
+        sleep 30
+    done
 
     _attach_dmg_eula
 
@@ -788,7 +865,7 @@ _codesign_dmg() {
 
     # Sign the .app
     echo Signing disk image...
-    codesign --force --verify --verbose --timestamp \
+    _codesign_retry --force --verify --verbose --timestamp \
              --options runtime \
              -i org.pgadmin.pgadmin4 \
              --sign "${DEVELOPER_ID}" \

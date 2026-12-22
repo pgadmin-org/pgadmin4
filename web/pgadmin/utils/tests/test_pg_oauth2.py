@@ -1070,7 +1070,7 @@ class TestExchangeOAuthAccessToken(
                 ISSUER,
             )
 
-    @patch('pgadmin.utils.pg_oauth2.requests.post')
+    @patch('pgadmin.utils.pg_oauth2.requests.Session.post')
     @patch('pgadmin.utils.pg_oauth2._get_current_oauth_client')
     @patch('pgadmin.utils.pg_oauth2._get_pgadmin_oauth_token')
     def case_exchange_returns_access_token(
@@ -1149,7 +1149,7 @@ class TestExchangeOAuthAccessToken(
         self.assertEqual(kwargs['timeout'], (5, 30))
         self.assertFalse(kwargs['allow_redirects'])
 
-    @patch('pgadmin.utils.pg_oauth2.requests.post')
+    @patch('pgadmin.utils.pg_oauth2.requests.Session.post')
     @patch('pgadmin.utils.pg_oauth2._get_current_oauth_client')
     @patch('pgadmin.utils.pg_oauth2._get_pgadmin_oauth_token')
     def case_client_secret_post_authenticates_pgadmin_for_database_audience(
@@ -1198,7 +1198,7 @@ class TestExchangeOAuthAccessToken(
         self.assertEqual(fields['subject_token'], ['subject-access-token'])
         self.assertEqual(fields['scope'], ['openid'])
 
-    @patch('pgadmin.utils.pg_oauth2.requests.post')
+    @patch('pgadmin.utils.pg_oauth2.requests.Session.post')
     @patch('pgadmin.utils.pg_oauth2._refresh_pgadmin_oauth_token')
     @patch('pgadmin.utils.pg_oauth2._get_pgadmin_oauth_token')
     @patch('pgadmin.utils.pg_oauth2._get_current_oauth_client')
@@ -1238,7 +1238,7 @@ class TestExchangeOAuthAccessToken(
             'supports client_secret_basic or client_secret_post',
         )
 
-    @patch('pgadmin.utils.pg_oauth2.requests.post')
+    @patch('pgadmin.utils.pg_oauth2.requests.Session.post')
     @patch('pgadmin.utils.pg_oauth2._get_current_oauth_client')
     @patch('pgadmin.utils.pg_oauth2._get_pgadmin_oauth_token')
     def case_exchange_uses_discovered_token_endpoint(
@@ -1275,7 +1275,7 @@ class TestExchangeOAuthAccessToken(
             self.DISCOVERED_TOKEN_ENDPOINT
         )
 
-    @patch('pgadmin.utils.pg_oauth2.requests.post')
+    @patch('pgadmin.utils.pg_oauth2.requests.Session.post')
     @patch('pgadmin.utils.pg_oauth2._get_current_oauth_client')
     @patch('pgadmin.utils.pg_oauth2._get_pgadmin_oauth_token')
     def case_exchange_fails_when_provider_metadata_cannot_be_loaded(
@@ -1302,7 +1302,7 @@ class TestExchangeOAuthAccessToken(
         oauth_client.load_server_metadata.assert_called_once_with()
         post.assert_not_called()
 
-    @patch('pgadmin.utils.pg_oauth2.requests.post')
+    @patch('pgadmin.utils.pg_oauth2.requests.Session.post')
     @patch('pgadmin.utils.pg_oauth2._get_current_oauth_client')
     @patch('pgadmin.utils.pg_oauth2._get_pgadmin_oauth_token')
     def case_exchange_rejects_disabled_tls_verification(
@@ -1327,7 +1327,7 @@ class TestExchangeOAuthAccessToken(
         oauth_client.load_server_metadata.assert_not_called()
         post.assert_not_called()
 
-    @patch('pgadmin.utils.pg_oauth2.requests.post')
+    @patch('pgadmin.utils.pg_oauth2.requests.Session.post')
     @patch('pgadmin.utils.pg_oauth2._get_current_oauth_client')
     @patch('pgadmin.utils.pg_oauth2._get_pgadmin_oauth_token')
     def case_exchange_translates_request_timeout(
@@ -1354,7 +1354,7 @@ class TestExchangeOAuthAccessToken(
 
         post.assert_called_once()
 
-    @patch('pgadmin.utils.pg_oauth2.requests.post')
+    @patch('pgadmin.utils.pg_oauth2.requests.Session.post')
     @patch('pgadmin.utils.pg_oauth2._get_current_oauth_client')
     @patch('pgadmin.utils.pg_oauth2._get_pgadmin_oauth_token')
     def case_exchange_rejects_oauth_error_response(
@@ -1385,7 +1385,7 @@ class TestExchangeOAuthAccessToken(
 
         post.assert_called_once()
 
-    @patch('pgadmin.utils.pg_oauth2.requests.post')
+    @patch('pgadmin.utils.pg_oauth2.requests.Session.post')
     @patch('pgadmin.utils.pg_oauth2._get_current_oauth_client')
     @patch('pgadmin.utils.pg_oauth2._get_pgadmin_oauth_token')
     def case_exchange_rejects_non_dictionary_response(
@@ -1411,7 +1411,7 @@ class TestExchangeOAuthAccessToken(
 
         post.assert_called_once()
 
-    @patch('pgadmin.utils.pg_oauth2.requests.post')
+    @patch('pgadmin.utils.pg_oauth2.requests.Session.post')
     @patch('pgadmin.utils.pg_oauth2._get_current_oauth_client')
     @patch('pgadmin.utils.pg_oauth2._get_pgadmin_oauth_token')
     def case_exchange_rejects_invalid_access_token(
@@ -1452,7 +1452,7 @@ class TestExchangeOAuthAccessToken(
             len(invalid_tokens)
         )
 
-    @patch('pgadmin.utils.pg_oauth2.requests.post')
+    @patch('pgadmin.utils.pg_oauth2.requests.Session.post')
     @patch('pgadmin.utils.pg_oauth2._get_current_oauth_client')
     @patch('pgadmin.utils.pg_oauth2._get_pgadmin_oauth_token')
     def case_exchange_rejects_non_bearer_token(
@@ -1481,7 +1481,7 @@ class TestExchangeOAuthAccessToken(
 
         post.assert_called_once()
 
-    @patch('pgadmin.utils.pg_oauth2.requests.post')
+    @patch('pgadmin.utils.pg_oauth2.requests.Session.post')
     @patch('pgadmin.utils.pg_oauth2._get_current_oauth_client')
     @patch('pgadmin.utils.pg_oauth2._get_pgadmin_oauth_token')
     def case_exchange_omits_scope_when_not_configured(
@@ -1515,7 +1515,7 @@ class TestExchangeOAuthAccessToken(
                     post.call_args.kwargs['data'],
                 )
 
-    @patch('pgadmin.utils.pg_oauth2.requests.post')
+    @patch('pgadmin.utils.pg_oauth2.requests.Session.post')
     @patch('pgadmin.utils.pg_oauth2._get_current_oauth_client')
     @patch('pgadmin.utils.pg_oauth2._get_pgadmin_oauth_token')
     def case_exchange_uses_configured_scopes(
@@ -1582,7 +1582,7 @@ class TestGetPostgresOAuthToken(
         client_patch.start()
         self.addCleanup(client_patch.stop)
 
-    @patch('pgadmin.utils.pg_oauth2.requests.post')
+    @patch('pgadmin.utils.pg_oauth2.requests.Session.post')
     @patch('pgadmin.utils.pg_oauth2._refresh_pgadmin_oauth_token')
     @patch('pgadmin.utils.pg_oauth2._get_pgadmin_oauth_token')
     def _assert_issuer_rejected(

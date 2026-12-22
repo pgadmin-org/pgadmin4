@@ -171,8 +171,13 @@ export default function FormView({
   if(isTabView) {
     return (
       <>
-        <FormContentBox height="100%" display="flex" flexDirection="column"
-          className={className} ref={formRef} data-test="form-view">
+        <FormContentBox
+          className={className} ref={formRef} data-test="form-view"
+          sx={{
+            height: '100%',
+            display: 'flex',
+            flexDirection: 'column'
+          }}>
           <Box>
             <Tabs
               value={tabValue}
@@ -261,10 +266,14 @@ export default function FormView({
     return (
       <>
         <FormContentBox
-          height="100%" display="flex" flexDirection="column"
           className={className}
           ref={formRef}
           data-test="form-view"
+          sx={{
+            height: '100%',
+            display: 'flex',
+            flexDirection: 'column'
+          }}
         >
           <TabPanel
             value={tabValue} index={0}

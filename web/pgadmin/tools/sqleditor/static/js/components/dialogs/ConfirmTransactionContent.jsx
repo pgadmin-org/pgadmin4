@@ -11,7 +11,11 @@ import PropTypes from 'prop-types';
 export default function ConfirmTransactionContent({closeModal, text, onRollback, onCommit}) {
   return (
     <ModalContent>
-      <Box flexGrow="1" p={2}>{typeof(text) == 'string' ? HTMLReactParser(DOMPurify.sanitize(text)) : text}</Box>
+      <Box
+        sx={{
+          flexGrow: '1',
+          p: 2
+        }}>{typeof(text) == 'string' ? HTMLReactParser(DOMPurify.sanitize(text)) : text}</Box>
       <ModalFooter>
         <DefaultButton data-test="cancel" startIcon={<CloseIcon />} onClick={()=>{
           closeModal();

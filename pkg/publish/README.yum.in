@@ -16,7 +16,13 @@ To use this repository, first uninstall any pgAdmin repo packages that you may
 already have installed, for example; 'sudo rpm -e pgadmin4-fedora-repo' or 
 'sudo rpm -e pgadmin4-redhat-repo'. 
 
-Then to setup the repository for this set of builds on Fedora run:
+Then import the pgAdmin packaging key, so that the repository package can be
+verified. Fedora 45 and later refuse to install a package whose signature they
+cannot check:
+
+sudo rpm --import https://www.pgadmin.org/static/packages_pgadmin_org.pub
+
+Next, to set up the repository for this set of builds on Fedora run:
 
 sudo rpm -i @BASE_URL@/yum/@FEDORA_REPO_RPM@
 

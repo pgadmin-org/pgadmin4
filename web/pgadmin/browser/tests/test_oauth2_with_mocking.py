@@ -1272,9 +1272,14 @@ class Oauth2LoginMockTestCase(BaseTestGenerator):
         barrier = threading.Barrier(2, timeout=10)
         seen = {}
         errors = []
+        statuses = []
 
         def _fake_get_user_profile(self):
-            expected = session['oauth2_current_client']
+            # The callback consumes oauth2_current_client before login(),
+            # so tell the sessions apart by a key it leaves alone.
+            expected = session['test_expected_provider']
+            if 'oauth2_current_client' in session:
+                errors.append('oauth2_current_client was not consumed')
             barrier.wait()
             seen[expected] = self.oauth2_current_client
             # No profile, so the login fails without creating a user.
@@ -1285,7 +1290,9 @@ class Oauth2LoginMockTestCase(BaseTestGenerator):
                 client = self.app.test_client()
                 with client.session_transaction() as sess:
                     sess['oauth2_current_client'] = provider
-                client.get('/oauth2/authorize', follow_redirects=False)
+                    sess['test_expected_provider'] = provider
+                res = client.get('/oauth2/authorize', follow_redirects=False)
+                statuses.append(res.status_code)
             except Exception as e:
                 errors.append(e)
 
@@ -1301,6 +1308,8 @@ class Oauth2LoginMockTestCase(BaseTestGenerator):
                 t.join()
 
         self.assertEqual(errors, [])
+        # A 500 would otherwise only show up as an empty 'seen'.
+        self.assertEqual(statuses, [302, 302])
         self.assertEqual(seen, {provider_a: provider_a,
                                 provider_b: provider_b})
 

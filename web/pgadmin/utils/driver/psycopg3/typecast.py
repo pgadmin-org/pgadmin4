@@ -169,6 +169,27 @@ def register_string_typecasters(connection):
             connection.adapters.register_loader(typ, TextLoaderpgAdmin)
 
 
+def refresh_cursor_loaders(cur):
+    """
+    Apply loaders registered on a cursor to the result it already holds.
+
+    psycopg 3.3 does this itself whenever a loader is registered on a
+    cursor, but 3.2 (the newest that runs on Python 3.9) keeps using the
+    loaders that were in place when the query ran, so loaders registered
+    to download a result would otherwise be ignored. This does what 3.3's
+    BaseCursor._loaders_changed does.
+    """
+    if getattr(cur.adapters, '_register_loader_callback', None) or \
+            not hasattr(cur, '_tx'):
+        return
+
+    cur._tx = psycopg.adapt.Transformer(cur)
+    pos = cur._pos
+    if cur._iresult < len(cur._results):
+        cur._select_current_result(cur._iresult)
+        cur._pos = pos
+
+
 def register_numeric_typecasters(_cursor):
     # These original loader registration works on cursor level
 
@@ -180,6 +201,7 @@ def register_numeric_typecasters(_cursor):
                                      FloatLoader)
     _cursor.adapters.register_loader(20,
                                      IntLoader)
+    refresh_cursor_loaders(_cursor)
 
 
 def register_binary_typecasters(connection, bytea_as_hex=False):
@@ -202,6 +224,7 @@ def register_binary_typecasters(connection, bytea_as_hex=False):
     # Results are fetched in text format, so a binary bytea[] is never seen
     # in practice; keep the placeholder for it in both modes.
     connection.adapters.register_loader(1001, ByteaBinaryLoader)
+    refresh_cursor_loaders(connection)
 
 
 def register_array_to_string_typecasters(connection=None):
@@ -231,6 +254,7 @@ def register_binary_data_typecasters(cur):
 
     cur.adapters.register_loader(1001,
                                  ByteaBinaryDataLoader)
+    refresh_cursor_loaders(cur)
 
 
 class InetLoader(InetLoader):

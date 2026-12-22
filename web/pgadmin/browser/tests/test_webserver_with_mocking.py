@@ -75,6 +75,21 @@ class WebserverLoginMockTestCase(BaseTestGenerator):
             self.assertIsNotNone(
                 sess.get('_user_id'),
                 'Post-webserver-login session should contain _user_id')
+            key1 = sess.get('pass_enc_key')
+
+        # The webserver session's password encryption key must be a long
+        # random token, not the old 10 lowercase letters (#10140).
+        self.assertIsNotNone(key1)
+        self.assertGreaterEqual(len(key1), 32)
+
+        # A second webserver login must get a different random key.
+        self.tester.logout()
+        res2 = self.tester.login(None, None, True, None)
+        self.assertEqual(res2.status_code, 200)
+        with self.tester.session_transaction() as sess2:
+            key2 = sess2.get('pass_enc_key')
+        self.assertGreaterEqual(len(key2), 32)
+        self.assertNotEqual(key1, key2)
 
     def tearDown(self):
         pass

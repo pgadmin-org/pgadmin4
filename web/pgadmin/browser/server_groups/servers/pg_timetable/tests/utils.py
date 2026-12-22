@@ -143,7 +143,7 @@ def is_pgtimetable_installed_on_server(self):
         return False, "Error checking pgTimetable installation."
 
 
-def create_pgtimetable_chain(self, name):
+def create_pgtimetable_chain(self, name, run_at=None, live=False):
     connection = None
     try:
         connection = utils.get_db_connection(
@@ -160,11 +160,11 @@ def create_pgtimetable_chain(self, name):
         pg_cursor.execute(
             """
             INSERT INTO timetable.chain(
-                chain_name, live
+                chain_name, run_at, live
             ) VALUES (
-                '{0}'::text, false
+                %s::text, %s::text, %s::boolean
             ) RETURNING chain_id;
-            """.format(name)
+            """, (name, run_at, live)
         )
         chain_id = pg_cursor.fetchone()
         utils.set_isolation_level(connection, old_isolation_level)
@@ -323,6 +323,67 @@ def verify_pgtimetable_task(self):
         return count is not None and int(count) != 0
     except Exception:
         traceback.print_exc(file=sys.stderr)
+    finally:
+        if connection:
+            connection.close()
+
+
+def pgtimetable_task_live_column_exists(self):
+    """Return True only when a successful query confirms the column exists.
+
+    False means the query succeeded and timetable.task.live is absent.
+    """
+    connection = None
+    try:
+        connection = utils.get_db_connection(
+            self.server['db'],
+            self.server['username'],
+            self.server['db_password'],
+            self.server['host'],
+            self.server['port'],
+            self.server['sslmode']
+        )
+        pg_cursor = connection.cursor()
+        pg_cursor.execute(
+            "SELECT EXISTS("
+            "SELECT 1 FROM information_schema.columns "
+            "WHERE table_schema = 'timetable' AND table_name = 'task' AND "
+            "column_name = 'live'"
+            ");"
+        )
+        return bool(pg_cursor.fetchone()[0])
+    except Exception as exc:
+        self.fail(
+            "Could not check whether timetable.task.live exists: %s" % exc
+        )
+    finally:
+        if connection:
+            connection.close()
+
+
+def get_pgtimetable_task_live(self, task_id=None):
+    if task_id is None:
+        task_id = self.task_id
+    connection = None
+    try:
+        connection = utils.get_db_connection(
+            self.server['db'],
+            self.server['username'],
+            self.server['db_password'],
+            self.server['host'],
+            self.server['port'],
+            self.server['sslmode']
+        )
+        pg_cursor = connection.cursor()
+        pg_cursor.execute(
+            "SELECT live FROM timetable.task "
+            "WHERE task_id = '%s'::integer;" % task_id
+        )
+        result = pg_cursor.fetchone()
+        return bool(result[0]) if result else None
+    except Exception:
+        traceback.print_exc(file=sys.stderr)
+        return None
     finally:
         if connection:
             connection.close()

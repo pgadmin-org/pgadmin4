@@ -42,14 +42,25 @@ maintenance functions to be executed. Multiple versions are included in the
 following directories to allow use with different versions of the database
 server:
 
-* PostgreSQL 12: */usr/local/pgsql-12*
-* PostgreSQL 13: */usr/local/pgsql-13*
 * PostgreSQL 14: */usr/local/pgsql-14*
 * PostgreSQL 15: */usr/local/pgsql-15*
 * PostgreSQL 16: */usr/local/pgsql-16*
 * PostgreSQL 17: */usr/local/pgsql-17*
 * PostgreSQL 18: */usr/local/pgsql-18*
 * PostgreSQL 19: */usr/local/pgsql-19*
+
+Utilities for PostgreSQL 13 and earlier are not included, as those versions are
+no longer supported by the PostgreSQL community. The PostgreSQL 19 utilities,
+which are the default, are used with those servers instead.
+
+Older containers pre-filled */usr/local/pgsql-13* for PostgreSQL 13, so
+*Preferences -> Paths -> Binary paths* stored that path as soon as the panel
+was saved for any reason, even just to change another version's path. If an
+existing deployment's panel holds that saved PostgreSQL 13 path, it is kept
+across an upgrade to a container without it, and is tried before any default:
+backup, restore, maintenance and psql for PostgreSQL 13 servers then fail,
+since nothing checks that a saved path still exists. Clear that entry (or
+point it at */usr/local/pgsql-19*) after upgrading.
 
 The default binary paths set in the container are as follows:
 
@@ -61,8 +72,7 @@ The default binary paths set in the container are as follows:
         'pg-17': '/usr/local/pgsql-17',
         'pg-16': '/usr/local/pgsql-16',
         'pg-15': '/usr/local/pgsql-15',
-        'pg-14': '/usr/local/pgsql-14',
-        'pg-13': '/usr/local/pgsql-13'
+        'pg-14': '/usr/local/pgsql-14'
     }
 
 this may be changed in the :ref:`preferences`.
@@ -119,6 +129,13 @@ connections.
 When TLS is enabled, a certificate and key must be provided. Typically these
 should be stored on the host file system and mounted from the container. The
 expected paths are /certs/server.cert and /certs/server.key
+
+The listener requires TLS 1.3 by default. To also accept TLS 1.2 clients, set
+*PGADMIN_CONFIG_TLS_MIN_VERSION* to ``'TLSv1.2'``, including the quotes, as
+described under *PGADMIN_CONFIG_* below. For example, with *docker run*:
+``-e "PGADMIN_CONFIG_TLS_MIN_VERSION='TLSv1.2'"``, or in Docker
+Compose map syntax: ``PGADMIN_CONFIG_TLS_MIN_VERSION: "'TLSv1.2'"``. The same
+setting also governs pgAdmin's outbound HTTPS and LDAP connections.
 
 **PGADMIN_LISTEN_ADDRESS**
 

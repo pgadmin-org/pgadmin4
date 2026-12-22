@@ -19,7 +19,9 @@ const getDeferredDepChange = (currPath, newState, oldState, action) => {
       path: action.path,
       value: action.value,
       depChange: action.depChange,
-      oldState: _.cloneDeep(oldState),
+      /* The queue is kept, and its items carry their own oldState, so
+       * leaving it in would nest every earlier change. */
+      oldState: _.cloneDeep(_.omit(oldState, '__deferred__')),
     });
   }
 };
@@ -65,9 +67,14 @@ export const sessDataReducer = (state, action) => {
     // If there is any dep listeners get the changes.
     data = getDepChange(action.path, data, state, action);
     deferredList = getDeferredDepChange(
-      action.path, _.cloneDeep(data), state, action
+      action.path, _.cloneDeep(_.omit(data, '__deferred__')), state, action
     );
     data.__deferred__ = deferredList || [];
+    /* The queue's length can stay the same across changes, so this tells
+     * useSchemaState that a new queue needs its promises handled. */
+    if(data.__deferred__.length > 0) {
+      data.__deferredId = (data.__deferredId || 0) + 1;
+    }
     break;
 
   case SCHEMA_STATE_ACTIONS.ADD_ROW:
@@ -109,10 +116,6 @@ export const sessDataReducer = (state, action) => {
 
     break;
   }
-  case SCHEMA_STATE_ACTIONS.CLEAR_DEFERRED_QUEUE:
-    data.__deferred__ = [];
-    return data;
-
   case SCHEMA_STATE_ACTIONS.DEFERRED_DEPCHANGE:
     data = getDepChange(action.path, _.cloneDeep(data), state, action);
     break;

@@ -26,6 +26,14 @@ on:
         description: The tree to install from, without a trailing slash
         required: true
         type: string
+      expect:
+        description: >-
+          What the tree holds, as the JSON object snapshot.yml's assemble job
+          writes, so that a snapshot published with some builds missing is
+          tested on the builds it has. Empty means everything.
+        required: false
+        type: string
+        default: ''
 
   workflow_dispatch:
     inputs:
@@ -51,6 +59,12 @@ jobs:
   # for that.
   check:
     runs-on: ubuntu-24.04
+    outputs:
+      apt: ${{ steps.expect.outputs.apt }}
+      yum: ${{ steps.expect.outputs.yum }}
+      macos: ${{ steps.expect.outputs.macos }}
+      windows: ${{ steps.expect.outputs.windows }}
+      artefacts: ${{ steps.expect.outputs.artefacts }}
 
     steps:
       - name: Check the base URL
@@ -72,8 +86,60 @@ jobs:
               echo "The base URL may contain only letters, digits, dot, slash, underscore and hyphen." >&2
               exit 1; }
 
+      # The platforms each job below tests, as its matrix. The tables are the
+      # whole set; a snapshot that published only some of it says which, and
+      # the jobs for what it does not hold are skipped rather than failed, the
+      # snapshot run being red already from the build that is missing.
+      - name: Decide what to test
+        id: expect
+        env:
+          EXPECT: ${{ inputs.expect }}
+        run: |
+          set -euo pipefail
+          [ -n "${EXPECT}" ] || EXPECT='{"apt":"all","yum":"all","macos":"all","windows":true,"artefacts":"all"}'
+          printf '%s' "${EXPECT}" | jq -e 'type == "object"' >/dev/null || {
+              echo "expect is not a JSON object: ${EXPECT}" >&2; exit 1; }
+
+          APT='[
+            {"name":"bookworm","image":"debian:12"},
+            {"name":"trixie","image":"debian:13"},
+            {"name":"jammy","image":"ubuntu:22.04"},
+            {"name":"noble","image":"ubuntu:24.04"},
+            {"name":"resolute","image":"ubuntu:26.04"},
+            {"name":"stonking","image":"ubuntu:26.10"}]'
+          YUM='[
+            {"name":"rhel-9","image":"almalinux:9","family":"redhat"},
+            {"name":"rhel-10","image":"almalinux:10","family":"redhat"},
+            {"name":"fedora-44","image":"fedora:44","family":"fedora"},
+            {"name":"fedora-45","image":"fedora:45","family":"fedora"}]'
+          MACOS='[
+            {"name":"arm64","runner":"macos-15"},
+            {"name":"x64","runner":"macos-26-intel"}]'
+          ARTEFACTS='["tarball","wheel","docs","pdf","epub"]'
+
+          # A table filtered by the names listed under one key, or the whole
+          # table when the key says "all".
+          pick() {
+              jq -cn --argjson table "$2" --argjson expect "${EXPECT}" --arg key "$1" '
+                  ($expect[$key] // []) as $want
+                  | if $want == "all" then $table
+                    else [$table[]
+                          | select((if type == "object" then .name else . end) as $n
+                                   | any($want[]; . == $n))]
+                    end'
+          }
+
+          {
+              echo "apt=$(pick apt "${APT}")"
+              echo "yum=$(pick yum "${YUM}")"
+              echo "macos=$(pick macos "${MACOS}")"
+              echo "artefacts=$(pick artefacts "${ARTEFACTS}")"
+              echo "windows=$(jq -r '.windows == true' <<< "${EXPECT}")"
+          } | tee -a "${GITHUB_OUTPUT}"
+
   apt:
     needs: check
+    if: needs.check.outputs.apt != '[]'
     runs-on: ubuntu-24.04
 
     # The images default to sh, which has no pipefail, so every step that set
@@ -84,13 +150,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - { name: 'bookworm', image: 'debian:12' }
-          - { name: 'trixie',   image: 'debian:13' }
-          - { name: 'jammy',    image: 'ubuntu:22.04' }
-          - { name: 'noble',    image: 'ubuntu:24.04' }
-          - { name: 'resolute', image: 'ubuntu:26.04' }
-          - { name: 'stonking', image: 'ubuntu:26.10' }
+        include: ${{ fromJSON(needs.check.outputs.apt) }}
     container: ${{ matrix.image }}
 
     steps:
@@ -149,6 +209,7 @@ jobs:
 
   yum:
     needs: check
+    if: needs.check.outputs.yum != '[]'
     runs-on: ubuntu-24.04
 
     # The images default to sh, which has no pipefail, so every step that set
@@ -159,11 +220,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - { name: 'rhel-9',    image: 'almalinux:9',  family: 'redhat' }
-          - { name: 'rhel-10',   image: 'almalinux:10', family: 'redhat' }
-          - { name: 'fedora-44', image: 'fedora:44',    family: 'fedora' }
-          - { name: 'fedora-45', image: 'fedora:45',    family: 'fedora' }
+        include: ${{ fromJSON(needs.check.outputs.yum) }}
     container: ${{ matrix.image }}
 
     steps:
@@ -178,9 +235,19 @@ jobs:
           # points at the tree it shipped in, so nothing here names a URL twice.
           # It sets gpgcheck=1 and repo_gpgcheck=1, which is why no --nogpgcheck
           # appears below: a wrongly signed repository fails at this step.
-          RPM=$(curl -fsS "${BASE_URL}/yum/" \
+          #
+          # The key is imported first, as the README says, because the RPM is
+          # itself signed with it: Fedora 45's rpm refuses to install a package
+          # whose signature it cannot check, where Fedora 44's only warned.
+          rpm --import https://www.pgadmin.org/static/packages_pgadmin_org.pub
+          # The query string keeps a cached copy of the listing from being
+          # served. Without the message below, a listing lacking the RPM ends
+          # the step silently, grep's failure being fatal under pipefail.
+          RPM=$(curl -fsS "${BASE_URL}/yum/?acceptance=$(date +%s)" \
               | grep -oE "pgadmin4-${FAMILY}-repo-[0-9.-]+\.noarch\.rpm" \
-              | sort -u | tail -1)
+              | sort -u | tail -1) || {
+              echo "ERROR: no pgadmin4-${FAMILY}-repo RPM in ${BASE_URL}/yum/" >&2
+              exit 1; }
           echo "Repository package: ${RPM}"
           rpm -i "${BASE_URL}/yum/${RPM}"
           cat /etc/yum.repos.d/pgadmin4.repo
@@ -203,6 +270,7 @@ jobs:
   # workflow step that claimed to cover the gap only re-verified the installer.
   windows:
     needs: check
+    if: needs.check.outputs.windows == 'true'
     runs-on: windows-2025
     steps:
       - name: Download and install
@@ -301,13 +369,12 @@ jobs:
   # quarantine attribute.
   macos:
     needs: check
+    if: needs.check.outputs.macos != '[]'
     runs-on: ${{ matrix.runner }}
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - { name: 'arm64', runner: 'macos-15' }
-          - { name: 'x64',   runner: 'macos-26-intel' }
+        include: ${{ fromJSON(needs.check.outputs.macos) }}
     steps:
       - name: Download, mount and check
         env:
@@ -384,14 +451,17 @@ jobs:
   # published URL rather than on the server, which is what a user would get.
   artefacts:
     needs: check
+    if: needs.check.outputs.artefacts != '[]'
     runs-on: ubuntu-24.04
     steps:
       - name: Fetch and check
         env:
           BASE_URL: ${{ inputs.base-url }}
+          WANTED: ${{ needs.check.outputs.artefacts }}
         run: |
           set -euo pipefail
           mkdir -p dl && cd dl
+          wanted() { jq -e --arg k "$1" 'any(.[]; . == $k)' <<< "${WANTED}" >/dev/null; }
 
           listing=$(curl -fsS "${BASE_URL}/")
           fetch() {
@@ -402,32 +472,38 @@ jobs:
               echo "${name}"
           }
 
-          tarball=$(fetch 'pgadmin4-[0-9.]+\.tar\.gz')
-          wheel=$(fetch 'pgadmin4-[0-9.]+-py3-none-any\.whl')
-          docs=$(fetch 'pgadmin4-[0-9.]+-docs\.tar\.gz')
-          pdf=$(fetch 'pgadmin4-[0-9.]+\.pdf')
-          epub=$(fetch 'pgadmin4-[0-9.]+\.epub')
+          files=()
+          if wanted tarball; then tarball=$(fetch 'pgadmin4-[0-9.]+\.tar\.gz'); files+=("${tarball}"); fi
+          if wanted wheel; then wheel=$(fetch 'pgadmin4-[0-9.]+-py3-none-any\.whl'); files+=("${wheel}"); fi
+          if wanted docs; then docs=$(fetch 'pgadmin4-[0-9.]+-docs\.tar\.gz'); files+=("${docs}"); fi
+          if wanted pdf; then pdf=$(fetch 'pgadmin4-[0-9.]+\.pdf'); files+=("${pdf}"); fi
+          if wanted epub; then epub=$(fetch 'pgadmin4-[0-9.]+\.epub'); files+=("${epub}"); fi
 
           echo "=== signatures, as a user would verify them ==="
           export GNUPGHOME=$(mktemp -d); chmod 700 "${GNUPGHOME}"
           curl -fsS https://www.pgadmin.org/static/packages_pgadmin_org.pub | gpg --import
-          for f in "${tarball}" "${wheel}" "${docs}" "${pdf}" "${epub}"; do
+          for f in "${files[@]}"; do
               curl -fsS -O "${BASE_URL}/${f}.asc"
               gpg --verify "${f}.asc" "${f}"
           done
 
           echo "=== the documents are what they claim to be ==="
-          file "${pdf}" | grep -q 'PDF document'
-          file "${epub}" | grep -q 'EPUB'
-          # A truncated PDF still says PDF, so size is checked too.
-          [ "$(stat -c%s "${pdf}")" -gt 1000000 ] || { echo "PDF is implausibly small" >&2; exit 1; }
+          if wanted pdf; then
+              file "${pdf}" | grep -q 'PDF document'
+              # A truncated PDF still says PDF, so size is checked too.
+              [ "$(stat -c%s "${pdf}")" -gt 1000000 ] || { echo "PDF is implausibly small" >&2; exit 1; }
+          fi
+          if wanted epub; then file "${epub}" | grep -q 'EPUB'; fi
 
           echo "=== the tarballs contain what they should ==="
-          tar tzf "${tarball}" | grep -E '/web/pgAdmin4\.py$' >/dev/null
-          tar tzf "${tarball}" | grep -E '/requirements\.txt$' >/dev/null
-          tar tzf "${docs}" | grep -E 'index\.html$' >/dev/null
+          if wanted tarball; then
+              tar tzf "${tarball}" | grep -E '/web/pgAdmin4\.py$' >/dev/null
+              tar tzf "${tarball}" | grep -E '/requirements\.txt$' >/dev/null
+          fi
+          if wanted docs; then tar tzf "${docs}" | grep -E 'index\.html$' >/dev/null; fi
 
       - name: Install the wheel
+        if: contains(fromJSON(needs.check.outputs.artefacts), 'wheel')
         run: |
           set -euo pipefail
           cd dl

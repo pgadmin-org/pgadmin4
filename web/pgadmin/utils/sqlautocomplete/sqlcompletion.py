@@ -163,15 +163,58 @@ def _strip_named_query(txt):
     return txt
 
 
-function_body_pattern = re.compile(r"(\$[^$]*\$)([\s\S]*?)\1", re.M)
-
-
 def _find_function_body(text):
-    split = function_body_pattern.search(text)
-    return (split.start(2), split.end(2)) if split else (None, None)
+    """
+    Return the (start, end) offsets of the body of the first dollar-quoted
+    string in text, or (None, None) if there is none.
+
+    This gives the same result as searching with the regular expression
+    (\\$[^$]*\\$)([\\s\\S]*?)\\1, whose lazy body rescans the rest of the
+    text for every unterminated tag, so its cost grows with the number of
+    tags times the length of the text. It runs in linear time instead.
+
+    A tag cannot contain '$', so every occurrence of a tag, opening or
+    closing, spans two consecutive '$' characters. The candidate tags are
+    therefore exactly the spans between consecutive '$' positions, and a
+    tag has a closer only if the same span occurs again after the '$' that
+    ends it.
+    """
+    dollars = []
+    pos = text.find('$')
+    while pos != -1:
+        dollars.append(pos)
+        pos = text.find('$', pos + 1)
+
+    tags = [text[start:end + 1] for start, end in zip(dollars, dollars[1:])]
+    last_seen = {tag: idx for idx, tag in enumerate(tags)}
+
+    for idx, tag in enumerate(tags):
+        # tags[idx + 1] starts at the '$' closing this tag, so a closer
+        # must be at least two spans further on.
+        if last_seen[tag] >= idx + 2:
+            body_start = dollars[idx + 1] + 1
+            return body_start, text.find(tag, body_start)
+
+    return None, None
 
 
-def _statement_from_function(full_text, text_before_cursor, statement):
+# A CREATE FUNCTION body can itself contain a nested CREATE FUNCTION (a
+# function that creates a function, or one written out for a planner
+# debugging aid), each descent costing a fresh sqlparse.parse() of
+# whatever text remains from that point to the end. Genuine nesting is
+# never more than one or two levels deep; crafted input that nests
+# hundreds of times is not completing anything real, and left
+# unbounded, parsing it again at every level costs time that grows
+# with both the nesting depth and the remaining text's length, and
+# deep enough nesting exhausts Python's own recursion limit. Both are
+# avoided by simply not descending past a small, generous depth.
+_MAX_FUNCTION_NESTING = 3
+
+
+def _statement_from_function(full_text, text_before_cursor, statement,
+                             depth=0):
+    if depth >= _MAX_FUNCTION_NESTING:
+        return full_text, text_before_cursor, statement
     current_pos = len(text_before_cursor)
     body_start, body_end = _find_function_body(full_text)
     if body_start is None:
@@ -181,10 +224,12 @@ def _statement_from_function(full_text, text_before_cursor, statement):
     full_text = full_text[body_start:body_end]
     text_before_cursor = text_before_cursor[body_start:]
     parsed = sqlparse.parse(text_before_cursor)
-    return _split_multiple_statements(full_text, text_before_cursor, parsed)
+    return _split_multiple_statements(full_text, text_before_cursor, parsed,
+                                      depth + 1)
 
 
-def _split_multiple_statements(full_text, text_before_cursor, parsed):
+def _split_multiple_statements(full_text, text_before_cursor, parsed,
+                               depth=0):
     if len(parsed) > 1:
         # Multiple statements being edited -- isolate the current one by
         # cumulatively summing statement lengths to find the one that bounds
@@ -216,7 +261,7 @@ def _split_multiple_statements(full_text, text_before_cursor, parsed):
             token2 = statement.token_next(token1_idx)[1]
     if token2 and token2.value.upper() == "FUNCTION":
         full_text, text_before_cursor, statement = _statement_from_function(
-            full_text, text_before_cursor, statement
+            full_text, text_before_cursor, statement, depth
         )
     return full_text, text_before_cursor, statement
 

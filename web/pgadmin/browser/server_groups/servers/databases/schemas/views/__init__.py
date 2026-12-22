@@ -35,6 +35,7 @@ from pgadmin.model import Server
 from pgadmin.utils.server_access import get_server
 from pgadmin.misc.bgprocess.processes import BatchProcess, IProcessDesc
 from pgadmin.utils.constants import SERVER_NOT_FOUND
+from pgadmin.utils.exception import ExecuteError
 
 
 """
@@ -2077,21 +2078,189 @@ class MViewNode(ViewNode, VacuumSettings):
         if 'changed' not in data[vacuum_key]:
             return
 
+        # Previous values, as parsed from the reloptions
+        old_values = {
+            row['name']: row['value']
+            for row in old_data.get(vacuum_key, [])
+            if row.get('value') is not None
+        }
+
         for item in data[vacuum_key]['changed']:
-            old_data_item_key = item['name']
+            old_value = old_values.get(item['name'])
             if vacuum_key == 'vacuum_toast':
-                old_data_item_key = 'toast_' + item['name']
                 item['name'] = 'toast.' + item['name']
 
             if 'value' not in item.keys():
                 continue
             if item['value'] is None:
-                if old_data[old_data_item_key] != item['value']:
+                if old_value is not None:
                     data['vacuum_data']['reset'].append(item)
-            elif old_data[old_data_item_key] is None or \
-                float(old_data[old_data_item_key]) != \
-                    float(item['value']):
+            elif old_value is None or \
+                    MViewNode._vacuum_value_changed(old_value, item['value']):
                 data['vacuum_data']['changed'].append(item)
+
+    @staticmethod
+    def _vacuum_value_changed(old_value, new_value):
+        """
+        Return True if a vacuum setting value differs from the previous one,
+        comparing numerically where both are numbers.
+        """
+        try:
+            return float(old_value) != float(new_value)
+        except (TypeError, ValueError):
+            return str(old_value) != str(new_value)
+
+    @staticmethod
+    def _get_recreate_options(old_data, data):
+        """
+        Return the storage parameters for the WITH clause used when the
+        materialised view is dropped and recreated to change its definition:
+        the old reloptions (including any not shown in the vacuum grids)
+        merged with the changes in this save. Must be called after the
+        vacuum changes have been merged into data['vacuum_data'].
+        """
+        prefix = MViewNode.TOAST_STR
+        options = dict(
+            MViewNode._reloptions_to_dict(old_data.get('reloptions')))
+        options.update(
+            (prefix + name, value) for name, value in
+            MViewNode._reloptions_to_dict(
+                old_data.get('toast_reloptions')).items())
+
+        for key in ('fillfactor', 'toast_tuple_target'):
+            if key in data:
+                if data[key] in (None, ''):
+                    options.pop(key, None)
+                else:
+                    options[key] = data[key]
+
+        for vacuum_key, custom_key, enabled_key, name_prefix in (
+            ('vacuum_table', 'autovacuum_custom', 'autovacuum_enabled', ''),
+            ('vacuum_toast', 'toast_autovacuum', 'toast_autovacuum_enabled',
+             prefix)
+        ):
+            enabled_name = name_prefix + 'autovacuum_enabled'
+            # Turning the custom settings off resets the grid settings and
+            # autovacuum_enabled, as the ALTER path does
+            if data.get(custom_key) is False:
+                options.pop(enabled_name, None)
+                for row in old_data.get(vacuum_key, []):
+                    options.pop(name_prefix + row['name'], None)
+                continue
+
+            enabled = data.get(enabled_key)
+            if enabled in ('t', 'f'):
+                options[enabled_name] = 'true' if enabled == 't' else 'false'
+            elif enabled == 'x':
+                options.pop(enabled_name, None)
+
+        for item in data['vacuum_data']['reset']:
+            options.pop(item['name'], None)
+        for item in data['vacuum_data']['changed']:
+            custom_key = 'toast_autovacuum' \
+                if item['name'].startswith(prefix) else 'autovacuum_custom'
+            if data.get(custom_key) is not False:
+                options[item['name']] = str(item['value']).lower()
+
+        return [{'name': name, 'value': value}
+                for name, value in options.items()]
+
+    def _get_recreate_acl(self, old_data, data):
+        """
+        Work out the privileges a recreated materialised view should end up
+        with: the existing ones with this save's changes applied. Must be
+        called before the privilege changes in data are converted with
+        parse_priv_to_db, as that merges roles holding the same privileges
+        into one entry.
+        """
+        def same(priv, grantee, grantor):
+            return priv['grantee'] == grantee and \
+                (grantor is None or priv.get('grantor') == grantor)
+
+        acls = list(old_data.get('datacl') or [])
+        changes = data.get('datacl') or {}
+        for change in changes.get('deleted', []):
+            acls = [priv for priv in acls if not same(
+                priv, change['grantee'], change.get('grantor'))]
+        for change in changes.get('changed', []):
+            acls = [priv for priv in acls if not same(
+                priv, change.get('old_grantee', change['grantee']),
+                change.get('grantor'))]
+            acls.append(change)
+        acls.extend(changes.get('added', []))
+
+        # Changing the owner hands the old owner's privileges to the new
+        # one, as ALTER ... OWNER TO would have done.
+        old_owner = old_data.get('owner')
+        owner = data.get('owner') or old_owner
+        if owner != old_owner:
+            acls = [dict(priv, grantee=owner)
+                    if priv['grantee'] == old_owner else priv
+                    for priv in acls]
+
+        allowed_acl = self.allowed_acls.get('datacl', {}).get('acl', []) \
+            if self.allowed_acls else []
+        data['recreate_acl'] = parse_priv_to_db(acls, allowed_acl)
+
+        # CREATE gives the owner all privileges, and anyone else the
+        # creating role's default privileges name, so clear those before
+        # restoring the privileges above. The owner's are only cleared if
+        # the view had explicit privileges; otherwise it keeps the default.
+        status, rset = self.conn.execute_dict(render_template(
+            "/".join([self.template_path, 'sql/default_acl_grantees.sql']),
+            schema=data['schema'], owner=owner, conn=self.conn))
+        if not status:
+            raise ExecuteError(rset)
+
+        revoke = [self.qtIdent(self.conn, owner)] \
+            if owner and old_data.get('relacl') is not None else []
+        revoke.extend(row['grantee'] if row['grantee'] == 'PUBLIC'
+                      else self.qtIdent(self.conn, row['grantee'])
+                      for row in rset['rows'])
+        data['recreate_revoke'] = revoke
+
+    def _get_recreate_data(self, did, vid, old_data, data):
+        """
+        Dropping the materialised view to change its definition also drops
+        its security labels, extension dependencies and indexes, so work out
+        the full set of each that the recreated view should have (the
+        existing ones with this save's changes applied), and the SQL to
+        recreate its indexes. Privileges are handled by _get_recreate_acl.
+        """
+        # Security labels
+        labels = {label['provider']: label['label']
+                  for label in old_data.get('seclabels') or []}
+        changes = data.get('seclabels') or {}
+        for label in changes.get('deleted', []):
+            labels.pop(label['provider'], None)
+        for key in ('changed', 'added'):
+            for label in changes.get(key, []):
+                labels[label['provider']] = label['label']
+        data['recreate_seclabels'] = [
+            {'provider': provider, 'label': label}
+            for provider, label in labels.items()]
+
+        # Extension dependencies
+        data['recreate_extensions'] = data['dependsonextensions'] \
+            if 'dependsonextensions' in data \
+            else old_data['dependsonextensions']
+
+        # Indexes
+        from pgadmin.browser.server_groups.servers.databases.schemas. \
+            tables.indexes import utils as index_utils
+
+        status, rset = self.conn.execute_dict(render_template(
+            "/".join([self.index_template_path, self._NODES_SQL]), tid=vid))
+        if not status:
+            raise ExecuteError(rset)
+
+        data['recreate_indexes'] = [
+            index_utils.get_reverse_engineered_sql(
+                self.conn, schema=data['schema'], table=data['name'],
+                did=did, tid=vid, idx=row['oid'],
+                datlastsysoid=self._DATABASE_LAST_SYSTEM_OID,
+                template_path=None, with_header=False).strip('\n')
+            for row in rset['rows']]
 
     def _getSQL_existing(self, did, data, vid):
         """
@@ -2109,14 +2278,13 @@ class MViewNode(ViewNode, VacuumSettings):
         if 'schema' not in data:
             data['schema'] = res['schema']
 
-        if self.node_type == 'mview' and (
-            old_data.get('dependsonextensions') is None or
-            data.get('dependsonextensions') is None
-        ):
-            old_data['dependsonextensions'] = \
-                old_data.get('dependsonextensions') or []
+        old_data['dependsonextensions'] = \
+            old_data.get('dependsonextensions') or []
+        # Only a list sent by the client changes the extension
+        # dependencies; leaving it out keeps the existing ones.
+        if 'dependsonextensions' in data:
             data['dependsonextensions'] = \
-                data.get('dependsonextensions') or []
+                data['dependsonextensions'] or []
 
         # merge vacuum lists into one
         data['vacuum_data'] = {}
@@ -2127,6 +2295,20 @@ class MViewNode(ViewNode, VacuumSettings):
         self.merge_to_vacuum_data(old_data, data, 'vacuum_table')
         # table vacuum toast: separate list of changed and reset data for
         self.merge_to_vacuum_data(old_data, data, 'vacuum_toast')
+
+        # Storage parameters to keep if the view has to be recreated
+        data['recreate_options'] = self._get_recreate_options(old_data, data)
+
+        definition = (data.get('definition') or '').rstrip(';')
+        data['recreate'] = bool(definition) and \
+            definition != (old_data.get('definition') or '').rstrip(';')
+
+        try:
+            if data['recreate']:
+                self._get_recreate_acl(old_data, data)
+        except Exception as e:
+            current_app.logger.exception(e)
+            return None, internal_server_error(errormsg=str(e))
 
         # Privileges
         for aclcol in self.allowed_acls:
@@ -2140,6 +2322,8 @@ class MViewNode(ViewNode, VacuumSettings):
                         )
 
         try:
+            if data['recreate']:
+                self._get_recreate_data(did, vid, old_data, data)
             SQL = render_template("/".join(
                 [self.template_path,
                  self._SQL_PREFIX + self._UPDATE_SQL]), data=data,
@@ -2363,28 +2547,12 @@ class MViewNode(ViewNode, VacuumSettings):
 
         # Enable custom autovaccum only if one of the options is set
         # or autovacuum is set
-        res['rows'][0]['autovacuum_custom'] = any([
-            res['rows'][0]['autovacuum_vacuum_threshold'],
-            res['rows'][0]['autovacuum_vacuum_scale_factor'],
-            res['rows'][0]['autovacuum_analyze_threshold'],
-            res['rows'][0]['autovacuum_analyze_scale_factor'],
-            res['rows'][0]['autovacuum_vacuum_cost_delay'],
-            res['rows'][0]['autovacuum_vacuum_cost_limit'],
-            res['rows'][0]['autovacuum_freeze_min_age'],
-            res['rows'][0]['autovacuum_freeze_max_age'],
-            res['rows'][0]['autovacuum_freeze_table_age']]) \
+        res['rows'][0]['autovacuum_custom'] = \
+            self.has_custom_vacuum_settings(res['rows'][0], 'table') \
             or res['rows'][0]['autovacuum_enabled'] in ('t', 'f')
 
-        res['rows'][0]['toast_autovacuum'] = any([
-            res['rows'][0]['toast_autovacuum_vacuum_threshold'],
-            res['rows'][0]['toast_autovacuum_vacuum_scale_factor'],
-            res['rows'][0]['toast_autovacuum_analyze_threshold'],
-            res['rows'][0]['toast_autovacuum_analyze_scale_factor'],
-            res['rows'][0]['toast_autovacuum_vacuum_cost_delay'],
-            res['rows'][0]['toast_autovacuum_vacuum_cost_limit'],
-            res['rows'][0]['toast_autovacuum_freeze_min_age'],
-            res['rows'][0]['toast_autovacuum_freeze_max_age'],
-            res['rows'][0]['toast_autovacuum_freeze_table_age']]) \
+        res['rows'][0]['toast_autovacuum'] = \
+            self.has_custom_vacuum_settings(res['rows'][0], 'toast') \
             or res['rows'][0]['toast_autovacuum_enabled'] in ('t', 'f')
 
         res['rows'][0]['vacuum_settings_str'] = ''
@@ -2513,7 +2681,8 @@ class MViewNode(ViewNode, VacuumSettings):
                 '--port',
                 str(manager.local_bind_port) if manager.use_ssh_tunnel
                 else str(server.port),
-                '--username', server.username, '--dbname',
+                # Connect as the user's own role, not the owner's.
+                '--username', manager.user, '--dbname',
                 utility_conninfo(data['database'],
                                  utility_connection_params(manager, server)),
                 '--command', SQL

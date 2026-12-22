@@ -230,6 +230,11 @@ should list one container, marked `[Default Container]`, with `RSA` and
 here means Remote Desktop, the wrong driver mode, no restart since changing
 it, or a card that is not seated.
 
+After a renewal the card holds a container for each key pair, and the new
+one is not necessarily the default. It is the one not already named as the
+`Key Container` of the existing certificate in `certutil -store My`; see
+'Renewing the certificate' below.
+
 The other Certum providers are no use for this key: `cryptoCertum3 KSP` only
 sees the card's Secure profile, and the code-signing key is in the Common
 profile, whilst `cryptoCertum3 CSP` fails with `NTE_BAD_PROVIDER`.
@@ -244,6 +249,21 @@ store is why the build signs with `/sm`.
 `certutil -store My` will then show the certificate, issued by `Certum Code
 Signing 2021 CA`, with its `Cert Hash(sha1)` thumbprint and `No key provider
 information`, which is expected at this point.
+
+If it does not, look in the other stores before anything else. Card Manager
+has been seen to put the certificate in Local Machine, Other People
+(`AddressBook`) despite Personal being chosen:
+
+```powershell
+Get-ChildItem Cert:\LocalMachine -Recurse | Where-Object Issuer -like '*Certum Code Signing*'
+```
+
+If it turns up there, copy it into Personal as Administrator:
+
+```powershell
+[IO.File]::WriteAllBytes('signer.cer', (Get-Item Cert:\LocalMachine\AddressBook\<thumbprint>).Export('Cert'))
+certutil -addstore My signer.cer
+```
 
 ### 4. Link the certificate to the key
 
@@ -310,6 +330,41 @@ The one-step form, `signtool sign /sm /n "<certificate subject>" /fd sha256
 `SignerSign() failed. (-1073741275/0xc0000225)`. That is expected, and is not
 a setup fault; see below.
 
+### Renewing the certificate
+
+The certificate lasts a year, and a renewal is a new key pair on the same
+card rather than a new certificate for the old key, so steps 2 to 5 are
+repeated for it. Steps 0 and 1 are not, since the driver mode and reader are
+unchanged.
+
+The key pair is generated from Certum's website, not from Card Manager,
+whatever Certum's instructions appear to say: the "Generate key pair" button
+is on the certificate's activation page in the Certum shop, and it hands over
+to the Certum SignService application, which must be installed and running,
+to create the key on the card. Do it at the console, as SignService asks for
+the Common profile PIN, and generating the key can take several minutes.
+Once the certificate is issued, install it from Card Manager as in step 3
+and link it to the new container as in step 4.
+
+Two things to check afterwards:
+
+- **The subject name may change.** Certum has been known to change the
+  formatting of the name between renewals, such as dropping a comma or a
+  middle name, so check the new certificate's subject and update the
+  `PGADMIN_WINDOWS_CSC` repository variable to match. Until that is done,
+  builds carry on signing with the old certificate, which is a convenient way
+  to switch over at a moment of your choosing, but only until the old one
+  expires, after which the build fails. The old certificate can then
+  be left in the store, since its name no longer matches.
+- **The subject name may not change.** If the old and new certificates have
+  the same subject, `sign-files.bat` finds two and refuses to sign, and it
+  carries on refusing after the old one expires. Test the new one with
+  `/sha1 <thumbprint>` in place of `/n` in step 5, then take the old one out
+  of the store before the next build. This has not been needed yet, so
+  removing it (`certutil -delstore My "<old thumbprint>"`) is untested; as in
+  'Undoing it all', whether that can also delete the key on the card is not
+  known, so take a snapshot first.
+
 ### Undoing it all
 
 Restore the snapshot. Without one, set the proCertum driver back and restart,
@@ -326,8 +381,23 @@ certificate renewal is a settings change rather than a commit. The snapshot
 workflow fails immediately if it is unset, rather than quietly producing an
 unsigned installer that looks like a successful build.
 
+`Make.bat` signs two sets of files before building the installer. The first
+is named: the runtime executable, and the PostgreSQL and Kerberos utilities
+and libraries from winpgbuild. The second is found:
+`pkg\win32\list-unsigned.ps1` lists every `.exe`, `.dll`, `.pyd` and `.node`
+file under the staged `python` and `runtime` directories that has no
+signature, which in practice means the extension modules and libraries that
+pip installs from wheels, and anything Electron ships unsigned.
+Smart App Control refuses to load unsigned native code that Microsoft's
+reputation service does not know, so leaving those unsigned stops pgAdmin
+starting on machines that have it turned on
+([#11095](https://github.com/pgadmin-org/pgadmin4/issues/11095)). Files that
+are already signed, such as Python's own from python.org, keep their
+signature, and a file whose signature does not validate is reported and left
+alone. Once they are signed, the script is run again to check none remain.
+
 All signing goes through `pkg\win32\sign-files.bat`, called by `Make.bat` for
-the components it signs, and by Inno Setup (through `cmd /c`) for the
+the files it signs, and by Inno Setup (through `cmd /c`) for the
 installer and its uninstaller. For a set of files, it:
 
 1. exports the certificate's public part from the machine store, requiring
@@ -343,15 +413,20 @@ installer and its uninstaller. For a set of files, it:
 
 `/dg` names each digest after the file's name alone, so two files with the
 same name in one call would overwrite each other's digest; the script refuses
-such a call rather than sign one file with the other's signature. Everything
-`Make.bat` signs in one call comes from the one directory, so this does not
-arise in the build.
+such a call rather than sign one file with the other's signature. The named
+components all come from the one directory, so this does not arise for them,
+but the wheels do repeat names (SQLAlchemy has two `_util_cy` modules, for
+example), so `list-unsigned.ps1` splits the files it finds into batches with
+no repeated name. It also keeps each batch to about 6000 characters of paths,
+since `sign-files.bat` passes a whole batch to signtool on one `cmd.exe`
+command line, which is limited to 8191.
 
 Each `/ds` process asks for the PIN once, however many files it signs, and the
-PIN is not cached between processes, so a build raises three prompts: one for
-the components, and one each for Inno's installer and uninstaller. Each of
-Inno's retries (`SignToolRetryCount`, 2 by default) is another prompt. The
-helper answers them all.
+PIN is not cached between processes, so a build raises one prompt for the
+named components, one per batch of unsigned files, and
+one each for Inno's installer and uninstaller. Each of Inno's retries
+(`SignToolRetryCount`, 2 by default) is another prompt. The helper answers
+them all.
 
 ### Why not a single `signtool sign /fd sha256`
 
@@ -435,8 +510,8 @@ restart the helper, and rerun the job.
 
 **Every signing call prompts for the PIN.** Expected: the PIN is asked for
 once per process that uses the key, and is not cached between processes, so a
-build raises one prompt for the components and one each for the installer and
-the uninstaller. `certutil -store My` raises one too, because it runs a
+build raises one prompt for the named components, one per batch of unsigned
+files, and one each for the installer and the uninstaller. `certutil -store My` raises one too, because it runs a
 signature test.
 
 ## Fully unattended signing

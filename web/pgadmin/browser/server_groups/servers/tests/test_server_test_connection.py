@@ -122,5 +122,7 @@ class UnsavedServerPassexecDetailsTestCase(BaseTestGenerator):
             user = User.query.filter_by(id=group.user_id).first()
             server = Server(user_id=user.id, servergroup_id=group.id,
                             name='pga_test_connection_probe')
+            # The fourth value is the owner's SSH tunnel: none here.
             self.assertEqual(server_passexec_details(server),
-                             (user.username, user.auth_source, group.name))
+                             (user.username, user.auth_source, group.name,
+                              None))

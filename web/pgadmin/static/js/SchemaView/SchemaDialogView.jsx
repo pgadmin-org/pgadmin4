@@ -108,6 +108,8 @@ export default function SchemaDialogView({
         }
         onSaved?.();
       }).catch((err)=>{
+        // A save the user cancelled is not an error.
+        if(err?.cancelled) return;
         schemaState.setError({
           name: 'apierror',
           message: _.escape(parseApiError(err)),
@@ -271,7 +273,9 @@ export default function SchemaDialogView({
                   />
                 </Box>
             }
-            <Box marginLeft='auto'>
+            <Box sx={{
+              marginLeft: 'auto'
+            }}>
               {
                 // A schema can add buttons of its own for the dialog's
                 // mode, each given the schema state when clicked.

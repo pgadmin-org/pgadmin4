@@ -538,6 +538,12 @@ def utils():
     shared_storage_list, \
         restricted_shared_storage_list = get_shared_storage_list()
 
+    # The documentation is not built in a development checkout, so links
+    # to it fall back to the online copy.
+    help_bp = current_app.blueprints.get('help')
+    help_available = bool(help_bp and help_bp.static_folder and os.path.isfile(
+        os.path.join(help_bp.static_folder, 'index.html')))
+
     response = make_response(
         render_template(
             'browser/js/utils.js',
@@ -546,6 +552,7 @@ def utils():
             pg_help_path=pg_help_path,
             app_name=config.APP_NAME,
             app_version_int=config.APP_VERSION_INT,
+            help_available=help_available,
             pg_libpq_version=pg_libpq_version,
             support_ssh_tunnel=config.SUPPORT_SSH_TUNNEL,
             logout_url=get_logout_url(),
@@ -657,6 +664,7 @@ def check_corrupted_db_file():
 
 @blueprint.route("/master_password", endpoint="check_master_password",
                  methods=["GET"])
+@pga_login_required
 def check_master_password():
     """
     Checks if the master password is available in the memory
@@ -667,6 +675,7 @@ def check_master_password():
 
 @blueprint.route("/master_password", endpoint="reset_master_password",
                  methods=["DELETE"])
+@pga_login_required
 def reset_master_password():
     """
     Removes the master password and remove all saved passwords
@@ -686,6 +695,7 @@ def reset_master_password():
 
 @blueprint.route("/master_password", endpoint="set_master_password",
                  methods=["POST"])
+@pga_login_required
 def set_master_password():
     """
     Set the master password and store in the memory

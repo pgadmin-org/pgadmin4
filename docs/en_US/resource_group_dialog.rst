@@ -50,7 +50,7 @@ the *Resource Group* dialog:
     :alt: Resource Group dialog sql tab
     :align: center
 
-The example creates a resource group named *acctg* that sets *cpu_rate_limit*
+The example creates a resource group named *my_grp* that sets *cpu_rate_limit*
 to *2*, and *dirty_rate_limit* to *6144*.
 
 * Click the Info button (*i*) to access online SQL syntax reference material.

@@ -57,7 +57,7 @@ jobs:
     env:
       # The major version of the PostgreSQL release to pull from pgbuild,
       # matching DEFAULT_POSTGRESQL_VERSION on the buildfarm.
-      POSTGRES_MAJOR: '18'
+      POSTGRES_MAJOR: '19'
 
     steps:
       - uses: actions/checkout@v7

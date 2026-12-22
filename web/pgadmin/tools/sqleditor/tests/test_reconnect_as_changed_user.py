@@ -13,6 +13,7 @@ was changed to, not as the server's own user (#10613).
 """
 
 import importlib
+import inspect
 import pickle
 import unittest
 from types import SimpleNamespace
@@ -201,7 +202,9 @@ class TestSaveFailedReconnect(BaseTestGenerator):
                       return_value=(False, RECONNECT_ERROR, None, None,
                                     None, None)), \
                 patch(module + '._check_and_connect') as check_and_connect:
-            response = save.__wrapped__(1234)
+            # Unwrap every decorator layer (the login and Query Tool
+            # permission wrappers) to reach the raw view for a unit call.
+            response = inspect.unwrap(save)(1234)
 
         data = response.get_json()['data']
         self.assertFalse(data['status'])

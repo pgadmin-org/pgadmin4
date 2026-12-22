@@ -35,8 +35,9 @@ The Query Tool features two panels:
   to view the queries that have been executed in the session, a *Scratch Pad*
   which can be used to hold text snippets during editing, and an *AI Assistant*
   tab for generating SQL from natural language (when AI is configured). If the Scratch Pad is
-  closed, it can be re-opened (or additional ones opened) by right-clicking in
-  the SQL Editor and other panels and adding a new panel.
+  closed, it can be re-opened by right-clicking on any panel tab and selecting
+  *Add Panel*. Each Query Tool has a single Scratch Pad, so *Add Panel* only lists
+  it while it is closed.
 * The lower panel displays the *Data Output* panel. The tabbed panel displays
   the result set returned by a query, information about a query's execution plan,
   server messages related to the query's execution and any asynchronous
@@ -252,7 +253,8 @@ iteratively. For example, you can ask for a query and then follow up with
 your database structure. It supports SELECT, INSERT, UPDATE, DELETE, and DDL
 statements. All generated queries should be reviewed before execution. See
 :ref:`ai_data_handling` for details of the information that is transmitted to
-your configured LLM provider.
+your configured LLM provider, and :ref:`ai_security_model` for the privileges
+the AI Assistant's own queries run with.
 
 The Data Output Panel
 *********************

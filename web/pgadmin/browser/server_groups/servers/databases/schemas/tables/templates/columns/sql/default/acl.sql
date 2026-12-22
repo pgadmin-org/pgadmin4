@@ -25,13 +25,13 @@ FROM
     (SELECT attacl
         FROM pg_catalog.pg_attribute att
         WHERE att.attrelid = {{tid}}::oid
-        AND att.attnum = {{clid}}::int
+        AND att.attnum = {{ clid|int }}::int
     ) acl,
     (SELECT (d).grantee AS grantee, (d).grantor AS grantor, (d).is_grantable
         AS is_grantable, (d).privilege_type AS privilege_type FROM (SELECT
         pg_catalog.aclexplode(attacl) as d FROM pg_catalog.pg_attribute att
         WHERE att.attrelid = {{tid}}::oid
-        AND att.attnum = {{clid}}::int) a) d
+        AND att.attnum = {{ clid|int }}::int) a) d
     ) d
   LEFT JOIN pg_catalog.pg_roles g ON (d.grantor = g.oid)
   LEFT JOIN pg_catalog.pg_roles gt ON (d.grantee = gt.oid)

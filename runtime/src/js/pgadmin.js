@@ -18,6 +18,7 @@ import { setupMenu } from './menu.js';
 import contextMenu from 'electron-context-menu';
 import { setupDownloader } from './downloader.js';
 import { setupAutoUpdater, updateConfigAndMenus } from './autoUpdaterHandler.js';
+import { isAutoUpdateDisabled } from './auto_update_support.js';
 import { classifyWindowOpen, isAppUrl, isExternalUrl } from './window_policy.js';
 
 const configStore = new Store({
@@ -88,6 +89,10 @@ const gotTheLock = app.requestSingleInstanceLock();
 if (!gotTheLock) {
   app.quit();
 } else {
+  // Remove logs left behind by earlier runs, now that no other instance can
+  // be using them.
+  misc.pruneOldServerLogs();
+
   app.on('second-instance', () => {
     // Someone tried to run a second instance, we should focus our window.
     if (pgAdminMainScreen) {
@@ -643,7 +648,7 @@ ipcMain.handle('setStoreData', (_e, newValues) => {
   };
 });
 ipcMain.handle('getServerLogFile', () => misc.getServerLogFile());
-ipcMain.handle('readServerLog', () => misc.readServerLog());
+ipcMain.handle('readServerLog', (_e, pages) => misc.readServerLog(pages));
 ipcMain.on('restartApp', ()=>{
   app.relaunch();
   app.exit(0);
@@ -669,6 +674,7 @@ ipcMain.handle('checkPortAvailable', async (_e, fixedPort)=>{
   }
 });
 ipcMain.handle('openConfigure', openConfigure);
+ipcMain.handle('isAutoUpdateDisabled', () => isAutoUpdateDisabled());
 
 
 app.whenReady().then(() => {

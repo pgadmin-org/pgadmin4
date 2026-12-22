@@ -20,7 +20,7 @@ from pgadmin.browser.server_groups.servers.utils import parse_priv_from_db, \
     parse_priv_to_db, validate_options, tokenize_options
 from pgadmin.browser.utils import PGChildNodeView
 from pgadmin.utils.ajax import make_json_response, internal_server_error, \
-    make_response as ajax_response, gone
+    make_response as ajax_response, gone, bad_request
 from pgadmin.utils.driver import get_driver
 from config import PG_DEFAULT_DRIVER
 from pgadmin.tools.schema_diff.node_registry import SchemaDiffRegistry
@@ -168,6 +168,10 @@ class ForeignDataWrapperView(PGChildNodeView, SchemaDiffObjectCompare):
       - This function returns the handlers for the selected
         foreign data wrapper node
 
+    * get_connections(gid, sid, did)
+      - This function returns the connection functions for the selected
+        foreign data wrapper node (PostgreSQL 19 and later)
+
     * sql(gid, sid, did, fid):
       - This function will generate sql to show it in sql pane for
         the selected foreign data wrapper node.
@@ -207,10 +211,12 @@ class ForeignDataWrapperView(PGChildNodeView, SchemaDiffObjectCompare):
         'dependency': [{'get': 'dependencies'}],
         'dependent': [{'get': 'dependents'}],
         'get_handlers': [{}, {'get': 'get_handlers'}],
-        'get_validators': [{}, {'get': 'get_validators'}]
+        'get_validators': [{}, {'get': 'get_validators'}],
+        'get_connections': [{}, {'get': 'get_connections'}]
     })
 
-    keys_to_ignore = ['oid', 'oid-2', 'fdwhandler', 'fdwvalidator']
+    keys_to_ignore = ['oid', 'oid-2', 'fdwhandler', 'fdwvalidator',
+                      'fdwconnection']
 
     def check_precondition(f):
         """
@@ -564,7 +570,12 @@ class ForeignDataWrapperView(PGChildNodeView, SchemaDiffObjectCompare):
         # get the value of cascade and data
         cascade, data = self.get_delete_data(self.cmd, fid, request)
 
-        for fid in data['ids']:
+        try:
+            ids = self.validate_object_ids(data['ids'])
+        except ValueError as e:
+            return bad_request(errormsg=str(e))
+
+        for fid in ids:
             try:
                 # Get name of foreign data wrapper from fid
                 sql = render_template("/".join([self.template_path,
@@ -925,6 +936,41 @@ class ForeignDataWrapperView(PGChildNodeView, SchemaDiffObjectCompare):
                 data=res,
                 status=200
             )
+
+        except Exception as e:
+            return internal_server_error(errormsg=str(e))
+
+    @check_precondition
+    def get_connections(self, gid, sid, did):
+        """
+        This function returns the connection functions for the selected
+        foreign data wrapper node. Connection functions are only supported
+        by PostgreSQL 19 and later, so an empty list is returned for older
+        servers.
+
+        Args:
+            gid: Server Group ID
+            sid: Server ID
+            did: Database ID
+        """
+        res = []
+        if self.manager.version < 190000:
+            return make_json_response(data=res, status=200)
+
+        try:
+            sql = render_template("/".join([self.template_path,
+                                            'connections.sql']),
+                                  conn=self.conn)
+            status, r_set = self.conn.execute_2darray(sql)
+
+            if not status:
+                return internal_server_error(errormsg=r_set)
+
+            for row in r_set['rows']:
+                res.append({'label': row['schema_prefix_fdw_conn'],
+                            'value': row['schema_prefix_fdw_conn']})
+
+            return make_json_response(data=res, status=200)
 
         except Exception as e:
             return internal_server_error(errormsg=str(e))

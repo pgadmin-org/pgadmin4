@@ -28,7 +28,7 @@ import { styled } from '@mui/material/styles';
 export const ModalContext = React.createContext({});
 const MIN_HEIGHT = 190;
 const MIN_WIDTH = 500;
-const StyledBox = styled(Box)(({theme}) => ({
+const StyledBox = styled('div')(({theme}) => ({
   '& .Alert-footer': {
     display: 'flex',
     justifyContent: 'flex-end',
@@ -56,8 +56,18 @@ export function AlertContent({ text, confirm, okLabel = gettext('OK'), cancelLab
       : HTMLReactParser(DOMPurify.sanitize(text)))
     : text;
   return (
-    <StyledBox display="flex" flexDirection="column" height="100%">
-      <Box flexGrow="1" p={2} whiteSpace='pre-line'>{body}</Box>
+    <StyledBox
+      sx={{
+        display: 'flex',
+        flexDirection: 'column',
+        height: '100%'
+      }}>
+      <Box
+        sx={{
+          flexGrow: '1',
+          p: 2,
+          whiteSpace: 'pre-line'
+        }}>{body}</Box>
       <Box className='Alert-footer'>
         {confirm &&
           <DefaultButton startIcon={<CloseIcon />} onClick={onCancelClick}>{cancelLabel}</DefaultButton>
@@ -114,8 +124,17 @@ function confirmDelete(title, text, onDeleteClick, onCancelClick, deleteLabel = 
         closeModal();
       };
       return (
-        <StyledBox display="flex" flexDirection="column" height="100%">
-          <Box flexGrow="1" p={2}>
+        <StyledBox
+          sx={{
+            display: 'flex',
+            flexDirection: 'column',
+            height: '100%'
+          }}>
+          <Box
+            sx={{
+              flexGrow: '1',
+              p: 2
+            }}>
             {typeof (text) == 'string' ? HTMLReactParser(DOMPurify.sanitize(text)) : text}
           </Box>
           <Box className='Alert-footer'>
@@ -405,7 +424,9 @@ function ModalContainer({ id, title, content, dialogHeight, dialogWidth, onClose
                 <Box className='Modal-iconButtonStyle'><PgIconButton title={gettext('Minimize')} icon={<MinimizeDialogIcon  className='Modal-icon' />} size="xs" noBorder onClick={() => { setIsFullScreen(!isFullScreen); }} /></Box>
             }
 
-            <Box marginLeft="auto"><PgIconButton title={gettext('Close')} icon={<CloseIcon  />} size="xs" noBorder onClick={closeModal} /></Box>
+            <Box sx={{
+              marginLeft: 'auto'
+            }}><PgIconButton title={gettext('Close')} icon={<CloseIcon  />} size="xs" noBorder onClick={closeModal} /></Box>
           </Box>
         </DialogTitle>
       }

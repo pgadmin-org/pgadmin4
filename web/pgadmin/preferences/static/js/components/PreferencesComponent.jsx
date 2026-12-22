@@ -40,7 +40,7 @@ import LeftTree from './LeftTree';
 import RightPreference from './RightPreference';
 
 // --- Styled Components ---
-const Root = styled(Box)(({ theme }) => ({
+const Root = styled('div')(({ theme }) => ({
   height: '100%',
   display: 'flex',
   flexDirection: 'column',
@@ -357,7 +357,7 @@ export default function PreferencesComponent({panelId}) {
   const filteredItemIds = useMemo(()=>filteredList.map((item) => item.id), [filteredList]);
 
   return (
-    <Root height={'100%'}>
+    <Root>
       <Box className='PreferencesComponent-header'>
         <Box className='PreferencesComponent-actionBtn'>
           <PgButtonGroup>

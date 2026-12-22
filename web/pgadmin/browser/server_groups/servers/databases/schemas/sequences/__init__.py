@@ -25,7 +25,7 @@ from pgadmin.browser.utils import PGChildNodeView
 from pgadmin.tools.schema_diff.compare import SchemaDiffObjectCompare
 from pgadmin.tools.schema_diff.node_registry import SchemaDiffRegistry
 from pgadmin.utils.ajax import make_json_response, internal_server_error, \
-    make_response as ajax_response, gone
+    make_response as ajax_response, gone, bad_request
 from pgadmin.utils.driver import get_driver
 
 
@@ -487,7 +487,12 @@ class SequenceView(PGChildNodeView, SchemaDiffObjectCompare):
         cascade = self._check_cascade_operation()
 
         try:
-            for seid in data['ids']:
+            try:
+                ids = self.validate_object_ids(data['ids'])
+            except ValueError as e:
+                return bad_request(errormsg=str(e))
+
+            for seid in ids:
                 sql = render_template(
                     "/".join([self.template_path, self._PROPERTIES_SQL]),
                     scid=scid, seid=seid
@@ -617,7 +622,10 @@ class SequenceView(PGChildNodeView, SchemaDiffObjectCompare):
                             "Could not find the required parameter ({})."
                         ).format(arg)
                     )
-        sql, _ = self.get_SQL(gid, sid, did, data, scid, seid)
+        result = self.get_SQL(gid, sid, did, data, scid, seid)
+        if not isinstance(result, tuple):
+            return result
+        sql, _name = result
         # Most probably this is due to error
         if not isinstance(sql, str):
             return sql

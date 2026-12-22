@@ -25,4 +25,4 @@ EXPLAIN ({% if format -%}
   , SERIALIZE BINARY
 {%- endif %}{% if serialize_text -%}
   , SERIALIZE TEXT
-{%- endif %}) {{ sql }}
+{%- endif %}{% block additional_options %}{% endblock %}) {{ sql }}

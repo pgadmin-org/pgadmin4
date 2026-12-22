@@ -392,6 +392,19 @@ ALLOW_SAVE_PASSWORD = True
 # Maximum number of history queries stored per user/server/database
 MAX_QUERY_HIST_STORED = 20
 
+# Maximum length, in characters, of the query text the query tool will
+# offer autocomplete suggestions for. Suggestions are worked out by parsing
+# the whole text, which takes longer the larger it is, so beyond this length
+# none are offered -- silently, with no error, so text past the limit just
+# stops getting suggestions as it's typed. Set to 0 or None to remove the
+# limit, which is not recommended in server mode; a negative value instead
+# disables suggestions altogether (every query is "too long"). 50000
+# characters of ordinary text (not specially crafted) can already cost over
+# a second of CPU time to parse on every keystroke; 15000 keeps that well
+# under what feels instant while still covering all but unusually large
+# pasted text.
+AUTOCOMPLETE_MAX_QUERY_LENGTH = 15000
+
 ##########################################################################
 # Server-side session storage path
 #
@@ -494,6 +507,27 @@ UPGRADE_CHECK_KEY = 'pgadmin4'
 # uses the requests library's own bundle.
 CA_FILE = os.path.join(os.path.dirname(os.path.realpath(__file__)),
                        "cacert.pem")
+
+# The minimum TLS version for pgAdmin's own TLS connections: outbound HTTPS
+# requests (upgrade check, AI assistant, pgEdge Starfleet, OAuth2 login and
+# token requests, Azure and Google cloud deployment), LDAP over TLS and, in
+# the container, the Gunicorn HTTPS listener. It does not apply to Amazon Web
+# Services (boto3) calls, cloud deployment child processes or email.
+# Accepted values are 'TLSv1.2' and 'TLSv1.3'; anything else is logged and
+# TLSv1.3 is used. Lower this to 'TLSv1.2' only if a server you connect to
+# cannot do TLS 1.3. This does not affect connections to PostgreSQL servers;
+# use the SSL minimum protocol version setting of each server for those.
+TLS_MIN_VERSION = 'TLSv1.3'
+
+# An optional OpenSSL group list (for example 'X25519MLKEM768:X25519') used
+# for key exchange in the TLS connections above (except the Google cloud
+# deployment API calls), so that hybrid post-quantum groups can be preferred
+# or required. It is only applied when Python provides
+# ssl.SSLContext.set_groups (Python 3.15 or later); on older versions a
+# warning is logged and the setting is ignored. If OpenSSL rejects the list,
+# an error is logged and the defaults are used. None uses the defaults of
+# OpenSSL.
+TLS_GROUPS = None
 
 # Check if the detected browser is supported
 CHECK_SUPPORTED_BROWSER = True
@@ -1080,11 +1114,13 @@ MFA_FORCE_REGISTRATION = False
 MFA_SUPPORTED_METHODS = ["email", "authenticator"]
 
 # NOTE: Please set the 'Mail server settings' to use 'email' as two-factor
-#       authentication method. When email is turned off, a user registered
-#       only for 'email' must set up another method at their next login.
-#       That applies only whilst 'email' is in MFA_SUPPORTED_METHODS: if it
-#       is removed from the list, such a user is not asked for a second
-#       factor unless MFA_FORCE_REGISTRATION is True.
+#       authentication method. When email is turned off while 'email' is
+#       still in MFA_SUPPORTED_METHODS, a user registered only for 'email'
+#       keeps MFA enforced and can neither log in nor change their methods on
+#       their own: an administrator must re-enable mail, or remove 'email' from
+#       MFA_SUPPORTED_METHODS. Once 'email' is removed from the list, such a
+#       user is treated as having no second factor and is asked to set one
+#       up only if MFA_FORCE_REGISTRATION is True.
 
 # Subject for the email verification code
 # Default: <APP_NAME> - Verification Code
@@ -1096,6 +1132,21 @@ MFA_EMAIL_SUBJECT = None
 # must send a new one. Values below 1 are treated as 1 (the code is discarded
 # after the first wrong entry), so the number of attempts is never unlimited.
 MFA_EMAIL_CODE_MAX_ATTEMPTS = 5
+
+# Number of consecutive wrong verification codes a user may enter, with any
+# two-factor authentication method, before being logged out and made to wait
+# MFA_LOCKOUT_PERIOD seconds before trying again. A correct code resets the
+# count, and so does a pause of MFA_LOCKOUT_PERIOD seconds without an attempt.
+# Values below 1 are treated as 1, so the number of attempts is never
+# unlimited. The count is kept in memory by each pgAdmin process, so it is
+# lost when pgAdmin restarts. Anyone who knows a user's password can use up
+# that user's attempts, and so stop them logging in for MFA_LOCKOUT_PERIOD.
+MFA_MAX_ATTEMPTS = 5
+
+# Number of seconds a user must wait, after MFA_MAX_ATTEMPTS wrong codes,
+# before entering a verification code again. Values below 1 are treated as 1,
+# so 0 is a wait of one second, which is hardly a limit at all.
+MFA_LOCKOUT_PERIOD = 300
 
 ##########################################################################
 # PSQL tool settings
@@ -1180,7 +1231,19 @@ SERVER_HEARTBEAT_TIMEOUT = 30  # In seconds
 # user's own. Every user owns their own server groups and can give them any
 # name, so the group name proves nothing unless the owner is checked too.
 # Commands should decide whether to issue a password based on the pgAdmin
-# user and the server owner.
+# user and the server owner, and a command that issues passwords for more
+# than one database role should also check that PGADMIN_PASSEXEC_USERNAME is
+# a role that pgAdmin user may use on that server.
+#
+# Each user also sets their own SSH tunnel on a shared server, and the SSH
+# server decides where a tunnelled connection ends up, so a user who does
+# not own a shared server and whose tunnel host or port differs from the
+# owner's (including using a tunnel when the owner does not, or none when
+# the owner does) is not given any command, whether inherited or chosen by
+# them: a warning is logged and they are prompted for the password instead.
+# The tunnel username is not compared. PGADMIN_PASSEXEC_TUNNEL_HOST and
+# PGADMIN_PASSEXEC_TUNNEL_PORT give the tunnel the connection uses (port 22
+# if none was set), and are empty when there is no tunnel.
 #
 # Names may not start with "__". An empty dictionary (the default) turns the
 # feature off. This setting is applicable only for server mode.

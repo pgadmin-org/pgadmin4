@@ -240,6 +240,16 @@ Python Tests:
      Example 3) Exclude reverse engineered SQL test framework for all modules
          run 'python runtests.py --exclude resql'
 
+     The scenario files for a node live in version folders under its tests
+     directory (tests/<server type>/<version> or tests/<version>, where
+     <version> is default, 12_plus, 13_plus and so on). Every version folder
+     at or below the server's version is used: a scenario (.json) file in a
+     higher folder replaces one of the same name in a lower folder, and an
+     expected output file (.sql, .msql) is taken from the highest folder
+     that holds one of that name. A version folder therefore only needs the
+     scenario files, and expected output files, that are new or different
+     for that version.
+
 - Execute ui selenium tests in parallel using selenoid(selenium grid + docker)
     Example 1) Execute only all feature tests in parallel mode
      run 'python runtests.py --pkg feature_tests --parallel'

@@ -103,6 +103,60 @@ describe('CheckConstraintSchema', ()=>{
     expect(field.readonly.call(schemaObj, {oid: 1234})).toBe(true);
   });
 
+  it('the enforced switch is editable for an existing check constraint on PostgreSQL 19', ()=>{
+    let pg19Obj = new CheckConstraintSchema({server: {version: 190000}});
+    let field = _.find(pg19Obj.fields, (f)=>f.id=='conenforced');
+
+    expect(field.readonly({})).toBe(false);
+    expect(field.readonly({oid: 1234})).toBe(false);
+
+    /* In the table dialog, the server version comes from the table */
+    let inTableObj = new CheckConstraintSchema();
+    inTableObj.top = {getServerVersion: ()=>190000};
+    field = _.find(inTableObj.fields, (f)=>f.id=='conenforced');
+    expect(field.readonly({oid: 1234})).toBe(false);
+    inTableObj.top = {getServerVersion: ()=>180000};
+    expect(field.readonly({oid: 1234})).toBe(true);
+  });
+
+  it('enforcing an existing check constraint again restores its validation', ()=>{
+    let pg19Obj = new CheckConstraintSchema({server: {version: 190000}});
+    let field = _.find(pg19Obj.fields, (f)=>f.id=='convalidated');
+
+    pg19Obj.state = {initData: {oid: 1234, conenforced: true, convalidated: false}};
+    expect(field.depChange({oid: 1234, conenforced: true, convalidated: true}, ['conenforced']))
+      .toEqual({convalidated: false});
+    expect(field.readonly({oid: 1234, conenforced: true, convalidated: false})).toBe(true);
+
+    pg19Obj.state = {initData: {oid: 1234, conenforced: true, convalidated: true}};
+    expect(field.depChange({oid: 1234, conenforced: true, convalidated: true}, ['conenforced']))
+      .toEqual({convalidated: true});
+    expect(field.readonly({oid: 1234, conenforced: true, convalidated: true})).toBe(false);
+
+    /* Changing the switch itself is left alone */
+    expect(field.depChange({oid: 1234, conenforced: true, convalidated: false}, ['convalidated']))
+      .toBeUndefined();
+  });
+
+  it('enforcing a check constraint that was not enforced validates it', ()=>{
+    let pg19Obj = new CheckConstraintSchema({server: {version: 190000}});
+    let field = _.find(pg19Obj.fields, (f)=>f.id=='convalidated');
+
+    pg19Obj.state = {initData: {oid: 1234, conenforced: false, convalidated: true}};
+    expect(field.depChange({oid: 1234, conenforced: true, convalidated: true}, ['conenforced']))
+      .toEqual({convalidated: false});
+    expect(field.readonly({oid: 1234, conenforced: true, convalidated: false})).toBe(true);
+  });
+
+  it('finds the original check constraint in the table dialog', ()=>{
+    let inTableObj = new CheckConstraintSchema();
+    inTableObj.top = {
+      origData: {check_constraint: [{oid: 1234, conenforced: false}]},
+    };
+    expect(inTableObj.getOrigData({oid: 1234})).toEqual({oid: 1234, conenforced: false});
+    expect(inTableObj.getOrigData({oid: 5678})).toEqual({});
+  });
+
   it('validate', ()=>{
     expect(schemaObj.validate()).toBe(false);
   });

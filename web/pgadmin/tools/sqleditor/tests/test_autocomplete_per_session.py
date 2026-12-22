@@ -7,6 +7,7 @@
 #
 ##########################################################################
 
+import inspect
 import json
 from unittest.mock import MagicMock, patch
 
@@ -62,7 +63,9 @@ class TestAutocompletePerSession(BaseTestGenerator):
                          return_value=(True, None, conn, trans_obj, {})), \
             patch.object(sqleditor, 'SQLAutoComplete',
                          side_effect=self._fake_auto_complete):
-            response = view.__wrapped__(*args)
+            # Unwrap every decorator layer (the login and Query Tool
+            # permission wrappers) to reach the raw view for a unit call.
+            response = inspect.unwrap(view)(*args)
         if hasattr(response, 'data'):
             return json.loads(response.data.decode('utf-8'))['data']
         return response

@@ -28,7 +28,6 @@ export const SCHEMA_STATE_ACTIONS = {
   DELETE_ROW: 'delete_row',
   MOVE_ROW: 'move_row',
   RERENDER: 'rerender',
-  CLEAR_DEFERRED_QUEUE: 'clear_deferred_queue',
   DEFERRED_DEPCHANGE: 'deferred_depchange',
   BULK_UPDATE: 'bulk_update',
 };

@@ -22,7 +22,7 @@ import AIInsights from './AIInsights';
 import PropTypes from 'prop-types';
 import EmptyPanelMessage from '../components/EmptyPanelMessage';
 
-const StyledBox = styled(Box)(({theme}) => ({
+const StyledBox = styled('div')(({theme}) => ({
   '& .Explain-tabPanel': {
     padding: '0 !important',
     backgroundColor: theme.palette.background.default + ' !important',
@@ -47,6 +47,11 @@ export function nodeExplainTableData(_planData, _ctx) {
     info = _ctx.explainTable;
 
   // Display: <NODE>[ using <Index> ] [ on <Schema>.<Table>[ as <Alias>]]
+  //
+  // display_text and tooltip_text are plain text: Analysis.jsx renders them
+  // as a React text node and a title attribute, which escape them, so they
+  // must not be HTML-escaped here. node_extra_info, by contrast, is parsed as
+  // HTML, so every value pushed into it below must go through _.escape().
 
   if (/Scan/.test(_planData['Node Type'])) {
     display_text.push(_planData['Node Type']);
@@ -60,7 +65,7 @@ export function nodeExplainTableData(_planData, _ctx) {
   if (typeof(_planData['Index Name']) !== 'undefined') {
     display_text.push(' using ');
     tooltip.push(' using ');
-    display_text.push(_.escape(_planData['Index Name']));
+    display_text.push(_planData['Index Name']);
     tooltip.push(_planData['Index Name']);
   }
 
@@ -68,19 +73,19 @@ export function nodeExplainTableData(_planData, _ctx) {
     display_text.push(' on ');
     tooltip.push(' on ');
     if (typeof(_planData['Schema']) !== 'undefined') {
-      display_text.push(_.escape(_planData['Schema']));
+      display_text.push(_planData['Schema']);
       tooltip.push(_planData['Schema']);
       display_text.push('.');
       tooltip.push('.');
     }
-    display_text.push(_.escape(_planData['Relation Name']));
+    display_text.push(_planData['Relation Name']);
     tooltip.push(_planData['Relation Name']);
 
     if (typeof(_planData['Alias']) !== 'undefined') {
       display_text.push(' as ');
       tooltip.push(' as ');
-      display_text.push(_.escape(_planData['Alias']));
-      tooltip.push(_.escape(_planData['Alias']));
+      display_text.push(_planData['Alias']);
+      tooltip.push(_planData['Alias']);
     }
   }
 
@@ -554,13 +559,23 @@ export default function Explain({
 
   if(_.isEmpty(plans)) {
     return (
-      <StyledBox height="100%" display="flex" flexDirection="column">
+      <StyledBox
+        sx={{
+          height: '100%',
+          display: 'flex',
+          flexDirection: 'column'
+        }}>
         {emptyMessage && <EmptyPanelMessage text={emptyMessage} />}
       </StyledBox>
     );
   }
   return (
-    <StyledBox height="100%" display="flex" flexDirection="column">
+    <StyledBox
+      sx={{
+        height: '100%',
+        display: 'flex',
+        flexDirection: 'column'
+      }}>
       <Box>
         <Tabs
           value={tabValue}

@@ -51,8 +51,15 @@ define('pgadmin.node.pgt_chain', [
         this.initialized = true;
       },
 
-      getSchema: function () {
-        return new PgtChainSchema({}, () => getNodePgtChainTaskSchema());
+      getSchema: function (treeNodeInfo, itemNodeData) {
+        const hasTaskLive = Boolean(
+          itemNodeData?.has_task_live ??
+          pgBrowser.serverInfo?.[treeNodeInfo?.server?._id]?.has_task_live
+        );
+        return new PgtChainSchema(
+          { has_task_live: hasTaskLive },
+          () => getNodePgtChainTaskSchema({ has_task_live: hasTaskLive })
+        );
       },
 
       run_pgt_chain_now: function (args) {
@@ -93,6 +100,10 @@ define('pgadmin.node.pgt_chain', [
    * are loaded, so re-evaluate the menus once the collection appears. */
   pgBrowser.Events.on('pgadmin-browser:tree:added', function (_item, data) {
     if (data?._type === 'coll-pgt_chain') {
+      const serverInfo = pgBrowser.serverInfo?.[data._pid];
+      if (serverInfo) {
+        serverInfo.has_task_live = data.has_task_live;
+      }
       pgBrowser.enable_disable_menus();
     }
   });

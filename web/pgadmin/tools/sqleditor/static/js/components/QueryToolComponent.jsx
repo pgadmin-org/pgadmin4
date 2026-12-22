@@ -180,6 +180,7 @@ export default function QueryToolComponent({params, pgWindow, pgAdmin, selectedN
     connected_once: false,
     connection_status: null,
     connection_status_msg: '',
+    serverVersion: null,
     server_cursor: preferencesStore.getPreferencesForModule('sqleditor').server_cursor === true,
     params: {
       ...params,
@@ -453,10 +454,11 @@ export default function QueryToolComponent({params, pgWindow, pgAdmin, selectedN
       dbname: selectedConn.database_name
     };
     api.post(baseUrl, getInitialiseRequestData(qtState.params, requestParams, toolbarOptionsRef.current))
-      .then(()=>{
+      .then(({data})=>{
         setQtStatePartial({
           connected: true,
           connected_once: true,
+          serverVersion: data?.data?.serverVersion ?? null,
           obtaining_conn: false,
         });
         //this condition works if user is in View/Edit Data or user does not saved server or tunnel password and disconnected the server and executing the query
@@ -721,15 +723,13 @@ export default function QueryToolComponent({params, pgWindow, pgAdmin, selectedN
   };
 
   useEffect(()=>{
-    const fileDone = (fileName, success=true)=>{
+    const fileDone = (fileName, success, isDirty = false)=>{
       if(success) {
         setQtStatePartial({
           current_file: fileName
         });
-        isDirtyRef.current = false;
+        isDirtyRef.current = isDirty;
         setPanelTitle(qtPanelDocker, qtPanelId, fileName, {...qtState, current_file: fileName}, isDirtyRef.current);
-
-        if(isSaveToolDataEnabled('sqleditor'))eventBus.current.fireEvent(QUERY_TOOL_EVENTS.TRIGGER_SAVE_QUERY_TOOL_DATA);
       }
       eventBus.current.fireEvent(QUERY_TOOL_EVENTS.EDITOR_LAST_FOCUS);
     };
@@ -775,7 +775,12 @@ export default function QueryToolComponent({params, pgWindow, pgAdmin, selectedN
           );
         }
       }],
-      [QUERY_TOOL_EVENTS.LOAD_FILE_DONE, fileDone],
+      [QUERY_TOOL_EVENTS.LOAD_FILE_DONE, (fileName, success = true)=>{
+        fileDone(fileName, success);
+        if (success && isSaveToolDataEnabled('sqleditor')) {
+          eventBus.current.fireEvent(QUERY_TOOL_EVENTS.TRIGGER_SAVE_QUERY_TOOL_DATA);
+        }
+      }],
       [QUERY_TOOL_EVENTS.SAVE_FILE_DONE, fileDone],
       [QUERY_TOOL_EVENTS.QUERY_CHANGED, (isDirty)=>{
         if(isDirtyRef.current === isDirty) return;
@@ -895,6 +900,7 @@ export default function QueryToolComponent({params, pgWindow, pgAdmin, selectedN
                 bgcolor: connectionData.bgcolor,
               },
               connected: Boolean(respData.data.trans_id),
+              serverVersion: respData.data.serverVersion ?? null,
               obtaining_conn: false,
             };
           });
@@ -1148,6 +1154,7 @@ export default function QueryToolComponent({params, pgWindow, pgAdmin, selectedN
     connected: qtState.connected,
     obtainingConn: qtState.obtaining_conn,
     connectionStatus: qtState.connection_status,
+    serverVersion: qtState.serverVersion,
   }), [qtState]);
 
   /* Push only those things in context which do not change frequently */
@@ -1155,7 +1162,16 @@ export default function QueryToolComponent({params, pgWindow, pgAdmin, selectedN
     <QueryToolContext.Provider value={queryToolContextValue}>
       <QueryToolConnectionContext.Provider value={queryToolConnContextValue}>
         <QueryToolEventsContext.Provider value={eventBus.current}>
-          <Box width="100%" height="100%" display="flex" flexDirection="column" flexGrow="1" tabIndex="0" ref={containerRef}>
+          <Box
+            tabIndex="0"
+            ref={containerRef}
+            sx={{
+              width: '100%',
+              height: '100%',
+              display: 'flex',
+              flexDirection: 'column',
+              flexGrow: '1'
+            }}>
             <ConnectionBar
               connected={qtState.connected}
               connecting={qtState.obtaining_conn}
@@ -1188,6 +1204,7 @@ export default function QueryToolComponent({params, pgWindow, pgAdmin, selectedN
               layoutId="SQLEditor/Layout"
               savedLayout={params.layout}
               resetToTabPanel={PANELS.MESSAGES}
+              allowAddPanel
             />
             <StatusBar eol={qtState.eol} handleEndOfLineChange={handleEndOfLineChange}/>
           </Box>

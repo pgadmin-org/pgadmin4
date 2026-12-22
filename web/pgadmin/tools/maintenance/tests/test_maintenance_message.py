@@ -231,6 +231,23 @@ class MaintenanceMessageTest(BaseTestGenerator):
                           SERVER_NAME
 
          )),
+        ('When maintained a table with REPACK',
+         dict(
+             class_params=dict(
+                 sid=1,
+                 data={
+                     'database': 'postgres',
+                     'schema': 'test_schema',
+                     'table': 'test_table',
+                     'op': 'REPACK',
+                     'verbose': True
+                 },
+                 cmd="REPACK (VERBOSE) test_schema.test_table;\n"
+             ),
+             expected_msg="REPACK on table "
+                          "'postgres/test_schema/test_table' of server " +
+                          SERVER_NAME
+         )),
     ]
 
     @patch('pgadmin.tools.maintenance.Message.get_server_name')

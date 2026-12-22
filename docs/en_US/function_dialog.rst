@@ -123,8 +123,8 @@ Click the *Parameters* tab to continue.
     :align: center
 
 Use the fields in the *Parameters* tab to specify settings that will be applied
-when the function is invoked. Click the *Add* icon (+) to add a *Name*/*Value*
-field in the table.
+when the function is invoked. Click the *Add row* button (+) above the table to
+add a *Name*/*Value* row:
 
 * Use the drop-down listbox in the *Name* column in the *Parameters* panel to
   select a parameter.
@@ -181,7 +181,7 @@ the *Function* dialog:
     :alt: Function dialog sql tab
     :align: center
 
-The example demonstrates creating a *plpgsql* function named *hire_salesmen*. The
+The example demonstrates creating a *plpgsql* function named *hire_salesman*. The
 function has three columns (p_ename, p_sal and p_comm).
 
 * Click the *Info* button (i) to access online help.

@@ -64,11 +64,11 @@ MACOS_ARCHES = ['arm64', 'x86_64']
 WINDOWS_PACKAGES = ['postgresql', 'krb5']
 WINDOWS_ARCHES = ['x86_64']
 
-# The PostgreSQL majors the workflows ask the action for. Only 18 is used
+# The PostgreSQL majors the workflows ask the action for. Only 19 is used
 # today, both as the action's default and as the explicit value the Windows
 # workflows pass, but a major is added here the moment a workflow names it,
 # since an archive with no lock entry does not build.
-POSTGRES_MAJORS = ['18']
+POSTGRES_MAJORS = ['19']
 
 HEADER = """\
 # pgbuild dependency lock

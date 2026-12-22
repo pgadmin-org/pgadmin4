@@ -216,6 +216,9 @@ export class ConstraintsSchema extends BaseUISchema {
               columns: fk.columns?.map((c)=>(
                 c.local_column === oldName ? {...c, local_column: newName} : c
               )),
+              confdelsetcols: fk.confdelsetcols?.map((c)=>(
+                c === oldName ? newName : c
+              )),
             }))};
           }
         }

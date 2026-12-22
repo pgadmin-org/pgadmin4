@@ -16,3 +16,7 @@ export const restoreSupportedNodes = [
   'index',
   'partition',
 ];
+
+export const restoreNewDatabaseNodes = [
+  'coll-database',
+];

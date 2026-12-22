@@ -78,6 +78,9 @@ for the table and the associated toast table. To change the default values:
   operations.
 * Changing *Autovacuum enabled?* to *Not set* will reset autovacuum_enabled.
 
+The parameters listed in the *Vacuum table* depend on the version of the
+server.
+
 Click the *Security* tab to continue.
 
 .. image:: images/materialized_view_security.png
@@ -129,8 +132,8 @@ the *Materialized View* dialog:
     :alt: Materialized view dialog sql tab
     :align: center
 
-The example shown creates a query named *new_hires* that stores the result of
-the displayed query in the *pg_default* tablespace.
+The example shown creates a materialized view named *salesman_view* that stores
+the result of the displayed query in the *pg_default* tablespace.
 
 * Click the *Info* button (i) to access online help.
 * Click the *Save* button to save work.

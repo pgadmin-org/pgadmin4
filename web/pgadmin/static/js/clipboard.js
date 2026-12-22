@@ -1,15 +1,114 @@
+/////////////////////////////////////////////////////////////
+//
+// pgAdmin 4 - PostgreSQL Tools
+//
+// Copyright (C) 2013 - 2026, The pgAdmin Development Team
+// This software is released under the PostgreSQL Licence
+//
+//////////////////////////////////////////////////////////////
 import pgAdmin from 'sources/pgadmin';
 
 /*
- * Resolves to whether the text reached the system clipboard. The text is also
- * cached in localStorage, which is what the Query Tool grid's Paste reads.
- * Pass cache: false for text that cannot be pasted back as rows, which clears
- * the cache instead so that Paste does not insert it. The cache is updated
- * before the system clipboard write starts, so that a Paste whilst the write
- * is pending never reads the previous copy's text.
+ * pgAdmin keeps its own copy of the last thing copied, so that the Query
+ * Tool data grid can paste rows without asking for clipboard read
+ * permission, and can use the raw row data to tell NULLs from empty strings.
+ *
+ * The copy is held in memory only, never in localStorage or sessionStorage,
+ * so it does not outlive the browser session or survive on disk for the next
+ * user of a shared browser profile. Tabs and windows of the same pgAdmin
+ * origin (for example a Query Tool opened in a new browser tab) are kept in
+ * step over a BroadcastChannel, and a newly opened tab asks the others for
+ * the current value when it loads.
  */
-export async function copyToClipboard(text, {cache=true}={}) {
-  cacheClipboardText(text, cache);
+const CHANNEL_NAME = 'pgadmin-clipboard';
+
+/* Keys that older versions of pgAdmin left in localStorage. */
+const LEGACY_STORAGE_KEYS = ['clipboard', 'copied-rows', 'copied-with-headers'];
+
+let store = {ts: 0, text: null, extra: null};
+let channel = null;
+
+function setStore(newStore) {
+  if((newStore?.ts ?? 0) >= store.ts) {
+    store = {
+      ts: newStore.ts,
+      text: newStore.text ?? null,
+      extra: newStore.extra ?? null,
+    };
+  }
+}
+
+/*
+ * A timestamp for a new update to this tab's own store, guaranteed to be
+ * strictly newer than whatever is there now even if the system clock has
+ * moved backwards since -- otherwise a clock going backwards would make
+ * setStore() silently drop the update (including a clear on logout).
+ */
+function nextTs() {
+  return Math.max(Date.now(), store.ts + 1);
+}
+
+function broadcast(message) {
+  try {
+    channel?.postMessage(message);
+  } catch {
+    /* Another tab simply won't see the update. */
+  }
+}
+
+function setupChannel() {
+  if(typeof BroadcastChannel === 'undefined') {
+    return;
+  }
+  try {
+    channel = new BroadcastChannel(CHANNEL_NAME);
+  } catch {
+    channel = null;
+    return;
+  }
+  channel.onmessage = (ev)=>{
+    const msg = ev?.data;
+    if(msg?.type === 'set' || msg?.type === 'clear') {
+      setStore(msg.store);
+    } else if(msg?.type === 'request' && store.text !== null) {
+      broadcast({type: 'set', store: store});
+    }
+  };
+  broadcast({type: 'request'});
+}
+
+function removeLegacyStorage() {
+  try {
+    LEGACY_STORAGE_KEYS.forEach((key)=>localStorage.removeItem(key));
+  } catch {
+    /* Storage may be unavailable; nothing to remove then. */
+  }
+}
+
+function storeText(text, persist=true, extra=null) {
+  const ts = nextTs();
+  const newStore = persist ?
+    {ts, text: text, extra: extra} :
+    {ts, text: null, extra: null};
+  setStore(newStore);
+  broadcast({type: persist ? 'set' : 'clear', store: newStore});
+}
+
+/*
+ * Copy text to the system clipboard. Resolves to whether the text reached
+ * the system clipboard. pgAdmin's own copy is updated before the system
+ * clipboard write starts, so that a paste whilst the write is pending never
+ * reads the previous copy's text.
+ *
+ * By default pgAdmin's in-memory copy is updated too, so that the data grid
+ * can paste it. Pass {persist: false} for secrets such as passwords: the
+ * value then goes to the system clipboard only, and pgAdmin's own copy is
+ * cleared so that a later paste in the grid does not use stale data.
+ * 'extra' carries additional data for the reader (the data grid uses it for
+ * the raw rows and the header flag).
+ */
+export async function copyToClipboard(text, {persist=true, extra=null}={}) {
+  storeText(text, persist, extra);
   let copied = true;
   try {
     await navigator.clipboard.writeText(text);
@@ -47,22 +146,29 @@ export async function copyPromisedTextToClipboard(textPromise) {
   if (!copied) {
     pgAdmin.Browser.notifier.error('Does not have clipboard access');
   }
-  cacheClipboardText(text);
+  storeText(text);
   return copied;
 }
 
-function cacheClipboardText(text, cache=true) {
-  try {
-    if(cache) {
-      localStorage.setItem('clipboard', text);
-    } else {
-      localStorage.removeItem('clipboard');
-    }
-  } catch {
-    /* The cache is best effort, e.g. storage may be full or disabled */
-  }
+export function getFromClipboard() {
+  return store.text;
 }
 
-export function getFromClipboard() {
-  return localStorage.getItem('clipboard');
+export function getClipboardExtra() {
+  return store.extra;
 }
+
+/*
+ * Forget pgAdmin's copy of the clipboard in this and every other tab, and
+ * remove anything older versions stored in localStorage. Called on logout and
+ * when the login page loads.
+ */
+export function clearClipboard() {
+  const newStore = {ts: nextTs(), text: null, extra: null};
+  setStore(newStore);
+  broadcast({type: 'clear', store: newStore});
+  removeLegacyStorage();
+}
+
+removeLegacyStorage();
+setupChannel();

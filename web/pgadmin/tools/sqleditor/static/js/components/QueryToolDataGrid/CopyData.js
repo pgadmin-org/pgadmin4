@@ -49,10 +49,10 @@ export default class CopyData {
       }, []).join(this.CSVOptions.field_separator);
       csvRows.unshift(csvRow);
     }
-    clipboard.copyToClipboard(csvRows.join('\n'));
-    localStorage.setItem('copied-with-headers', withHeaders);
-    /* Push actual row to storage, can be used to identify null columns */
-    localStorage.setItem('copied-rows', JSON.stringify(rows));
+    /* Keep the actual rows too, they are used to identify null columns */
+    clipboard.copyToClipboard(csvRows.join('\n'), {
+      extra: {withHeaders: withHeaders, rows: JSON.stringify(rows)},
+    });
   }
 
   /*
@@ -94,9 +94,7 @@ export default class CopyData {
 
   copyRowsToMarkdown(rows=[], columns=[]) {
     /* Markdown cannot be pasted back as rows, so leave Paste nothing to insert */
-    clipboard.copyToClipboard(this.rowsToMarkdown(rows, columns), {cache: false});
-    localStorage.removeItem('copied-with-headers');
-    localStorage.removeItem('copied-rows');
+    clipboard.copyToClipboard(this.rowsToMarkdown(rows, columns), {persist: false});
   }
 
   escape(iStr) {
@@ -147,7 +145,7 @@ export default class CopyData {
     }
     let copiedRows = CSVToArray(copiedText, this.CSVOptions.field_separator, this.CSVOptions.quote_char);
 
-    if(localStorage.getItem('copied-with-headers') == 'true') {
+    if(clipboard.getClipboardExtra()?.withHeaders === true) {
       copiedRows = copiedRows.slice(1);
     }
     return copiedRows;

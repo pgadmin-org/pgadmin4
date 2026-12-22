@@ -1920,11 +1920,47 @@ def utility_connection_params(manager, server):
     :param server: The server row, or None.
     :return: The connection parameters dict, or None.
     """
-    if manager and manager.connection_params:
+    # The connection manager's view is authoritative when it has one. For a
+    # user who does not own a shared server it is already their OWN view,
+    # built by driver._manager_source() with the owner's credentials removed
+    # and their own ones in place, so it is returned untouched. Stripping it
+    # here would wrongly delete the non-owner's own sslcert/sslkey/passfile
+    # and break their backups, restores and other utilities.
+    if manager is not None and manager.connection_params:
         return manager.connection_params
-    if server and getattr(server, 'connection_params', None):
-        return server.connection_params
-    return None
+
+    # No manager view: fall back to the server row. This is the documented
+    # behaviour used before a live connection exists (a utility run from the
+    # user's own row). get_server() returns the OWNER's row for a shared
+    # server, so for anyone other than the owner this row's credential file
+    # paths (sslcert, sslkey, passfile, ...) and secrets must not reach the
+    # utility. Drop the sensitive keys, keeping the harmless ones needed to
+    # connect the same way (sslmode, gssencmode, ...). The same keys are
+    # stripped when a non-owner's SharedServer record is built.
+    params = getattr(server, 'connection_params', None) if server else None
+    if not params:
+        return None
+
+    if getattr(server, 'shared', False):
+        # Identify the current user defensively: the proxy raises outside a
+        # request context and an AnonymousUser has no id. Fail closed, keeping
+        # only the harmless parameters, unless the current user is confirmed
+        # to be the owner, because this fallback row is the owner's.
+        from flask_security import current_user
+        try:
+            current_id = getattr(current_user, 'id', None)
+        except Exception:
+            current_id = None
+        owner_id = getattr(server, 'user_id', None)
+        if current_id is None or current_id != owner_id:
+            from pgadmin.browser.server_groups.servers import \
+                SENSITIVE_CONN_KEYS
+            params = {
+                key: value for key, value in params.items()
+                if key not in SENSITIVE_CONN_KEYS
+            }
+
+    return params
 
 
 def utility_conninfo(database, connection_params):

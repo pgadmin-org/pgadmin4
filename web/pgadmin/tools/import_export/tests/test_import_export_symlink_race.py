@@ -27,7 +27,9 @@ CLOSE = 'pgadmin.tools.import_export.os.close'
 
 class ImportExportSymlinkRaceTest(BaseTestGenerator):
     """In server mode the import/export file is opened by pgAdmin without
-    following a leaf symbolic link and psql's \\copy is given /dev/fd/N."""
+    following a leaf symbolic link: psql is given /dev/fd/N as its --output
+    for an export, and the descriptor as its standard input for an
+    import."""
 
     scenarios = [
         ('Export file is passed as a descriptor',
@@ -164,21 +166,35 @@ class ImportExportSymlinkRaceTest(BaseTestGenerator):
 
         self.assertTrue(batch_process_mock.called)
         stored_args = batch_process_mock.call_args[1]['args']
-        self.assertIn("'{0}'".format(target), stored_args[3])
         self.assertEqual(ie_message_mock.call_args[1]['filename'], target)
         self.assertTrue(start_mock.called)
         start_kwargs = start_mock.call_args[1]
         launch_args = start_kwargs.get('args')
-        fds = start_kwargs.get('pass_fds')
         self.assertIsNotNone(launch_args)
-        self.assertIsNotNone(fds)
-        self.assertEqual(len(fds), 1)
         self.assertEqual(launch_args[:2], stored_args[:2])
-        self.assertEqual(launch_args[2], '--command')
-        direction = 'FROM' if self.is_import else 'TO'
-        self.assertIn("{0} '/dev/fd/{1}' WITH".format(direction, fds[0]),
-                      launch_args[3])
-        self.assertNotIn(target, launch_args[3])
-        close_mock.assert_any_call(fds[0])
+        self.assertEqual(launch_args[-2], '--command')
+        self.assertNotIn(target, launch_args[-1])
+        if self.is_import:
+            # No file name reaches psql: the descriptor is its stdin.
+            self.assertTrue(launch_args[-1].startswith('COPY '))
+            self.assertIn(' FROM STDIN WITH', launch_args[-1])
+            self.assertNotIn(target, stored_args)
+            self.assertEqual(
+                ie_message_mock.call_args[1]['stdin_file'], target)
+            fd = start_kwargs.get('stdin')
+            self.assertEqual(start_kwargs.get('pass_fds'), ())
+        else:
+            fds = start_kwargs.get('pass_fds')
+            self.assertEqual(len(fds), 1)
+            fd = fds[0]
+            self.assertIsNone(start_kwargs.get('stdin'))
+            self.assertEqual(stored_args[2:5],
+                             ['--quiet', '--output', target])
+            self.assertEqual(launch_args[2:5],
+                             ['--quiet', '--output',
+                              '/dev/fd/{0}'.format(fd)])
+            self.assertIn(' TO STDOUT WITH', launch_args[-1])
+        self.assertIsInstance(fd, int)
+        close_mock.assert_any_call(fd)
         if self.kind == 'fail':
             self.assertEqual(response.status_code, 400)

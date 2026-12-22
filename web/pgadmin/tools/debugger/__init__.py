@@ -10,7 +10,6 @@
 """A blueprint module implementing the debugger"""
 
 import json
-import secrets
 import re
 import copy
 
@@ -25,7 +24,7 @@ from pgadmin.utils import PgAdminModule, \
 from pgadmin.utils.ajax import bad_request
 from pgadmin.utils.ajax import make_json_response, \
     internal_server_error, gone
-from pgadmin.utils.driver import get_driver
+from pgadmin.utils.driver import get_driver, new_conn_id
 from pgadmin.settings import get_setting
 
 from config import PG_DEFAULT_DRIVER
@@ -50,6 +49,10 @@ DEBUGGER_SQL_PATH = 'debugger/sql'
 DEBUGGER_SQL_V1_PATH = 'debugger/sql/v1'
 DEBUGGER_SQL_V3_PATH = 'debugger/sql/v3'
 SET_SEARCH_PATH = "SET search_path={0};"
+# Connection id prefixes for the debugger's own connection and the one it
+# attaches to the target with. See new_conn_id().
+_CONN_ID_PREFIX = 'dbg_'
+_EXE_CONN_ID_PREFIX = 'dbgexe_'
 
 
 class DebuggerModule(PgAdminModule):
@@ -856,8 +859,9 @@ def initialize_target(debug_type, trans_id, sid, did,
         - Trigger Function Id
     """
 
-    # Create asynchronous connection using random connection id.
-    conn_id = str(secrets.choice(range(1, 9999999)))
+    # Create the asynchronous connection with an id that cannot match a
+    # connection another tool already holds.
+    conn_id = new_conn_id(_CONN_ID_PREFIX)
     manager = get_driver(PG_DEFAULT_DRIVER).connection_manager(sid)
     conn = manager.connection(did=did, conn_id=conn_id)
     data_obj = {}
@@ -1388,8 +1392,9 @@ def start_execution(trans_id, port_num):
             }
         )
 
-    # Create asynchronous connection using random connection id.
-    exe_conn_id = str(secrets.choice(range(1, 9999999)))
+    # Create the asynchronous connection with an id that cannot match a
+    # connection another tool already holds.
+    exe_conn_id = new_conn_id(_EXE_CONN_ID_PREFIX)
     try:
         manager = get_driver(PG_DEFAULT_DRIVER).connection_manager(
             de_inst.debugger_data['server_id'])
@@ -1485,6 +1490,11 @@ def set_clear_breakpoint(trans_id, line_no, set_type):
 
     query_type = ''
 
+    if not conn.connected():
+        return make_json_response(
+            data={'status': False, 'result': SERVER_CONNECTION_CLOSED}
+        )
+
     # We need to find out function OID before sending the foid to set the
     # breakpoint because it may possible that debugging function has multi
     # level function for debugging so we need to save the debug level to
@@ -1514,34 +1524,29 @@ def set_clear_breakpoint(trans_id, line_no, set_type):
         )
     foid = rows[frame_id]['func']
 
-    # Check the result of the stack before setting the breakpoint
-    if conn.connected():
-        if set_type == 1:
-            query_type = 'set_breakpoint'
-        else:
-            query_type = 'clear_breakpoint'
+    if set_type == 1:
+        query_type = 'set_breakpoint'
+    else:
+        query_type = 'clear_breakpoint'
 
-        sql = render_template(
-            "/".join([template_path, query_type + ".sql"]),
-            session_id=de_inst.debugger_data['session_id'],
-            foid=foid, line_number=line_no
+    sql = render_template(
+        "/".join([template_path, query_type + ".sql"]),
+        session_id=de_inst.debugger_data['session_id'],
+        foid=foid, line_number=line_no
+    )
+
+    status, result = execute_dict_search_path(
+        conn, sql, de_inst.debugger_data['search_path'])
+
+    if not status:
+        return internal_server_error(errormsg=result)
+
+    if result == BUSY:
+        return make_json_response(
+            data={'status': 'Busy', 'result': []}
         )
 
-        status, result = execute_dict_search_path(
-            conn, sql, de_inst.debugger_data['search_path'])
-
-        if not status:
-            return internal_server_error(errormsg=result)
-
-        if result == BUSY:
-            return make_json_response(
-                data={'status': 'Busy', 'result': []}
-            )
-
-        result = result['rows']
-    else:
-        status = False
-        result = SERVER_CONNECTION_CLOSED
+    result = result['rows']
 
     return make_json_response(
         data={'status': status, 'result': result}
@@ -1673,6 +1678,9 @@ def deposit_parameter_value(trans_id):
     else:
         template_path = DEBUGGER_SQL_V3_PATH
 
+    status = False
+    result = gettext('No value was supplied.')
+
     if conn.connected():
         # get the data sent through post from client
         data = json.loads(request.data)
@@ -1775,8 +1783,9 @@ def select_frame(trans_id, frame_id):
         if not status:
             return internal_server_error(errormsg=result)
     else:
-        status = False
-        result = SERVER_CONNECTION_CLOSED
+        return make_json_response(
+            data={'status': False, 'result': SERVER_CONNECTION_CLOSED}
+        )
 
     return make_json_response(
         data={'status': status, 'result': result['rows']}

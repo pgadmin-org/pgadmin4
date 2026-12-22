@@ -32,8 +32,9 @@ import { usePgAdmin } from '../../../../../../static/js/PgAdminProvider';
 import pgAdmin from 'sources/pgadmin';
 import { connectServer, connectServerModal } from '../connectServer';
 import { useLatestFunc } from '../../../../../../static/js/custom_hooks';
+import { getClipboardExtra } from '../../../../../../static/js/clipboard';
 
-const StyledBox = styled(Box)(({theme}) => ({
+const StyledBox = styled('div')(({theme}) => ({
   display: 'flex',
   height: '100%',
   flexDirection: 'column',
@@ -112,6 +113,11 @@ export class ResultSetUtils {
 
   static isQueryCancelled(httpMessage) {
     return httpMessage.data.data.status === 'Cancel';
+  }
+
+  static isQueryFailed(httpMessage) {
+    /* A query error is returned with HTTP 200 and success set to 0 */
+    return httpMessage.data.success === 0;
   }
 
   static isConnectionToServerLostWhilePolling(httpMessage) {
@@ -356,6 +362,11 @@ export class ResultSetUtils {
     try {
       let httpMessage = await this.poll();
       let msg = '';
+      if (ResultSetUtils.isQueryFailed(httpMessage)) {
+        onPollError();
+        this.handlePollError({response: httpMessage}, explainObject, flags);
+        return;
+      }
       if(httpMessage.data.data.notifies) {
         this.eventBus.fireEvent(QUERY_TOOL_EVENTS.PUSH_NOTICE, httpMessage.data.data.notifies);
       }
@@ -728,7 +739,7 @@ export class ResultSetUtils {
       try {
         /* If the raw row objects are available, use to them identify null values.
          * There are none before the first copy or after a Markdown copy. */
-        copiedRowsObjects = JSON.parse(localStorage.getItem('copied-rows')) ?? [];
+        copiedRowsObjects = JSON.parse(getClipboardExtra()?.rows ?? '[]');
       } catch {/* Suppress the error */}
     }
     for(const [recIdx, rec] of result?.entries()??[]) {
@@ -1356,8 +1367,8 @@ export function ResultSet() {
       pageDataOutOfSync.current = true;
       // Update the rows in a grid after addition/update.
       // row_added holds the refetched row for an INSERT, and for an UPDATE
-      // the recalculated values of any generated columns (it is null for
-      // an UPDATE of a table without generated columns).
+      // the row as saved, with the values that generated columns and
+      // triggers set (it is null when the UPDATE could not return it).
       if(_.size(dataChangeStore.added) || _.size(dataChangeStore.updated)) {
         respData.data.query_results.forEach((qr)=>{
           if(!_.isNull(qr.row_added)) {
@@ -1756,7 +1767,7 @@ export function ResultSet() {
   return (
     <StyledBox ref={containerRef} tabIndex="0">
       <Loader message={loaderText} />
-      {!queryData &&
+      {!queryData && !loaderText &&
         <EmptyPanelMessage text={gettext('No data output. Execute a query to get output.')}/>
       }
       {queryData && <>
@@ -1764,7 +1775,11 @@ export function ResultSet() {
           canEdit={queryData.can_edit} canInsert={queryData.can_insert} totalRowCount={queryData?.rows_affected}
           pagination={queryData?.pagination ?? {}} allRowsSelect={allRowsSelect}
         />
-        <Box flexGrow="1" minHeight="0">
+        <Box
+          sx={{
+            flexGrow: '1',
+            minHeight: '0'
+          }}>
           <QueryToolDataGrid
             columns={columns}
             rows={rows}

@@ -28,9 +28,25 @@ class LLMApiError(Exception):
 
 def _get_user_storage_dirs():
     """
-    Compute possible storage directory paths for the current user
-    WITHOUT creating them. Returns a list of candidate directories
-    (new-style first, then old-style if different).
+    Compute the current user's private storage directory WITHOUT
+    creating it. Returns a list holding that one directory, which is
+    the one get_storage_directory() resolves for the user.
+
+    The old-style name (the part of the username before the '@') is
+    deliberately not accepted: it is the storage directory of any user
+    whose username is that bare name, and is shared by every username
+    with the same part before the '@', so accepting it would let one
+    user read another user's API key file.
+
+    This check is only as good as get_storage_directory()'s guarantee
+    that the directory it resolves for a user is actually that user's:
+    reaching any code that calls get_storage_directory() -- not just the
+    file manager, but also the PSQL tool, backup, restore, import/export
+    and connecting with an SSL key, passfile or SSH tunnel identity file,
+    among others -- can make it rename an old-style directory into the
+    caller's own, and a name that fools that rename's ownership check
+    fools this one too, since the renamed directory is then exactly what
+    this function returns.
 
     Returns an empty list if not in server mode or if the user
     cannot be determined.
@@ -49,19 +65,11 @@ def _get_user_storage_dirs():
             if hasattr(storage_dir, 'decode') else storage_dir)
 
     try:
-        # New-style: full username
-        username_new = preprocess_username(current_user.username)
-        # Old-style: username split at @
-        username_old = preprocess_username(
-            current_user.username.split('@')[0]
-        )
+        username = preprocess_username(current_user.username)
     except Exception:
         return []
 
-    dirs = [os.path.join(base, username_new)]
-    if username_old != username_new:
-        dirs.append(os.path.join(base, username_old))
-    return dirs
+    return [os.path.join(base, username)]
 
 
 def _is_within(expanded, allowed):
@@ -74,7 +82,7 @@ def validate_api_key_path(file_path):
     Validate that a file path is within the allowed directory.
 
     In server mode, the file must be within the current user's private
-    storage directory (checks both new-style and old-style naming).
+    storage directory.
     Shared storage (config.SHARED_STORAGE) is intentionally excluded:
     API keys are per-user secrets and must not live in directories
     visible to other users.

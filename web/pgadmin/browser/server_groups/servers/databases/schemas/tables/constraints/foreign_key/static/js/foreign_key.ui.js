@@ -162,6 +162,7 @@ export default class ForeignKeySchema extends BaseUISchema {
       columns: undefined,
       confupdtype: 'a',
       confdeltype: 'a',
+      confdelsetcols: [],
       autoindex: true,
       coveringindex: undefined,
       hasindex:undefined,
@@ -278,11 +279,13 @@ export default class ForeignKeySchema extends BaseUISchema {
         }
         return false;
       },
-      depChange: (state)=>{
+      depChange: (state, source)=>{
         if(state.conenforced === false) {
           return {convalidated: false};
         }
-        if(!obj.isNew(state)) {
+        // SchemaView also calls this when Validated? itself changes, and
+        // that change must not be reset: only react to Enforced?.
+        if(!obj.isNew(state) && _.last(source) === 'conenforced') {
           let origData = obj.getOrigData(state);
           // Switching enforcement back restores the original validation,
           // and enforcing a foreign key that was not enforced validates it.
@@ -399,17 +402,23 @@ export default class ForeignKeySchema extends BaseUISchema {
           return;
         }
         let currColumns = state.columns || [];
+        let setCols = state.confdelsetcols;
         if(obj.inTable && source[0] == 'columns') {
           if(actionObj.type == SCHEMA_STATE_ACTIONS.DELETE_ROW) {
             let column = _.get(actionObj.oldState, actionObj.path.concat(actionObj.value));
             currColumns = _.filter(currColumns, (cc)=>cc.local_column != column.name);
+            // A deleted column cannot stay in the ON DELETE column list.
+            setCols = _.without(setCols, column.name);
           } else if(actionObj.type == SCHEMA_STATE_ACTIONS.SET_VALUE) {
             let tabColPath = _.slice(actionObj.path, 0, -1);
             let column = _.get(actionObj.oldState, tabColPath);
+            let newName = _.get(topState, tabColPath).name;
             let idx = _.findIndex(currColumns, (cc)=>cc.local_column == column.name);
             if(idx > -1) {
-              currColumns[idx].local_column = _.get(topState, tabColPath).name;
+              currColumns[idx].local_column = newName;
             }
+            // Keep the ON DELETE column list in step with a renamed column.
+            setCols = _.map(setCols, (c)=>c === column.name ? newName : c);
           }
         } else if(actionObj.type == SCHEMA_STATE_ACTIONS.ADD_ROW) {
           // Set references value.
@@ -417,6 +426,12 @@ export default class ForeignKeySchema extends BaseUISchema {
           obj.fkHeaderSchema.origData.references =
             obj.fkHeaderSchema.sessData.references;
           obj.fkHeaderSchema.origData._disable_references = true;
+        }
+        // The field is read-only on an existing key, but its value must still
+        // follow a renamed or deleted column, or it would show up empty.
+        if(!_.isEmpty(state.confdelsetcols) &&
+          !_.isEqual(setCols, state.confdelsetcols)) {
+          return {columns: currColumns, confdelsetcols: setCols};
         }
         return {columns: currColumns};
       },
@@ -455,6 +470,39 @@ export default class ForeignKeySchema extends BaseUISchema {
         {label: 'SET NULL', value: 'n'},
         {label: 'SET DEFAULT', value: 'd'},
       ], readonly: (state)=>obj.isReadonly(state) || state.conperiod,
+    },{
+      // ON DELETE SET NULL / SET DEFAULT can be limited to some of the
+      // columns of the key from PostgreSQL 15; an empty list means all.
+      id: 'confdelsetcols', label: gettext('On delete columns'),
+      group: gettext('Action'), mode: ['edit', 'create'],
+      min_version: 150000,
+      deps: ['confdeltype', 'columns', 'conperiod'],
+      type: (state)=>{
+        const cols = _.uniq(_.compact(_.map(state.columns, 'local_column')));
+        return {
+          type: 'select',
+          options: cols.map((col)=>({label: col, value: col})),
+          // The select loads its options once; reload them when the columns
+          // of the key change.
+          optionsReloadBasis: JSON.stringify(cols),
+          controlProps: {multiple: true, allowClear: true},
+        };
+      },
+      disabled: (state)=>!['n', 'd'].includes(state.confdeltype),
+      readonly: (state)=>obj.isReadonly(state),
+      depChange: (state)=>{
+        if(!obj.isNew(state) || _.isEmpty(state.confdelsetcols)) {
+          return {};
+        }
+        // The list only applies to SET NULL and SET DEFAULT, and to columns
+        // that are still part of this key.
+        const keep = ['n', 'd'].includes(state.confdeltype) && !state.conperiod ?
+          _.intersection(state.confdelsetcols, _.map(state.columns, 'local_column')) : [];
+        if(keep.length != state.confdelsetcols.length) {
+          return {confdelsetcols: keep};
+        }
+        return {};
+      },
     }];
   }
 

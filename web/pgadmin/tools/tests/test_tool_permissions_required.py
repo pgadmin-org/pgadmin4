@@ -53,14 +53,18 @@ all-permissions DESKTOP_USER and no permission decorator is exercisable.
 """
 
 import secrets
+import sqlite3
+import uuid
 
 import config
 import flask
 
+from pgadmin.tools.user_management.PgAdminPermissions import \
+    AllPermissionTypes
 from pgadmin.utils.route import BaseTestGenerator
 from regression.test_setup import config_data
 from regression.python_test_utils.test_utils import \
-    create_user_wise_test_client
+    create_user_wise_test_client, create_user, login_using_user_account
 
 test_user_details = None
 if config.SERVER_MODE:
@@ -81,6 +85,53 @@ class ToolPermissionRequiredTestCase(BaseTestGenerator):
          dict(method='post', endpoint='sqleditor.initialize_viewdata',
               url_kwargs=dict(trans_id=_TRANS, cmd_type=1, obj_type='table',
                               sgid=1, sid=1, did=1, obj_id=1))),
+        # The filter dialog runs the caller's WHERE clause before any
+        # transaction exists, and the routes below run SQL on a transaction
+        # id, which must stop working once the permission is removed.
+        ('sqleditor.filter_validate requires tools_query_tool',
+         dict(method='put', endpoint='sqleditor.filter_validate',
+              url_kwargs=dict(sid=1, did=1, obj_id=1))),
+        # set_filter_data updates (and runs) the data-sort/filter WHERE
+        # text on an existing View Data transaction; it must stop working
+        # once the Query Tool permission is removed.
+        ('sqleditor.set_filter_data requires tools_query_tool',
+         dict(method='put', endpoint='sqleditor.set_filter_data',
+              url_kwargs=dict(trans_id=_TRANS))),
+        ('sqleditor.view_data_start requires tools_query_tool',
+         dict(method='get', endpoint='sqleditor.view_data_start',
+              url_kwargs=dict(trans_id=_TRANS))),
+        ('sqleditor.query_tool_start requires tools_query_tool',
+         dict(method='post', endpoint='sqleditor.query_tool_start',
+              url_kwargs=dict(trans_id=_TRANS))),
+        ('sqleditor.query_tool_download requires tools_query_tool',
+         dict(method='post', endpoint='sqleditor.query_tool_download',
+              url_kwargs=dict(trans_id=_TRANS))),
+        ('sqleditor.save requires tools_query_tool',
+         dict(method='post', endpoint='sqleditor.save',
+              url_kwargs=dict(trans_id=_TRANS))),
+        ('sqleditor.nlq_chat_stream requires tools_query_tool',
+         dict(method='post', endpoint='sqleditor.nlq_chat_stream',
+              url_kwargs=dict(trans_id=_TRANS))),
+        # The result-reading and helper routes also run on a transaction
+        # and must be gated too (they were not in the first pass).
+        ('sqleditor.poll requires tools_query_tool',
+         dict(method='get', endpoint='sqleditor.poll',
+              url_kwargs=dict(trans_id=_TRANS))),
+        ('sqleditor.fetch_window requires tools_query_tool',
+         dict(method='get', endpoint='sqleditor.fetch_window',
+              url_kwargs=dict(trans_id=_TRANS, from_rownum=0, to_rownum=0))),
+        ('sqleditor.fetch_all_from_start requires tools_query_tool',
+         dict(method='get', endpoint='sqleditor.fetch_all_from_start',
+              url_kwargs=dict(trans_id=_TRANS, limit=1))),
+        ('sqleditor.autocomplete requires tools_query_tool',
+         dict(method='post', endpoint='sqleditor.autocomplete',
+              url_kwargs=dict(trans_id=_TRANS))),
+        ('sqleditor.download_binary_data requires tools_query_tool',
+         dict(method='post', endpoint='sqleditor.download_binary_data',
+              url_kwargs=dict(trans_id=_TRANS))),
+        ('sqleditor.explain_analyze_stream requires tools_query_tool',
+         dict(method='post', endpoint='sqleditor.explain_analyze_stream',
+              url_kwargs=dict(trans_id=_TRANS))),
 
         # --- Grant Wizard: discovery, SQL preview, apply (AC-002) ---
         ('grant_wizard.objects requires tools_grant_wizard',
@@ -237,3 +288,131 @@ class ToolPermissionRequiredTestCase(BaseTestGenerator):
                 response.status_code, response.data[:200]
             )
         )
+
+
+def _grant_role(user_id, permissions):
+    """Give ``user_id`` a single role carrying exactly ``permissions``.
+
+    Mirrors create_user()'s direct-SQLite approach (the config DB has no
+    live connection during these API tests). The role is deliberately not
+    'Administrator', which would bypass every gate, so the user carries
+    only the listed tool permissions.
+    """
+    conn = sqlite3.connect(config.TEST_SQLITE_PATH)
+    try:
+        cur = conn.cursor()
+        role_name = 'perm_test_role_' + uuid.uuid4().hex[:8]
+        cur.execute(
+            'INSERT INTO role (name, description, permissions) '
+            'VALUES (?,?,?)',
+            (role_name, 'role carrying specific tool permissions for the '
+             'nlq two-permission test', ','.join(permissions)))
+        role_id = cur.lastrowid
+        cur.execute(
+            'INSERT INTO roles_users (user_id, role_id) VALUES (?,?)',
+            (user_id, role_id))
+        conn.commit()
+    finally:
+        conn.close()
+
+
+class QueryToolAIRoutesRequireBothPermissionsTestCase(BaseTestGenerator):
+    """The AI routes of the Query Tool are gated by BOTH tools_query_tool
+    AND tools_ai: nlq_chat_stream (the natural language query chat) and
+    explain_analyze_stream (the AI analysis of an EXPLAIN plan). Both send
+    the user's SQL or plan to the configured LLM provider.
+
+    The blanket test above only proves a user with *no* permissions is
+    blocked, which cannot tell the two requirements apart. For each route
+    this asserts that:
+
+      * a user who HAS tools_query_tool but NOT tools_ai still gets 403,
+        so the added tools_ai requirement actually bites;
+      * a route gated on tools_query_tool alone (poll) is NOT 403 for the
+        same user, so that 403 is specifically due to the missing AI
+        permission and not a missing Query Tool permission; and
+      * a user who has BOTH permissions is not refused by the gate, so the
+        requirement is not stricter than intended.
+    """
+
+    scenarios = [
+        ('nlq needs tools_ai on top of tools_query_tool',
+         dict(endpoint='sqleditor.nlq_chat_stream')),
+        ('explain_analyze_stream needs tools_ai on top of tools_query_tool',
+         dict(endpoint='sqleditor.explain_analyze_stream')),
+    ]
+
+    def setUp(self):
+        if not config.SERVER_MODE:
+            self.skipTest(
+                'Tool permission decorators are only exercisable in SERVER '
+                'mode; DESKTOP mode auto-authenticates as the '
+                'all-permissions DESKTOP_USER on every request.'
+            )
+
+    def _client_with(self, permissions):
+        """A logged-in test client for a new user that carries exactly
+        ``permissions`` (and no other role)."""
+        user_details = {
+            'login_username': 'qtool_ai_perm_{0}@example.com'.format(
+                uuid.uuid4().hex[:8]),
+            'login_password': 'adminedb',
+        }
+        user_id = create_user(user_details)
+        _grant_role(user_id, permissions)
+
+        client = self.app.test_client()
+        client.setApp(self.app)
+        client.test_config_data = {
+            'login_username': user_details['login_username'],
+            'login_password': user_details['login_password'],
+        }
+        login_using_user_account(client)
+        return client
+
+    def runTest(self):
+        main_tester = self.__class__.tester
+        try:
+            with self.app.test_request_context():
+                ai_url = flask.url_for(self.endpoint, trans_id=_TRANS)
+                poll_url = flask.url_for(
+                    'sqleditor.poll', trans_id=_TRANS)
+
+            # Query Tool only -- deliberately not the AI permission.
+            client = self._client_with([AllPermissionTypes.tools_query_tool])
+
+            # The AI route additionally requires tools_ai -> forbidden.
+            ai_resp = client.post(ai_url, follow_redirects=False)
+            self.assertEqual(
+                ai_resp.status_code, 403,
+                '{0} must stay 403 for a user that has tools_query_tool '
+                'but not tools_ai; got {1}. Body: {2!r}'.format(
+                    self.endpoint, ai_resp.status_code, ai_resp.data[:200]))
+
+            # Control: a tools_query_tool-only route must pass the gate for
+            # the same user (any non-403 status), proving the grant works
+            # and the 403 above is caused by the missing AI permission.
+            poll_resp = client.get(poll_url, follow_redirects=False)
+            self.assertNotEqual(
+                poll_resp.status_code, 403,
+                'poll is gated on tools_query_tool alone and must NOT be '
+                '403 for a user that has it; got 403, so the Query Tool '
+                'grant did not take effect and the assertion above is '
+                'inconclusive.')
+
+            # Both permissions -> not refused by the permission gate. The
+            # request goes on to fail later (there is no such session), so
+            # only the status of the gate is asserted.
+            both = self._client_with([AllPermissionTypes.tools_query_tool,
+                                      AllPermissionTypes.tools_ai])
+            both_resp = both.post(ai_url, follow_redirects=False)
+            self.assertNotEqual(
+                both_resp.status_code, 403,
+                '{0} must not be refused for a user that has both '
+                'tools_query_tool and tools_ai; got 403. Body: {1!r}'
+                .format(self.endpoint, both_resp.data[:200]))
+        finally:
+            self.__class__.tester = main_tester
+
+    def tearDown(self):
+        pass

@@ -94,6 +94,7 @@ define('pgadmin.browser.utils',
     pg_help_path: '{{ pg_help_path }}',
     app_name: '{{ app_name }}',
     app_version_int: '{{ app_version_int}}',
+    help_available: '{{ help_available }}' == 'True',
     pg_libpq_version: {{pg_libpq_version|e}},
     support_ssh_tunnel: '{{ support_ssh_tunnel }}' == 'True',
     logout_url: '{{logout_url}}',
@@ -167,7 +168,7 @@ define('pgadmin.browser.utils',
           label: '{{ _('Logout') }}',
           type: 'normal',
           callback: ()=>{
-            window.location="{{ logout_url }}";
+            pgBrowser.logout_user();
           }
         },
       ],

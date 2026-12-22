@@ -84,7 +84,8 @@ class TestPollExplainQueryLengthGuard(BaseTestGenerator):
             "'NoneType' object has no attribute 'query'", response_text)
 
         response_data = json.loads(response_text)
-        self.assertEqual(response.status_code, 500)
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response_data['success'], 0)
         self.assertEqual(response_data['errormsg'], 'some query error')
         self.assertEqual(
             response_data['data']['explain_query_length'], 0)

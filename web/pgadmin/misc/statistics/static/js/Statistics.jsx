@@ -222,8 +222,8 @@ function Statistics({ nodeData, nodeItem, node, treeNodeInfo, isActive, isStale,
         ></PgTable>
       ) : (
         <div className='Statistics-emptyPanel'>
-          <Loader message={loaderText} />
-          <EmptyPanelMessage text={gettext(msg)}/>
+          {loaderText ? <Loader message={loaderText} /> :
+            <EmptyPanelMessage text={gettext(msg)}/>}
         </div>
       )}
     </Root>

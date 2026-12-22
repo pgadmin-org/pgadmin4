@@ -39,7 +39,7 @@ def _make_process():
 
 
 class BatchProcessLaunchArgsTest(BaseTestGenerator):
-    """BatchProcess.start() accepts launch-only args and pass_fds."""
+    """BatchProcess.start() accepts launch-only args, pass_fds and stdin."""
 
     scenarios = [('When starting a BatchProcess with mocks', dict())]
 
@@ -66,7 +66,14 @@ class BatchProcessLaunchArgsTest(BaseTestGenerator):
         self.assertEqual(cmd[3:], LAUNCH_ARGS)
         self.assertEqual(kwargs['pass_fds'], (7,))
         self.assertTrue(kwargs['close_fds'])
+        self.assertIsNone(kwargs['stdin'])
         self.assertEqual(p.args, STORED_ARGS)
+
+        # A descriptor given as stdin becomes the executor's stdin.
+        p = _make_process()
+        popen_mock = MagicMock()
+        self._start(p, popen_mock, args=list(LAUNCH_ARGS), stdin=8)
+        self.assertEqual(popen_mock.call_args[1]['stdin'], 8)
 
         # Backwards compatible: no new parameters.
         p = _make_process()
@@ -84,18 +91,23 @@ class BatchProcessLaunchArgsTest(BaseTestGenerator):
             popen_mock = MagicMock()
             popen_mock.return_value.communicate.return_value = (b'', b'')
             self._start(p, popen_mock, args=list(LAUNCH_ARGS),
-                        pass_fds=(7,))
+                        pass_fds=(7,), stdin=8)
         finally:
             config.CONSOLE_LOG_LEVEL = old_level
         self.assertEqual(popen_mock.call_args[0][0][3:], LAUNCH_ARGS)
         self.assertEqual(popen_mock.call_args[1]['pass_fds'], (7,))
+        self.assertEqual(popen_mock.call_args[1]['stdin'], 8)
         self.assertTrue(popen_mock.call_args[1]['close_fds'])
 
 
 class PassFdsEndToEndTest(BaseTestGenerator):
     """A descriptor passed to the executor reaches the utility."""
 
-    scenarios = [('When running the real process executor', dict())]
+    scenarios = [
+        ('When running the real process executor', dict(via_stdin=False)),
+        ('When the descriptor is the real process executor\'s stdin',
+         dict(via_stdin=True)),
+    ]
 
     def runTest(self):
         if sys.platform == 'win32':
@@ -119,11 +131,16 @@ class PassFdsEndToEndTest(BaseTestGenerator):
                 env['PROCID'] = 'test-process-id'
                 env['OUTDIR'] = outdir
                 env['PGA_BGP_FOREGROUND'] = '1'
-                cmd = [sys.executable, executor, '/bin/cat',
-                       '/dev/fd/%d' % fd]
-                launcher = subprocess.Popen(
-                    cmd, close_fds=True, pass_fds=(fd,), env=env,
-                    start_new_session=True)
+                cmd = [sys.executable, executor, '/bin/cat']
+                if self.via_stdin:
+                    # As psql reads COPY ... FROM STDIN.
+                    launcher = subprocess.Popen(
+                        cmd, close_fds=True, stdin=fd, env=env,
+                        start_new_session=True)
+                else:
+                    launcher = subprocess.Popen(
+                        cmd + ['/dev/fd/%d' % fd], close_fds=True,
+                        pass_fds=(fd,), env=env, start_new_session=True)
             finally:
                 os.close(fd)
 

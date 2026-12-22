@@ -91,6 +91,20 @@ def set_isolation_level(connection, level):
         connection.isolation_level = level
 
 
+def load_ldap_auth_source():
+    """Import the LDAP authentication source, which registers it, and
+    return its module.
+
+    pgAdmin only imports it at start, and only when LDAP is in
+    AUTHENTICATION_SOURCES, so tests that use it import it themselves. Its
+    module-level gettext() calls need a request context, which pgAdmin's
+    start provides; test collection does not.
+    """
+    from pgAdmin4 import app
+    with app.test_request_context():
+        return importlib.import_module('pgadmin.authenticate.ldap')
+
+
 def login_tester_account(tester):
     """
     This function login the test client using env variables email and password

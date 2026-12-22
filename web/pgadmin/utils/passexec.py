@@ -274,14 +274,16 @@ class ServerPasswordExec(PasswordExec):
                  pgadmin_user, auth_source, expiration_seconds=None,
                  timeout=60, *, shared=False, server_id=None,
                  server_owner=None, server_owner_auth_source=None,
-                 server_group=None):
+                 server_group=None, owner_tunnel=None, tunnel=None):
         super().__init__(None, host, port, username, expiration_seconds,
                          timeout)
         self.name = name
         self.argv = list(argv)
-        # Compared by passexec_details_changed() to spot a renamed group.
+        # Compared by passexec_details_changed() to spot a renamed group,
+        # or an SSH tunnel that has changed since the command was built.
         self.server_details = (server_owner, server_owner_auth_source,
-                               server_group)
+                               server_group, _tunnel_key(owner_tunnel),
+                               _tunnel_key(tunnel))
         self.env = server_passexec_base_env()
         self.env.update({
             'PGADMIN_PASSEXEC_HOST': host or '',
@@ -301,6 +303,12 @@ class ServerPasswordExec(PasswordExec):
             'PGADMIN_PASSEXEC_SERVER_OWNER_AUTH_SOURCE':
                 server_owner_auth_source or '',
             'PGADMIN_PASSEXEC_SERVER_GROUP': server_group or '',
+            # The SSH tunnel the connection is made through, which a
+            # user who does not own a shared server sets for themselves.
+            # Empty when no tunnel is used.
+            'PGADMIN_PASSEXEC_TUNNEL_HOST': tunnel[0] if tunnel else '',
+            'PGADMIN_PASSEXEC_TUNNEL_PORT':
+                str(tunnel[1]) if tunnel else '',
         })
 
     def get(self):
@@ -366,20 +374,63 @@ def resolve_server_passexec(server, user):
     return server.passexec_name, server.passexec_expiration, server.username
 
 
+def effective_tunnel(use_ssh_tunnel, tunnel_host, tunnel_port):
+    """Return the (host, port) of the SSH tunnel a ServerManager built
+    from these values would connect through, or None if it would not
+    use one. This mirrors ServerManager.update(): the tunnel columns are
+    ignored when SUPPORT_SSH_TUNNEL is off, and an unset port is 22.
+
+    tunnel_port is stored as text in the database, so it is converted
+    to an int here; otherwise an owner's NULL port (read back as the
+    int 22) would never compare equal to a shared user's copy of the
+    same port (read back as the str '22')."""
+    if not getattr(config, 'SUPPORT_SSH_TUNNEL', False) or \
+            not use_ssh_tunnel:
+        return None
+    if tunnel_port in (None, ''):
+        port = 22
+    else:
+        try:
+            port = int(tunnel_port)
+        except (TypeError, ValueError):
+            port = tunnel_port
+    return (tunnel_host or '', port)
+
+
+def server_tunnel(server):
+    """The effective SSH tunnel of a Server object, or its overlay."""
+    return effective_tunnel(server.use_ssh_tunnel, server.tunnel_host,
+                            server.tunnel_port)
+
+
+def _tunnel_key(tunnel):
+    """A value for comparing two effective tunnels. Host names are not
+    case sensitive, so they are compared in lower case; anything else
+    that differs, such as a name and an address for the same host, is
+    treated as a different tunnel."""
+    if tunnel is None:
+        return None
+    host, port = tunnel
+    return (host.strip().lower(), port)
+
+
 def server_passexec_details(server):
-    """Return (owner username, owner auth source, server group name) for
-    the server, read from its own row in the configuration database.
+    """Return (owner username, owner auth source, server group name,
+    owner's effective SSH tunnel) for the server, read from its own row
+    in the configuration database.
 
     The server passed in may be the overlay built for a user who does not
     own a shared server, in which the server group is that user's own
     (see ServerModule.get_shared_server_properties), so it is looked up
     again by id: the owner's group is the one an OAuth2 server group
     claim is checked against, and only the owner can rename it or move
-    the server out of it. Any value that cannot be found is None.
+    the server out of it. The overlay also carries that user's own SSH
+    tunnel, so the owner's is read from the row as well. Any value that
+    cannot be found is None.
 
     A server that has not been saved, as when the server dialog tests a
     connection, has no row yet, so its owner and group are the ones it
-    would be saved with."""
+    would be saved with, and its own tunnel is the owner's tunnel."""
     from pgadmin.model import db, Server, ServerGroup, User
     if server.id is None:
         user = db.session.query(User.username, User.auth_source).filter(
@@ -387,26 +438,37 @@ def server_passexec_details(server):
         group = db.session.query(ServerGroup.name).filter(
             ServerGroup.id == server.servergroup_id).first()
         return (user[0] if user else None, user[1] if user else None,
-                group[0] if group else None)
+                group[0] if group else None,
+                effective_tunnel(server.use_ssh_tunnel, server.tunnel_host,
+                                 server.tunnel_port))
     row = db.session.query(
-        User.username, User.auth_source, ServerGroup.name
+        User.username, User.auth_source, ServerGroup.name,
+        Server.use_ssh_tunnel, Server.tunnel_host, Server.tunnel_port
     ).select_from(Server).outerjoin(
         User, User.id == Server.user_id
     ).outerjoin(
         ServerGroup, ServerGroup.id == Server.servergroup_id
     ).filter(Server.id == server.id).first()
-    return tuple(row) if row is not None else (None, None, None)
+    if row is None:
+        return None, None, None, None
+    return tuple(row[:3]) + (effective_tunnel(*row[3:]),)
 
 
 def passexec_details_changed(pexec, server):
     """True if pexec is a server-mode command built with an owner or
     server group that no longer matches the server's row, for example
-    because the owner renamed the group or moved the server to another.
-    The connection manager then rebuilds it, which also drops a password
-    the command may have chosen for the old group."""
+    because the owner renamed the group or moved the server to another,
+    or with an SSH tunnel, the owner's or the server's own, that has
+    since changed. The connection manager then rebuilds it, which also
+    drops a password the command may have chosen for the old details,
+    and refuses the command if the tunnels no longer match."""
     if not isinstance(pexec, ServerPasswordExec):
         return False
-    return pexec.server_details != server_passexec_details(server)
+    owner, auth_source, group, owner_tunnel = \
+        server_passexec_details(server)
+    return pexec.server_details != (
+        owner, auth_source, group, _tunnel_key(owner_tunnel),
+        _tunnel_key(server_tunnel(server)))
 
 
 def build_passexec(server):
@@ -431,11 +493,29 @@ def build_passexec(server):
             'Server %s uses password exec command %r, which is not in '
             'SERVER_PASSEXEC_COMMANDS; ignoring it.', server.id, name)
         return None
-    owner, owner_auth_source, group = server_passexec_details(server)
+    owner, owner_auth_source, group, owner_tunnel = \
+        server_passexec_details(server)
+    is_non_owner = bool(server.shared) and server.user_id != current_user.id
+    # A user who does not own a shared server cannot change its host or
+    # port, but sets their own SSH tunnel, and with a tunnel the
+    # connection goes to 127.0.0.1 and the SSH server decides where it
+    # ends up. A tunnel through an SSH server of their choosing could
+    # therefore hand the password the owner's command issues to anyone,
+    # so the command is not run unless the tunnel is the owner's. The
+    # tunnel username is not compared: it chooses the account used to log
+    # in to the same SSH server, not where the connection goes, and it is
+    # never copied from the owner when the server is shared with a user.
+    tunnel = server_tunnel(server)
+    if is_non_owner and _tunnel_key(tunnel) != _tunnel_key(owner_tunnel):
+        current_app.logger.warning(
+            'Not running the password exec command for server %s: the SSH '
+            'tunnel configured by the connecting user differs from the '
+            "server owner's.", server.id)
+        return None
     return ServerPasswordExec(
         name, argv, server.host, server.port, db_user,
         server.maintenance_db, current_user.username,
         getattr(current_user, 'auth_source', None), expiration,
-        shared=bool(server.shared) and server.user_id != current_user.id,
-        server_id=server.id, server_owner=owner,
-        server_owner_auth_source=owner_auth_source, server_group=group)
+        shared=is_non_owner, server_id=server.id, server_owner=owner,
+        server_owner_auth_source=owner_auth_source, server_group=group,
+        owner_tunnel=owner_tunnel, tunnel=tunnel)

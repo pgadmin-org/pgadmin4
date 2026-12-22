@@ -302,13 +302,15 @@ class BatchProcess:
 
         return interpreter if interpreter else 'python'
 
-    def start(self, cb=None, args=None, pass_fds=()):
+    def start(self, cb=None, args=None, pass_fds=(), stdin=None):
         """Start the process.
 
         `args`, when given, replaces the stored arguments for this launch
         only: the stored ones are what the process details show, so a
         caller passing a file as /dev/fd/N keeps the real path there.
         `pass_fds` are descriptors the utility inherits (POSIX only).
+        `stdin`, when given, is a descriptor that becomes the standard input
+        of the process executor, which the utility inherits (POSIX only).
         """
         self.check_start_end_time()
 
@@ -350,8 +352,9 @@ class BatchProcess:
         if cb is not None:
             cb(env)
         if os.name == 'nt':
-            if pass_fds:
-                raise ValueError('pass_fds is not supported on Windows')
+            if pass_fds or stdin is not None:
+                raise ValueError(
+                    'pass_fds and stdin are not supported on Windows')
 
             DETACHED_PROCESS = 0x00000008
             from subprocess import CREATE_NEW_PROCESS_GROUP
@@ -378,10 +381,11 @@ class BatchProcess:
             # if in debug mode, wait for process to complete and
             # get the stdout and stderr of popen.
             if config.CONSOLE_LOG_LEVEL <= logging.DEBUG:
-                p = self.get_process_output(cmd, env, pass_fds)
+                p = self.get_process_output(cmd, env, pass_fds, stdin)
             else:
                 p = Popen(
-                    cmd, close_fds=True, stdout=None, stderr=None, stdin=None,
+                    cmd, close_fds=True, stdout=None, stderr=None,
+                    stdin=stdin,
                     start_new_session=True, env=env,
                     pass_fds=tuple(pass_fds)
                 )
@@ -407,14 +411,14 @@ class BatchProcess:
             p.process_state = PROCESS_STARTED
             db.session.commit()
 
-    def get_process_output(self, cmd, env, pass_fds=()):
+    def get_process_output(self, cmd, env, pass_fds=(), stdin=None):
         """
         :param cmd:
         :param env:
         :return:
         """
         p = Popen(
-            cmd, close_fds=True, stdout=PIPE, stderr=PIPE, stdin=None,
+            cmd, close_fds=True, stdout=PIPE, stderr=PIPE, stdin=stdin,
             start_new_session=True, env=env, pass_fds=tuple(pass_fds)
         )
 

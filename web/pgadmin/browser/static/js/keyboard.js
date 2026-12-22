@@ -26,12 +26,30 @@ hotkeys.filter = function () {
   return true;
 };
 
+// Message type used by a tool iframe to pass a shortcut to the page that
+// contains it.
+const IFRAME_SHORTCUT_MESSAGE = 'pgadmin-iframe-shortcut';
+
 _.extend(pgBrowser.keyboardNavigation, {
-  iframeEventsChannel:new BroadcastChannel('iframe-events'),
   init: function() {
-    this.iframeEventsChannel.onmessage = (ev) =>{
-      hotkeys.trigger(ev.data);
-    };
+    // Shortcuts are posted to the parent window only, not over a
+    // BroadcastChannel, which would also reach every other pgAdmin page open
+    // in the browser and act on its tabs as well (issue #7232). Only the
+    // main window acts on them: a tool iframe would pass the shortcut
+    // straight back out, so two tools could echo it between them endlessly
+    // (issue #11149).
+    if (!this._iframeShortcutListener) {
+      this._iframeShortcutListener = (ev) => {
+        if (window.parent !== window ||
+          ev.origin !== window.location.origin ||
+          ev.data?.type !== IFRAME_SHORTCUT_MESSAGE ||
+          typeof ev.data.shortcut !== 'string') {
+          return;
+        }
+        hotkeys.trigger(ev.data.shortcut);
+      };
+      window.addEventListener('message', this._iframeShortcutListener);
+    }
 
     usePreferences.subscribe((prefStore)=>{
       hotkeys.unbind();
@@ -88,7 +106,7 @@ _.extend(pgBrowser.keyboardNavigation, {
       }
     });
   },
-  // Sends the pressed keyboard shortcut from iframe to parent. Returns
+  // Sends the pressed keyboard shortcut from an iframe to its parent. Returns
   // whether it was sent, which with checkShortcuts set means it is one of
   // pgAdmin's own shortcuts.
   triggerIframeEventsBroadcast: function(event,checkShortcuts=false){
@@ -96,6 +114,9 @@ _.extend(pgBrowser.keyboardNavigation, {
       alt:event?.altKey,
       shift:event?.shiftKey,
       control:event?.ctrlKey,
+      // On macOS a shortcut configured with Cmd is stored with ctrl_is_meta
+      // set, and parseShortcutValue only emits 'meta+' from that flag.
+      ctrl_is_meta:event?.metaKey,
       key:{
         char:event?.key
       }
@@ -104,7 +125,14 @@ _.extend(pgBrowser.keyboardNavigation, {
     if (checkShortcuts && !this.shortcutsString.split(',').includes(currShortcutString)){
       return false;
     }
-    this.iframeEventsChannel.postMessage(currShortcutString);
+    // A tool opened in its own browser tab is the top window and handles
+    // its shortcuts directly.
+    if (window.parent !== window) {
+      window.parent.postMessage(
+        {type: IFRAME_SHORTCUT_MESSAGE, shortcut: currShortcutString},
+        window.location.origin
+      );
+    }
     return true;
   },
   //listens to keyboard events and triggers the 'triggerIframeEventsBroadcast' for shortcuts

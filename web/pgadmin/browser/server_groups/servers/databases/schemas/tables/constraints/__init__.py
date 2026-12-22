@@ -18,7 +18,8 @@ from flask import render_template, make_response
 from flask_babel import gettext
 from pgadmin.browser.collection import CollectionNodeModule
 from pgadmin.utils.ajax import make_json_response, \
-    make_response as ajax_response, internal_server_error
+    make_response as ajax_response, internal_server_error, bad_request
+from pgadmin.browser.utils import coerce_object_ids
 from pgadmin.user_login_check import pga_login_required
 
 from config import PG_DEFAULT_DRIVER
@@ -177,8 +178,19 @@ def delete(**kwargs):
     Returns:
 
     """
-    data = request.form if request.form else json.loads(
-        request.data)
+    if request.form:
+        data = request.form
+    else:
+        try:
+            data = json.loads(request.data)
+        except (ValueError, TypeError):
+            data = None
+
+    # A body that is not valid JSON, or is JSON but not an object (for
+    # example a list or a string), cannot carry the ids.
+    if not isinstance(data, dict):
+        return bad_request(errormsg=gettext(
+            'The object identifiers in the request are not valid.'))
 
     if 'delete' in request.base_url:
         cmd = {"cmd": "delete"}
@@ -187,11 +199,23 @@ def delete(**kwargs):
     res = []
     module_wise_data = {}
 
-    for d in data['ids']:
-        if d['_type'] in module_wise_data:
-            module_wise_data[d['_type']].append(d['id'])
-        else:
-            module_wise_data[d['_type']] = [d['id']]
+    # This route hands the ids to each constraint's view.delete() directly,
+    # so it never goes through NodeView.dispatch_request and its central
+    # id check. Validate the structure and every id here: they end up in
+    # SQL (CWE-89).
+    entries = data.get('ids')
+    if not isinstance(entries, list) or not all(
+            isinstance(d, dict) and isinstance(d.get('_type'), str) and
+            'id' in d for d in entries):
+        return bad_request(errormsg=gettext(
+            'The object identifiers in the request are not valid.'))
+
+    for d in entries:
+        try:
+            object_id = coerce_object_ids([d['id']])[0]
+        except ValueError as e:
+            return bad_request(errormsg=str(e))
+        module_wise_data.setdefault(d['_type'], []).append(object_id)
 
     for name in ConstraintRegistry.registry:
         if name in module_wise_data:

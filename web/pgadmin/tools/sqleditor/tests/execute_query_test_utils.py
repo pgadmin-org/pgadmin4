@@ -34,6 +34,9 @@ def poll_for_query_results(tester, poll_url):
         if response.status_code != 200:
             return False, None
         response_data = json.loads(response.data.decode('utf-8'))
+        # A query error is returned with HTTP 200 and success set to 0
+        if response_data['success'] == 0:
+            return False, None
         status = response_data['data']['status']
         if status == 'Success':
             return True, response_data

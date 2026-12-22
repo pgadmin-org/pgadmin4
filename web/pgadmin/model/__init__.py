@@ -34,7 +34,7 @@ import config
 #
 ##########################################################################
 
-SCHEMA_VERSION = 54
+SCHEMA_VERSION = 57
 
 ##########################################################################
 #
@@ -413,7 +413,7 @@ class UserPreference(db.Model, UserScopedMixin):
     uid = db.Column(
         db.Integer, db.ForeignKey(USER_ID), primary_key=True
     )
-    value = db.Column(db.String(1024), nullable=False)
+    value = db.Column(db.Text(), nullable=False)
 
 
 class DebuggerFunctionArguments(db.Model, UserScopedMixin):

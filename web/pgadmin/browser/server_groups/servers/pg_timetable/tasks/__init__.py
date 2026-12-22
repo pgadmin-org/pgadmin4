@@ -24,6 +24,8 @@ from pgadmin.utils.preferences import Preferences
 
 from config import PG_DEFAULT_DRIVER
 
+from .. import get_pgt_task_live
+
 
 def _fmt_task_order(order, integer_width=0, fraction_width=0):
     f = float(order)
@@ -39,6 +41,12 @@ def _fmt_task_order(order, integer_width=0, fraction_width=0):
         else:
             s = whole
     return s
+
+
+def _task_icon(row, has_task_live):
+    if has_task_live and not row.get('live', True):
+        return 'icon-pgt_chaintask-disabled'
+    return 'icon-pgt_chaintask'
 
 
 class ChainTaskModule(CollectionNodeModule):
@@ -217,6 +225,11 @@ class ChainTaskView(PGChildNodeView):
 
             self.template_path = 'pgt_chaintask/sql/default'
 
+            status, res = get_pgt_task_live(self.manager, self.conn)
+            if not status:
+                return internal_server_error(errormsg=res)
+            self.has_task_live = res
+
             return f(*args, **kwargs)
 
         return wrap
@@ -235,7 +248,8 @@ class ChainTaskView(PGChildNodeView):
         sql = render_template(
             "/".join([self.template_path, self._PROPERTIES_SQL]),
             chain_id=chain_id,
-            conn=self.conn
+            conn=self.conn,
+            has_task_live=self.has_task_live
         )
         status, res = self.conn.execute_dict(sql)
 
@@ -268,7 +282,8 @@ class ChainTaskView(PGChildNodeView):
             "/".join([self.template_path, self._NODES_SQL]),
             task_id=task_id,
             chain_id=chain_id,
-            conn=self.conn
+            conn=self.conn,
+            has_task_live=self.has_task_live
         )
 
         status, result = self.conn.execute_2darray(sql)
@@ -287,9 +302,10 @@ class ChainTaskView(PGChildNodeView):
                 row['task_id'],
                 row['chain_id'],
                 label,
-                icon="icon-pgt_chaintask",
+                icon=_task_icon(row, self.has_task_live),
                 enabled=True,
                 kind=row['kind'],
+                has_task_live=self.has_task_live,
                 description=row['task_name']
             )
             return make_json_response(node)
@@ -313,9 +329,10 @@ class ChainTaskView(PGChildNodeView):
                 row['task_id'],
                 row['chain_id'],
                 label,
-                icon="icon-pgt_chaintask",
+                icon=_task_icon(row, self.has_task_live),
                 enabled=True,
                 kind=row['kind'],
+                has_task_live=self.has_task_live,
                 description=row['task_name']
             )
             res.append(node)
@@ -340,7 +357,8 @@ class ChainTaskView(PGChildNodeView):
             "/".join([self.template_path, self._PROPERTIES_SQL]),
             task_id=task_id,
             chain_id=chain_id,
-            conn=self.conn
+            conn=self.conn,
+            has_task_live=self.has_task_live
         )
         status, res = self.conn.execute_dict(sql)
 
@@ -398,7 +416,8 @@ class ChainTaskView(PGChildNodeView):
             "/".join([self.template_path, self._CREATE_SQL]),
             chain_id=chain_id,
             data=data,
-            conn=self.conn
+            conn=self.conn,
+            has_task_live=self.has_task_live
         )
 
         status, res = self.conn.execute_scalar(sql)
@@ -410,7 +429,8 @@ class ChainTaskView(PGChildNodeView):
             "/".join([self.template_path, self._NODES_SQL]),
             task_id=res,
             chain_id=chain_id,
-            conn=self.conn
+            conn=self.conn,
+            has_task_live=self.has_task_live
         )
         status, res = self.conn.execute_2darray(sql)
 
@@ -429,7 +449,8 @@ class ChainTaskView(PGChildNodeView):
             row['task_id'],
             row['chain_id'],
             label,
-            icon="icon-pgt_chaintask"
+            icon=_task_icon(row, self.has_task_live),
+            has_task_live=self.has_task_live
         )
         return jsonify(node=node)
 
@@ -480,7 +501,8 @@ class ChainTaskView(PGChildNodeView):
             chain_id=chain_id,
             task_id=task_id,
             data=data,
-            conn=self.conn
+            conn=self.conn,
+            has_task_live=self.has_task_live
         )
 
         status, res = self.conn.execute_void(sql)
@@ -492,7 +514,8 @@ class ChainTaskView(PGChildNodeView):
             "/".join([self.template_path, self._NODES_SQL]),
             task_id=task_id,
             chain_id=chain_id,
-            conn=self.conn
+            conn=self.conn,
+            has_task_live=self.has_task_live
         )
         status, res = self.conn.execute_2darray(sql)
 
@@ -511,7 +534,8 @@ class ChainTaskView(PGChildNodeView):
             task_id,
             chain_id,
             label,
-            icon="icon-pgt_chaintask",
+            icon=_task_icon(row, self.has_task_live),
+            has_task_live=self.has_task_live,
             description=row['task_name']
         )
         return jsonify(node=node)
@@ -591,7 +615,8 @@ class ChainTaskView(PGChildNodeView):
                 "/".join([self.template_path, self._CREATE_SQL]),
                 chain_id=chain_id,
                 data=data,
-                conn=self.conn
+                conn=self.conn,
+                has_task_live=self.has_task_live
             )
 
             return make_json_response(
@@ -604,7 +629,8 @@ class ChainTaskView(PGChildNodeView):
             chain_id=chain_id,
             task_id=task_id,
             data=data,
-            conn=self.conn
+            conn=self.conn,
+            has_task_live=self.has_task_live
         )
 
         return make_json_response(

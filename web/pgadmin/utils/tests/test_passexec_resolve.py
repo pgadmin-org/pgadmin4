@@ -23,7 +23,8 @@ def _server(**kw):
     s = MagicMock(id=7, user_id=1, shared=True, host='db.example.com',
                   port=5432, username='owner_db', shared_username='shr',
                   maintenance_db='postgres', passexec_name='vault',
-                  passexec_expiration=60, passexec_cmd=None)
+                  passexec_expiration=60, passexec_cmd=None,
+                  use_ssh_tunnel=0, tunnel_host=None, tunnel_port=None)
     for k, v in kw.items():
         setattr(s, k, v)
     return s
@@ -104,7 +105,7 @@ class TestBuildPassexec(BaseTestGenerator):
 
     def _build(self, server, user=OTHER, row=None, server_mode=True,
                cmds=CMDS):
-        details = ('owner@example.com', 'internal', 'Production')
+        details = ('owner@example.com', 'internal', 'Production', None)
         with self.app.test_request_context(), \
                 patch('pgadmin.utils.passexec.server_passexec_details',
                       return_value=details), \
@@ -138,6 +139,8 @@ class TestBuildPassexec(BaseTestGenerator):
             'internal')
         self.assertEqual(res.env['PGADMIN_PASSEXEC_SERVER_GROUP'],
                          'Production')
+        self.assertEqual(res.env['PGADMIN_PASSEXEC_TUNNEL_HOST'], '')
+        self.assertEqual(res.env['PGADMIN_PASSEXEC_TUNNEL_PORT'], '')
 
     def test_owner_not_shared(self):
         # The owner of a shared server is not told it is shared with them.

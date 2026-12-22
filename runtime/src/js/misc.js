@@ -12,6 +12,7 @@ import path from 'path';
 import net from 'net';
 import {platform} from 'os';
 import { app, session } from 'electron';
+import { LOG_VIEW_SIZE, MAX_LOG_SIZE, RotatingLogFile, pruneOldLogs, readLogTail } from './log_file.js';
 
 let pgadminServerProcess = null;
 
@@ -97,33 +98,42 @@ export const getAvailablePort = (fixedPort) => {
 
 // Get the app data folder path
 const serverLogFile = path.join(getLocalAppDataPath(), 'pgadmin4.' + (new Date()).getTime().toString() + '.log');
+const serverLog = new RotatingLogFile(serverLogFile);
 
-// This function is used to read the file and return the content
-export const readServerLog = () => {
-  if (fs.existsSync(serverLogFile)) {
-    return fs.readFileSync(serverLogFile, 'utf8');
+// This function is used to read the most recent part of the log file, as
+// reading the whole of a large log would freeze the app. 'pages' is how many
+// LOG_VIEW_SIZE blocks to read, so the log viewer can show earlier entries
+// on request; it is limited to what the log and its rotated copy can hold.
+export const readServerLog = (pages = 1) => {
+  pages = Math.min(Math.max(1, Math.floor(Number(pages)) || 1),
+    Math.ceil(2 * MAX_LOG_SIZE / LOG_VIEW_SIZE));
+  const log = readLogTail(serverLogFile, pages * LOG_VIEW_SIZE);
+  if (!log.exists) {
+    let errMsg = 'Unable to read file ' + serverLogFile + '.';
+    console.warn(errMsg);
+    return {text: errMsg, truncated: false};
   }
 
-  let errMsg = 'Unable to read file ' + serverLogFile + '.';
-  console.warn(errMsg);
-  return errMsg;
+  if (log.truncated) {
+    return {
+      text: '[Earlier entries are not shown. They can be found in ' +
+        log.files.join(' and ') + '.]\n\n' + log.text,
+      truncated: true,
+    };
+  }
+  return {text: log.text, truncated: false};
 };
 
 // This function is used to write the data into the log file
 export const writeServerLog = (data) => {
-  data = data + '\n';
-  if (fs.existsSync(serverLogFile)) {
-    fs.writeFileSync(serverLogFile, data, {flag: 'a+'});
-  } else {
-    fs.writeFileSync(serverLogFile, data, {flag: 'w'});
-  }
+  serverLog.write(data);
 };
 
-// This function is used to remove the log file
-const removeLogFile = () => {
-  if (fs.existsSync(serverLogFile)) {
-    fs.rmSync(serverLogFile);
-  }
+// This function is used to remove logs left behind by earlier runs, keeping
+// only the most recent few. Call it only once the single instance lock is
+// held, so that it cannot remove the log of another running instance.
+export const pruneOldServerLogs = () => {
+  pruneOldLogs(serverLogFile);
 };
 
 // This function used to set the object of pgAdmin server process.
@@ -140,7 +150,7 @@ export const getServerLogFile = () => {
 // and quit the application.
 export const cleanupAndQuitApp = () => {
   // Remove the server log file on exit
-  removeLogFile();
+  serverLog.remove();
 
   // Killing pgAdmin4 server process if application quits
   if (pgadminServerProcess != null) {

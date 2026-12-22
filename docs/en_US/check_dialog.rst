@@ -36,15 +36,21 @@ Use the fields in the *Definition* tab to define the check constraint:
 * Move the *No Inherit?* switch to the *Yes* position to specify that this
   constraint is not automatically inherited by a table's children. The default
   is *No*, meaning that the constraint will be inherited by any children.
-* Move the *Don't validate?* switch to the *No* position to skip validation of
-  existing data; the constraint may not hold for all rows in the table. The
-  default is *Yes*.
+* The *Don't validate?* switch is set to *Yes* by default, which adds
+  *NOT VALID* to the generated SQL (as in the example) so that existing data
+  is not checked; the constraint may not hold for all rows in the table. Move
+  the switch to the *No* position to validate the existing rows when the
+  constraint is created.
 * Move the *Enforced?* switch to the *No* position to create the check
   constraint as *NOT ENFORCED*; PostgreSQL records the constraint but does not
   check it against new or existing rows, and it is never validated. The
-  default is *Yes*. PostgreSQL cannot change whether an existing check
-  constraint is enforced, so the switch can only be set when the constraint
-  is created. This option is available on PostgreSQL 18 and later.
+  default is *Yes*. On PostgreSQL 19 and later the switch can also be changed
+  on an existing check constraint, and moving it back to *Yes* enforces the
+  constraint and validates the existing rows, which fails if any of them
+  violate it;
+  PostgreSQL 18 cannot change whether an existing check constraint is
+  enforced, so there the switch can only be set when the constraint is
+  created. This option is available on PostgreSQL 18 and later.
 
 Click the *SQL* tab to continue.
 

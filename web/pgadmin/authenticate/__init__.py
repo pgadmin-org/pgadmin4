@@ -71,21 +71,34 @@ def get_logout_url() -> str:
         url_for('security.logout'), url_for(BROWSER_INDEX))
 
 
+def _refuse_unauthenticated_socket():
+    """
+    Refuse a Socket.IO request unless the user is logged in and, when MFA is
+    enabled, the session has also passed the second factor. Socket.IO
+    handlers do not go through pga_login_required, so a session still waiting
+    on its second factor would otherwise be treated as fully logged in.
+    """
+    import pgadmin.authenticate.mfa.utils as mfa_utils
+
+    if not current_user.is_authenticated or \
+            not mfa_utils.is_mfa_satisfied():
+        disconnect()
+        raise ConnectionRefusedError("Unauthorised !")
+
+
 def socket_login_required(f):
     @functools.wraps(f)
     def wrapped(*args, **kwargs):
-        if not current_user.is_authenticated:
-            disconnect()
-            raise ConnectionRefusedError("Unauthorised !")
-        else:
-            return f(*args, **kwargs)
+        _refuse_unauthenticated_socket()
+        return f(*args, **kwargs)
     return wrapped
 
 
 def socket_permissions_required(*fsperms):
     """Socket.IO equivalent of flask_security's permissions_required.
 
-    Refuses the event unless the current user is authenticated and holds
+    Refuses the event unless the current user is authenticated (including
+    the second factor when MFA is enabled) and holds
     all of the named pgAdmin permissions (via their roles). This mirrors
     the HTTP @permissions_required decorator so that Socket.IO handlers
     enforce the same tool-level RBAC as the routes: an authenticated user
@@ -102,9 +115,7 @@ def socket_permissions_required(*fsperms):
     def wrapper(f):
         @functools.wraps(f)
         def wrapped(*args, **kwargs):
-            if not current_user.is_authenticated:
-                disconnect()
-                raise ConnectionRefusedError("Unauthorised !")
+            _refuse_unauthenticated_socket()
 
             for fsperm in fsperms:
                 if not current_user.has_permission(fsperm):
