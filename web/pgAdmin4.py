@@ -36,7 +36,6 @@ else:
     builtins.SERVER_MODE = None
 
 import config
-import setup
 from pgadmin import create_app, socketio
 from pgadmin.utils.constants import INTERNAL
 # Get the config database schema version. We store this in pgadmin.model
@@ -82,9 +81,8 @@ class ReverseProxied():
 config.SETTINGS_SCHEMA_VERSION = SCHEMA_VERSION
 
 # Check if the database exists. If it does not, create it.
-setup_db_required = False
-if not os.path.isfile(config.SQLITE_PATH):
-    setup_db_required = True
+setup_db_required = (not config.CONFIG_DATABASE_URI and
+                     not os.path.isfile(config.SQLITE_PATH))
 
 ##########################################################################
 # Create the app and configure it. It is created outside main so that
@@ -104,6 +102,7 @@ except FileNotFoundError as _:
     config.COMMIT_HASH = None
 
 if setup_db_required:
+    import setup
     setup.setup_db(app)
 
 # Authentication sources

@@ -34,6 +34,7 @@ from flask_security import Security, SQLAlchemyUserDatastore, current_user
 from flask_security.utils import login_user, logout_user
 from werkzeug.datastructures import ImmutableDict
 from werkzeug.local import LocalProxy
+from werkzeug.routing import Rule
 from werkzeug.utils import find_modules
 from jinja2 import select_autoescape
 from flask_wtf.csrf import CSRFError
@@ -78,7 +79,53 @@ socketio = SocketIO(manage_session=False, async_mode='threading',
 _INDEX_PATH = 'browser.index'
 
 
+def _build_on_first_use(append_unknown):
+    """Return a method that compiles a rule's URL builder and calls it."""
+    attr = '_build_unknown' if append_unknown else '_build'
+
+    def build(rule, /, **values):
+        func = Rule._compile_builder(rule, append_unknown).__get__(rule)
+        setattr(rule, attr, func)
+        return func(**values)
+    return build
+
+
+class PgAdminRule(Rule):
+    """
+    pgAdmin registers over 1,400 URL rules. For each one Werkzeug compiles two
+    functions to build its URL, though few are ever built, and keeps its own
+    copy of every path segment, though most are the same. Compile the former
+    when first needed, and share the latter between the rules of a map.
+    """
+    _builders = {flag: _build_on_first_use(flag) for flag in (True, False)}
+
+    def _compile_builder(self, append_unknown=True):
+        """Return a stand-in that compiles the builder when called."""
+        return self._builders[append_unknown]
+
+    def _share(self, key, value):
+        """Return the value the rules of this map share for the key."""
+        return vars(self.map).setdefault('_shared', {}).setdefault(key, value)
+
+    def get_converter(self, variable_name, converter_name, args, kwargs):
+        """Share equal converters, which hold no state of their own."""
+        return self._share(
+            (converter_name, args, tuple(kwargs.items())),
+            super().get_converter(variable_name, converter_name, args, kwargs))
+
+    def compile(self):
+        """Compile the rule, then share the parts equal to another's."""
+        super().compile()
+        self._parts = [self._share(repr(p), p) for p in self._parts]
+        self._trace = [self._share(t, t) for t in self._trace]
+        if self.methods is not None:
+            methods = frozenset(self.methods)
+            self.methods = self._share(methods, methods)
+
+
 class PgAdmin(Flask):
+    url_rule_class = PgAdminRule
+
     def __init__(self, *args, **kwargs):
         # Set the template loader to a postgres-version-aware loader
         self.jinja_options = ImmutableDict(
