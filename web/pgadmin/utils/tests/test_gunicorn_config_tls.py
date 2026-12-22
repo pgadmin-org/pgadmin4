@@ -69,3 +69,10 @@ class TestGunicornConfigTls(BaseTestGenerator):
         factory.assert_called_once_with()
         self.assertIs(result, context)
         self.assertEqual(context.minimum_version, self.expected)
+        # These are read in another process, to keep Flask out of this one.
+        for name in ('JSON_LOGGER', 'CONSOLE_LOG_LEVEL',
+                     'CONSOLE_LOG_FORMAT_JSON'):
+            self.assertEqual(getattr(module, name), getattr(config, name))
+
+        with self.assertRaisesRegex(RuntimeError, 'configuration'):
+            module._read_config('NO_SUCH_SETTING')
