@@ -987,6 +987,7 @@ export function ResultSet({pin} = {}) {
     const id = 'pinned-' + queryData.result_id;
     if(pins.current.has(id)) {
       layoutDocker.focus(id);
+      setActivePin(pins.current.get(id));
       return;
     }
     const url = url_for('sqleditor.pin_result', {
@@ -1067,6 +1068,7 @@ export function ResultSet({pin} = {}) {
       /* Reset */
       if(pins.current.size) {
         layoutDocker.focus(PANELS.DATA_OUTPUT);
+        setActivePin(null);
       }
       setQueryData(prev=>prev ? {...prev, result_id: null} : prev);
       eventBus.fireEvent(QUERY_TOOL_EVENTS.HIGHLIGHT_ERROR, null);

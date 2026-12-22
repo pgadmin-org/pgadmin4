@@ -62,9 +62,10 @@ jest.mock('../../../pgadmin/static/js/api_instance', () => ({
 }));
 
 import EventBus from 'sources/helpers/EventBus';
-import { LayoutDockerContext, LAYOUT_EVENTS } from 'sources/helpers/Layout';
+import Layout, { LayoutDocker, LayoutDockerContext, LAYOUT_EVENTS } from 'sources/helpers/Layout';
 import { PgAdminProvider } from 'sources/PgAdminProvider';
-import { render, screen, act } from '@testing-library/react';
+import { ApplicationStateProvider } from '../../../pgadmin/settings/static/ApplicationStateProvider';
+import { render, screen, act, fireEvent } from '@testing-library/react';
 import Theme from 'sources/Theme';
 import { QueryToolConnectionContext, QueryToolContext, QueryToolEventsContext } from '../../../pgadmin/tools/sqleditor/static/js/components/QueryToolComponent.jsx';
 import { ResultSet, ResultSetUtils } from '../../../pgadmin/tools/sqleditor/static/js/components/sections/ResultSet';
@@ -201,5 +202,90 @@ describe('ResultSet Data Output', () => {
       expect(mockApi.delete).not.toHaveBeenCalled();
       expect(layout.openTab).not.toHaveBeenCalled();
     });
+  });
+});
+
+// rc-dock reports programmatic focus as an update, not a tab click.
+describe('ResultSet programmatic tab focus', () => {
+  let docker, eventBus, container, totalRows, saveResults;
+
+  const execute = async (count) => {
+    const pagination = {
+      rows_from: 1, rows_to: Math.min(count, 1000),
+      page_no: 1, page_count: Math.ceil(count / 1000), page_size: 1000,
+    };
+    ResultSetUtils.prototype.pollForResult.mockImplementationOnce(done => {
+      done({result_id: String(count), rows_affected: count, pagination}, [], []);
+    });
+    const sql = `SELECT generate_series(1, ${count})`;
+    await act(async () => eventBus.fireEvent(QUERY_TOOL_EVENTS.EXECUTION_START, sql, {}));
+    await act(async () => eventBus.fireEvent(QUERY_TOOL_EVENTS.EXECUTION_END));
+  };
+
+  const pin = () => act(async () => screen.getByRole('button', {name: 'Pin result'}).click());
+  const download = () => act(async () => {
+    fireEvent.keyDown(container, {keyCode: 119, key: 'F8'});
+  });
+
+  beforeEach(async () => {
+    mockApi.post.mockClear().mockResolvedValueOnce({});
+    jest.spyOn(ResultSetUtils.prototype, 'startExecution').mockResolvedValue(true);
+    jest.spyOn(ResultSetUtils.prototype, 'pollForResult');
+    saveResults = jest.spyOn(ResultSetUtils.prototype, 'saveResultsToFile').mockResolvedValue();
+    totalRows = jest.fn();
+    eventBus = new EventBus();
+    eventBus.registerListener(QUERY_TOOL_EVENTS.TOTAL_ROWS_COUNT, totalRows);
+    container = document.createElement('div');
+    const ctx = {
+      params: {trans_id: 1234, is_query_tool: true},
+      preferences: {sqleditor: {download_results: {key: {key_code: 119}}}},
+      mainContainerRef: {current: container},
+    };
+    const defaultLayout = {dockbox: {mode: 'vertical', children: [
+      {tabs: [LayoutDocker.getPanel({id: PANELS.QUERY, title: 'Query', content: <textarea aria-label="SQL editor" />})]},
+      {tabs: [LayoutDocker.getPanel({id: PANELS.DATA_OUTPUT, title: 'Data Output', content: <ResultSet />})]},
+    ]}};
+    render(
+      <Theme>
+        <ApplicationStateProvider>
+          <QueryToolContext.Provider value={ctx}>
+            <QueryToolEventsContext.Provider value={eventBus}>
+              <Layout defaultLayout={defaultLayout} getLayoutInstance={obj => { docker = obj; }} />
+            </QueryToolEventsContext.Provider>
+          </QueryToolContext.Provider>
+        </ApplicationStateProvider>
+      </Theme>
+    );
+    await execute(4500);
+    await pin();
+  });
+
+  afterEach(() => {
+    ResultSetUtils.prototype.startExecution.mockRestore();
+    ResultSetUtils.prototype.pollForResult.mockRestore();
+    saveResults.mockRestore();
+  });
+
+  it('restores the live row count and download shortcut on the next query', async () => {
+    expect(docker.isTabVisible('pinned-4500')).toBe(true);
+    screen.getByRole('textbox', {name: 'SQL editor'}).focus();
+    await execute(1);
+    expect(docker.isTabVisible(PANELS.DATA_OUTPUT)).toBe(true);
+    expect(totalRows).toHaveBeenLastCalledWith(1);
+    await download();
+    expect(saveResults).toHaveBeenCalledTimes(1);
+  });
+
+  it('disables live shortcuts when pinning the same result again', async () => {
+    expect(docker.isTabVisible('pinned-4500')).toBe(true);
+    await act(async () => screen.getByText('Data Output').click());
+    expect(docker.isTabVisible(PANELS.DATA_OUTPUT)).toBe(true);
+    await download();
+    expect(saveResults).toHaveBeenCalledTimes(1);
+    await pin();
+    expect(docker.isTabVisible('pinned-4500')).toBe(true);
+    expect(mockApi.post).toHaveBeenCalledTimes(1);
+    await download();
+    expect(saveResults).toHaveBeenCalledTimes(1);
   });
 });
