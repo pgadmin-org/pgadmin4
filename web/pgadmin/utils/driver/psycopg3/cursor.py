@@ -359,6 +359,17 @@ class AsyncDictCursor(_async_cursor):
         """
         self._run(self._close_cursor())
 
+    def nextset(self):
+        """
+        Move to the next result of a script with several statements. Only the
+        last one is ever shown, so free the rows of those already passed
+        rather than keep them for as long as the Query Tool tab is open.
+        """
+        more = self.cursor.nextset(self)
+        if more:
+            self._results[:self._iresult] = [None] * self._iresult
+        return more
+
     def fetchmany(self, size=None, _tupples=False):
         """
         Fetch many tuples as ordered dictionary list.

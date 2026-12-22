@@ -421,6 +421,8 @@ class Connection(BaseConnection):
         self.__async_bytea_as_hex = False
         self.__backend_pid = None
         self.execution_aborted = False
+        # Downloads still reading rows from the async cursor.
+        self.active_downloads = 0
         self.row_count = 0
         self.__notices = None
         self.__notifies = None
@@ -1503,10 +1505,18 @@ WHERE db.datname = current_database()""")
             except Exception:
                 pass
 
+        def tracked_gen(*args, **kwargs):
+            """Count the download as active until it ends or is aborted."""
+            self.active_downloads += 1
+            try:
+                yield from gen(*args, **kwargs)
+            finally:
+                self.active_downloads -= 1
+
         # Registering back type caster for large size data types to string
         # which was unregistered at starting
         register_string_typecasters(self.conn)
-        return True, gen, self
+        return True, tracked_gen, self
 
     def execute_scalar(self, query, params=None,
                        formatted_exception_msg=False):
