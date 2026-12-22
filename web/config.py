@@ -392,6 +392,14 @@ ALLOW_SAVE_PASSWORD = True
 # Maximum number of history queries stored per user/server/database
 MAX_QUERY_HIST_STORED = 20
 
+# Maximum number of pinned results per Query Tool. Set to 0 to disable
+# pinning. The byte limits below cover retained snapshots and reservations
+# for captures in progress. Both aggregate limits are per application worker.
+MAX_PINNED_RESULTS = 5
+MAX_PINNED_RESULT_BYTES = 16 * 1024 * 1024
+MAX_PINNED_BYTES_PER_USER = 64 * 1024 * 1024
+MAX_PINNED_BYTES_PER_WORKER = 256 * 1024 * 1024
+
 # Maximum length, in characters, of the query text the query tool will
 # offer autocomplete suggestions for. Suggestions are worked out by parsing
 # the whole text, which takes longer the larger it is, so beyond this length

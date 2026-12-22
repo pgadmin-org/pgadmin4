@@ -13,12 +13,14 @@ import QueryToolDataGrid, { GRID_ROW_SELECT_KEY } from '../QueryToolDataGrid';
 import {CONNECTION_STATUS, PANELS, QUERY_TOOL_EVENTS, MODAL_DIALOGS, DEFAULT_RESULT_DOWNLOAD_FORMAT} from '../QueryToolConstants';
 import url_for from 'sources/url_for';
 import getApiInstance, { parseApiError } from '../../../../../../static/js/api_instance';
-import { QueryToolContext, QueryToolEventsContext } from '../QueryToolComponent';
+import { QueryToolConnectionContext, QueryToolContext, QueryToolEventsContext } from '../QueryToolComponent';
 import gettext from 'sources/gettext';
 import Loader from 'sources/components/Loader';
 import { Box } from '@mui/material';
 import { ResultSetToolbar } from './ResultSetToolbar';
-import { LayoutDockerContext } from '../../../../../../static/js/helpers/Layout';
+import PropTypes from 'prop-types';
+import EventBus from '../../../../../../static/js/helpers/EventBus';
+import { LayoutDockerContext, LAYOUT_EVENTS } from '../../../../../../static/js/helpers/Layout';
 import { GeometryViewer } from './GeometryViewer';
 import Explain from '../../../../../../static/js/Explain';
 import { QuerySources } from './QueryHistory';
@@ -414,12 +416,15 @@ export class ResultSetUtils {
     }
   }
 
-  async getWindowRows(fromRownum, toRownum) {
+  async getWindowRows(fromRownum, toRownum, pinId) {
     let url = url_for('sqleditor.fetch_window', {
       'trans_id': this.transId,
       'from_rownum': fromRownum,
       'to_rownum': toRownum,
     });
+    if(pinId) {
+      url += '?pin=' + encodeURIComponent(pinId);
+    }
     const executionCount = this.executionCount;
     const res = await this.api.get(url);
     /* Another query ran whilst fetching, so these rows are no longer shown */
@@ -889,20 +894,29 @@ function dataChangeReducer(state, action) {
   return dataChange;
 }
 
-export function ResultSet() {
+export function ResultSet({pin} = {}) {
 
   const containerRef = React.useRef(null);
   const eventBus = useContext(QueryToolEventsContext);
   const queryToolCtx = useContext(QueryToolContext);
   const layoutDocker = useContext(LayoutDockerContext);
   const [loaderText, setLoaderText] = useState('');
-  const [dataOutputQuery,setDataOutputQuery] = useState('');
+  const [dataOutputQuery,setDataOutputQuery] = useState(pin?.query ?? '');
   const [llmEnabled, setLlmEnabled] = useState(false);
-  const [queryData, setQueryData] = useState(null);
-  const [rows, setRows] = useState([]);
-  const [columns, setColumns] = useState([]);
+  const [queryData, setQueryData] = useState(pin?.data ?? null);
+  const [rows, setRows] = useState(pin?.rows ?? []);
+  const [columns, setColumns] = useState(pin?.columns ?? []);
   const api = getApiInstance();
   const rsu = React.useRef(new ResultSetUtils(api, queryToolCtx, queryToolCtx.params.trans_id, queryToolCtx.params.is_query_tool));
+  const connected = useContext(QueryToolConnectionContext)?.connected;
+  const pins = useRef(new Map());
+  const [activePin, setActivePin] = useState(null);
+  const pinNumber = useRef(0);
+  const windowRequest = useRef(0);
+  const [pinning, setPinning] = useState(false);
+  if(pin) {
+    rsu.current.setClientPK(pin.data.client_primary_key);
+  }
   const [dataChangeStore, dispatchDataChange] = React.useReducer(dataChangeReducer, {});
   const [selectedRows, setSelectedRows] = useState(new Set());
   const [selectedColumns, setSelectedColumns] = useState(new Set());
@@ -938,6 +952,7 @@ export function ResultSet() {
   // To use setLoaderText to the ResultSetUtils.
   rsu.current.setLoaderText = setLoaderText;
 
+  const isDataChanged = Boolean(_.size(dataChangeStore.updated) || _.size(dataChangeStore.added) || _.size(dataChangeStore.deleted));
   const isDataChangedRef = useRef(false);
   const lastGvSelectionRef = useRef({
     type: 'all',       // 'all' | 'rows' | 'columns' | 'range' | 'cell'
@@ -950,8 +965,8 @@ export function ResultSet() {
   });
 
   useEffect(()=>{
-    isDataChangedRef.current = Boolean(_.size(dataChangeStore.updated) || _.size(dataChangeStore.added) || _.size(dataChangeStore.deleted));
-  }, [dataChangeStore]);
+    isDataChangedRef.current = isDataChanged;
+  }, [isDataChanged]);
 
   const fireRowsColsCellChanged = ()=>{
     eventBus.fireEvent(QUERY_TOOL_EVENTS.SELECTED_ROWS_COLS_CELL_CHANGED, selectedRows.size, selectedColumns.size, selectedRange.current, selectedCell.current?.length);
@@ -963,11 +978,99 @@ export function ResultSet() {
     setSelectedColumns(new Set());
   };
 
+  // The connection may already be gone. Keep the original error, if any.
+  const discardPin = (url)=>api.delete(url).catch(()=>{});
+
+  // The dock caches each tab. A private event bus keeps paging, selection
+  // and copy events local to that grid while live SQL continues to run.
+  const pinResult = async ()=>{
+    const id = 'pinned-' + queryData.result_id;
+    if(pins.current.has(id)) {
+      layoutDocker.focus(id);
+      setActivePin(pins.current.get(id));
+      return;
+    }
+    const url = url_for('sqleditor.pin_result', {
+      trans_id: rsu.current.transId, result_id: queryData.result_id,
+    });
+    const execution = rsu.current.executionCount;
+    const owner = pins.current;
+    setPinning(true);
+    try {
+      await api.post(url);
+      if(owner !== pins.current || execution !== rsu.current.executionCount) {
+        await discardPin(url);
+        return;
+      }
+      const entry = {url, count: queryData.rows_affected};
+      const snapshot = {
+        onFocus: ()=>setActivePin(entry),
+        query: dataOutputQuery, rows,
+        columns: columns.map(col=>({...col, can_edit: false, pinned: true})),
+        data: {
+          result_id: queryData.result_id, rows_affected: queryData.rows_affected,
+          pagination: queryData.pagination, client_primary_key: queryData.client_primary_key,
+          can_edit: false, can_insert: false,
+        },
+      };
+      owner.set(id, entry);
+      layoutDocker.openTab({
+        id, title: gettext('Pinned result %s', ++pinNumber.current), closable: true,
+        content: <QueryToolEventsContext.Provider value={new EventBus()}>
+          <ResultSet pin={snapshot}/>
+        </QueryToolEventsContext.Provider>,
+      }, PANELS.DATA_OUTPUT, 'after-tab');
+      setActivePin(entry);
+    } catch(error) {
+      // A lost response can leave a snapshot without a tab.
+      owner.delete(id);
+      if(!error.response || error.response.status >= 500) {
+        discardPin(url);
+      }
+      pgAdmin.Browser.notifier.errorText(parseApiError(error));
+    } finally {
+      setPinning(false);
+    }
+  };
+
+  useEffect(()=>{
+    if(pin || !layoutDocker?.eventBus) return;
+    const owner = pins.current;
+    const activate = layoutDocker.eventBus.registerListener(LAYOUT_EVENTS.ACTIVE, (id)=>{
+      if(id === PANELS.DATA_OUTPUT || owner.has(id)) {
+        setActivePin(owner.get(id) ?? null);
+      }
+    });
+    const remove = layoutDocker.eventBus.registerListener(LAYOUT_EVENTS.REMOVE, (id)=>{
+      const entry = owner.get(id);
+      if(entry) {
+        owner.delete(id);
+        setActivePin(current=>current === entry ? null : current);
+        api.delete(entry.url).catch(error=>pgAdmin.Browser.notifier.errorText(parseApiError(error)));
+      }
+    });
+    return ()=>{
+      activate();
+      remove();
+      setActivePin(null);
+      pins.current = new Map();
+      owner.forEach(({url}, id)=>{
+        discardPin(url);
+        layoutDocker.close(id);
+      });
+    };
+  }, [queryToolCtx.params.trans_id, connected, layoutDocker]);
+
   const executionStartCallback = async (query, {
     explainObject, macroSQL, external=false, reconnect=false, executeCursor=false, refreshData=false
   })=>{
     const yesCallback = async ()=>{
       /* Reset */
+      if(pins.current.size) {
+        layoutDocker.focus(PANELS.DATA_OUTPUT);
+        setActivePin(null);
+      }
+      setQueryData(prev=>prev ? {...prev, result_id: null} : prev);
       eventBus.fireEvent(QUERY_TOOL_EVENTS.HIGHLIGHT_ERROR, null);
       resetSelectionAndChanges();
       rsu.current.resetClientPKIndex();
@@ -1072,6 +1175,7 @@ export function ResultSet() {
 
   // Fetch LLM status on mount
   useEffect(()=>{
+    if(pin) return;
     api.get(url_for('llm.status'))
       .then((res)=>{
         if(res.data?.success && res.data?.data?.enabled) {
@@ -1084,6 +1188,7 @@ export function ResultSet() {
   }, []);
 
   useEffect(()=>{
+    if(pin) return;
     eventBus.registerListener(QUERY_TOOL_EVENTS.TRIGGER_STOP_EXECUTION, async ()=>{
       try {
         await rsu.current.stopExecution();
@@ -1152,6 +1257,9 @@ export function ResultSet() {
 
     eventBus.registerListener(QUERY_TOOL_EVENTS.GOTO_LAST_SCROLL, triggerResetScroll);
 
+  }, []);
+
+  useEffect(()=>{
     eventBus.registerListener(QUERY_TOOL_EVENTS.ALL_PAGE_ROWS_SELECTED, (selectAll)=>{
       if(selectAll) {
         setAllRowsSelect('PAGE');
@@ -1172,6 +1280,7 @@ export function ResultSet() {
   }, []);
 
   useEffect(()=>{
+    if(pin) return;
     const deregExec = eventBus.registerListener(QUERY_TOOL_EVENTS.EXECUTION_START, executionStartCallback);
     return ()=>{
       deregExec();
@@ -1199,10 +1308,11 @@ export function ResultSet() {
     let res = [];
     let newRows;
     let stale = false;
+    const request = ++windowRequest.current;
     setLoaderText(gettext('Fetching rows...'));
     try {
-      res = await rsu.current.getWindowRows(fromRownum, toRownum);
-      if(!res) {
+      res = await rsu.current.getWindowRows(fromRownum, toRownum, pin?.data.result_id);
+      if(!res || request !== windowRequest.current) {
         /* A newer result owns the grid and its loader, so leave both alone */
         stale = true;
         return;
@@ -1216,6 +1326,14 @@ export function ResultSet() {
         rows_fetched_to: res.data.data.rows_fetched_to!=0 ? res.data.data.rows_fetched_to : prev.rows_fetched_to,
       }));
     } catch (e) {
+      if(request !== windowRequest.current) {
+        stale = true;
+        return;
+      }
+      if(pin) {
+        pgAdmin.Browser.notifier.errorText(parseApiError(e));
+        return;
+      }
       eventBus.fireEvent(QUERY_TOOL_EVENTS.HANDLE_API_ERROR,
         e,
         {
@@ -1271,8 +1389,8 @@ export function ResultSet() {
   }, [columns]);
 
   useEffect(()=>{
-    eventBus.fireEvent(QUERY_TOOL_EVENTS.TOTAL_ROWS_COUNT, queryData?.rows_affected);
-  }, [queryData?.rows_affected]);
+    eventBus.fireEvent(QUERY_TOOL_EVENTS.TOTAL_ROWS_COUNT, activePin?.count ?? queryData?.rows_affected);
+  }, [activePin, queryData?.rows_affected]);
 
   const warnSaveDataClose = ()=>{
     // No changes.
@@ -1365,6 +1483,7 @@ export function ResultSet() {
       }
 
       pageDataOutOfSync.current = true;
+      setQueryData(prev=>({...prev, result_id: null}));
       // Update the rows in a grid after addition/update.
       // row_added holds the refetched row for an INSERT, and for an UPDATE
       // the row as saved, with the values that generated columns and
@@ -1448,7 +1567,7 @@ export function ResultSet() {
       }
     };
     let copyRows=[], copyCols=[];
-    if(allRowsSelect == 'ALL' && !queryToolCtx.server_cursor) {
+    if(allRowsSelect == 'ALL' && (pin || !queryToolCtx.server_cursor)) {
       /*
        * Only the current page is loaded, so load every row into the grid, as
        * editing the page range would, then select and copy them all.
@@ -1649,7 +1768,7 @@ export function ResultSet() {
 
   // Auto-update Geometry Viewer when rows/columns change
   useEffect(()=>{
-    if(layoutDocker.isTabOpen(PANELS.GEOMETRY)) {
+    if(!pin && layoutDocker.isTabOpen(PANELS.GEOMETRY)) {
       const lastGeomKey = lastGvSelectionRef.current.geometryColumnKey;
       const matchedGeomCol = lastGeomKey
         ? columns.find(c => c.key === lastGeomKey && (c.cell === 'geometry' || c.cell === 'geography'))
@@ -1765,13 +1884,16 @@ export function ResultSet() {
 
   const rowKeyGetter = React.useCallback((row)=>row[rsu.current.clientPK]);
   return (
-    <StyledBox ref={containerRef} tabIndex="0">
+    // Moving between two visible grids in a split layout need not change tabs.
+    <StyledBox ref={containerRef} tabIndex="0" onFocusCapture={pin ? pin.onFocus : ()=>setActivePin(null)}>
       <Loader message={loaderText} />
       {!queryData && !loaderText &&
         <EmptyPanelMessage text={gettext('No data output. Execute a query to get output.')}/>
       }
       {queryData && <>
         <ResultSetToolbar containerRef={containerRef} query={dataOutputQuery}
+          pinned={Boolean(pin)} onPin={!pin && queryData.result_id ? pinResult : undefined}
+          pinDisabled={Boolean(loaderText || pinning || isDataChanged)} disableShortcuts={Boolean(pin || activePin)}
           canEdit={queryData.can_edit} canInsert={queryData.can_insert} totalRowCount={queryData?.rows_affected}
           pagination={queryData?.pagination ?? {}} allRowsSelect={allRowsSelect}
         />
@@ -1781,6 +1903,7 @@ export function ResultSet() {
             minHeight: '0'
           }}>
           <QueryToolDataGrid
+            {...(pin && {id: 'grid-' + pin.data.result_id})}
             columns={columns}
             rows={rows}
             totalRowCount={queryData?.rows_affected}
@@ -1793,7 +1916,7 @@ export function ResultSet() {
             maxColumnDataDisplayLength={queryToolCtx.preferences?.sqleditor?.max_column_data_display_length}
             key={rowsResetKey}
             rowKeyGetter={rowKeyGetter}
-            onRowsChange={onRowsChange}
+            onRowsChange={pin ? undefined : onRowsChange}
             dataChangeStore={dataChangeStore}
             selectedRows={selectedRows}
             onSelectedRowsChange={setSelectedRows}
@@ -1809,3 +1932,11 @@ export function ResultSet() {
     </StyledBox>
   );
 }
+
+ResultSet.propTypes = {
+  pin: PropTypes.shape({
+    onFocus: PropTypes.func,
+    query: PropTypes.string, data: PropTypes.object,
+    rows: PropTypes.array, columns: PropTypes.array,
+  }),
+};

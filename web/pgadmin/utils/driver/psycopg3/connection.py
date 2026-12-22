@@ -22,6 +22,7 @@ import asyncio
 import json
 import re
 from collections import deque
+from contextlib import contextmanager
 from math import isfinite, isnan
 from weakref import ref
 from xml.sax.saxutils import escape as xml_escape, quoteattr as xml_quoteattr
@@ -38,7 +39,8 @@ from pgadmin.utils.exception import ConnectionLost, CryptKeyMissing
 from pgadmin.utils import get_complete_file_path
 from pgadmin.utils.ajax import internal_server_error
 from ..abstract import BaseConnection
-from .cursor import DictCursor, AsyncDictCursor, AsyncDictServerCursor
+from .cursor import DictCursor, AsyncDictCursor, AsyncDictServerCursor, \
+    _connection_lock
 from .typecast import register_binary_data_typecasters,\
     register_global_typecasters, register_string_typecasters,\
     register_binary_typecasters, register_array_to_string_typecasters,\
@@ -1593,6 +1595,36 @@ WHERE db.datname = current_database()""")
             except Exception as e:
                 print("EXception==", str(e))
 
+    @property
+    def result_id(self):
+        """Identify the completed client-side result, never its SQL text."""
+        return getattr(self.__async_cursor, 'result_id', None)
+
+    @contextmanager
+    def result_rows(self, result_id):
+        """Read the current result in batches without moving its position."""
+        cur = self.__async_cursor
+        if not result_id or not cur or isinstance(cur, AsyncDictServerCursor):
+            raise ValueError(self.CURSOR_NOT_FOUND)
+        with _connection_lock(cur.connection):
+            if (cur is not self.__async_cursor or cur.closed or
+                    self.result_id != result_id or cur.description is None or
+                    cur.rownumber is None):
+                raise ValueError(self.CURSOR_NOT_FOUND)
+            pos = cur.rownumber
+            count = cur.get_rowcount()
+
+            def rows():
+                for offset in range(0, count, 128):
+                    yield from cur.fetchwindow(
+                        offset, min(offset + 128, count) - 1, _tupples=True)
+
+            try:
+                yield rows(), count
+            finally:
+                if count:
+                    self._restore_cursor_position(cur, pos)
+
     def execute_async(self, query, params=None, formatted_exception_msg=True,
                       server_cursor=False, bytea_as_hex=False):
         """
@@ -1653,6 +1685,9 @@ WHERE db.datname = current_database()""")
             self.__notifies = []
             self.execution_aborted = False
             cur.execute(query, params)
+            # poll() advances to the last result before checking its columns.
+            if not server_cursor:
+                cur.result_id = secrets.token_hex(16)
         except psycopg.Error as pe:
             errmsg = self._formatted_exception_msg(pe, formatted_exception_msg)
             current_app.logger.error(

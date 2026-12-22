@@ -40,6 +40,7 @@ from pgadmin.tools.sqleditor.command import QueryToolCommand, ObjectRegistry, \
 from pgadmin.tools.sqleditor.utils.constant_definition import ASYNC_OK, \
     ASYNC_EXECUTION_ABORTED, \
     CONNECTION_STATUS_MESSAGE_MAPPING, TX_STATUS_INERROR
+from pgadmin.tools.sqleditor.utils import pinned_results
 from pgadmin.tools.sqleditor.utils.start_running_query import StartRunningQuery
 from pgadmin.tools.sqleditor.utils.update_session_grid_transaction import \
     update_session_grid_transaction
@@ -168,6 +169,7 @@ class SqlEditorModule(PgAdminModule):
             'sqleditor.query_tool_start',
             'sqleditor.poll',
             'sqleditor.fetch_window',
+            'sqleditor.pin_result',
             'sqleditor.fetch_all_from_start',
             'sqleditor.save',
             'sqleditor.inclusive_filter',
@@ -1514,9 +1516,44 @@ def poll(trans_id):
             'transaction_status': transaction_status,
             'data_obj': data_obj,
             'pagination': pagination,
+            'result_id': (conn.result_id if status == 'Success' and
+                          config.MAX_PINNED_RESULTS > 0 and columns_info and
+                          not trans_obj.server_cursor and
+                          isinstance(trans_obj, QueryToolCommand) else None),
             'server_cursor': trans_obj.server_cursor,
         }
     )
+
+
+def _pin_owner(trans_id):
+    """Scope pins to the authenticated user, session and Query Tool."""
+    return current_user.id, session.sid, trans_id
+
+
+@blueprint.route('/pin_result/<int:trans_id>/<result_id>',
+                 methods=['POST', 'DELETE'], endpoint='pin_result')
+@permissions_required(AllPermissionTypes.tools_query_tool)
+@pga_login_required
+def pin_result(trans_id, result_id):
+    """Keep or release the completed result of this Query Tool."""
+    status, _, conn, command, _ = check_transaction_status(trans_id)
+    if not status or not isinstance(command, QueryToolCommand) or \
+            not conn or not conn.connected():
+        return gone(gettext('The Query Tool connection is unavailable.'))
+
+    owner = _pin_owner(trans_id)
+    if request.method == 'DELETE':
+        pinned_results.remove(conn, owner, result_id)
+    else:
+        if command.server_cursor or result_id != conn.result_id:
+            return bad_request(gettext('This result cannot be pinned.'))
+        try:
+            pinned_results.pin(conn, owner, result_id)
+        except pinned_results.PinError as exc:
+            return bad_request(str(exc))
+        except (ValueError, TypeError, IndexError):
+            return bad_request(gettext('Could not pin this result.'))
+    return make_json_response(data={'result_id': result_id})
 
 
 @blueprint.route(
@@ -1539,7 +1576,20 @@ def fetch_window(trans_id, from_rownum=0, to_rownum=0):
                                   info='DATAGRID_TRANSACTION_REQUIRED',
                                   status=404)
 
-    if status and conn is not None and session_obj is not None:
+    pinned = 'pin' in request.args
+    if pinned:
+        if not status or not conn or not conn.connected():
+            return gone(gettext('The pinned result is unavailable.'))
+        try:
+            result, count = pinned_results.window(
+                conn, _pin_owner(trans_id), request.args['pin'],
+                from_rownum, to_rownum)
+        except pinned_results.PinError as exc:
+            return bad_request(str(exc))
+        status = 'Success'
+        rows_fetched_from = from_rownum if result else 0
+        rows_fetched_to = from_rownum + len(result) - 1
+    elif status and conn is not None and session_obj is not None:
         # rownums start from 0 but UI will ask from 1
         # to_rownum: Fetch 1 extra row to check whether next
         # recordset is available or not, this is required for server cursor.
@@ -1566,14 +1616,15 @@ def fetch_window(trans_id, from_rownum=0, to_rownum=0):
 
     # Check the next recordset/page is available or not for the server cursor
     next_page = 0
-    if trans_obj.server_cursor and len(result) > 0 and len(result) > page_size:
+    if not pinned and trans_obj.server_cursor and len(result) > page_size:
         result = result[0:len(result) - 1]
         next_page = 1
         rows_fetched_to = rows_fetched_to - 1
 
     pagination = {
         'page_size': page_size,
-        'page_count': math.ceil(conn.total_rows / page_size),
+        'page_count': math.ceil((count if pinned else conn.total_rows) /
+                                page_size),
         'page_no': math.floor((rows_fetched_from - 1) / page_size) + 1,
         'rows_from': rows_fetched_from,
         'rows_to': rows_fetched_to,
@@ -1584,7 +1635,7 @@ def fetch_window(trans_id, from_rownum=0, to_rownum=0):
             'status': status,
             'result': result,
             'pagination': pagination,
-            'row_count': conn.row_count,
+            'row_count': count if pinned else conn.row_count,
         }
     )
 

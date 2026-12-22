@@ -535,7 +535,11 @@ export default function QueryToolComponent({params, pgWindow, pgAdmin, selectedN
     eventBus.current.registerListener(QUERY_TOOL_EVENTS.REINIT_QT_CONNECTION, initializeQueryTool);
 
     eventBus.current.registerListener(QUERY_TOOL_EVENTS.FOCUS_PANEL, (qtPanelId)=>{
-      docker.current?.focus(qtPanelId);
+      // A user may have switched to a pin while the query was running.
+      const active = docker.current?.find?.(PANELS.DATA_OUTPUT)?.parent?.activeId;
+      if(!active?.startsWith('pinned-') || ![PANELS.DATA_OUTPUT, PANELS.MESSAGES].includes(qtPanelId)) {
+        docker.current?.focus(qtPanelId);
+      }
     });
 
     eventBus.current.registerListener(QUERY_TOOL_EVENTS.SET_CONNECTION_STATUS, (status)=>{
@@ -1155,7 +1159,7 @@ export default function QueryToolComponent({params, pgWindow, pgAdmin, selectedN
     obtainingConn: qtState.obtaining_conn,
     connectionStatus: qtState.connection_status,
     serverVersion: qtState.serverVersion,
-  }), [qtState]);
+  }), [qtState.connected, qtState.obtaining_conn, qtState.connection_status, qtState.serverVersion]);
 
   /* Push only those things in context which do not change frequently */
   return (
