@@ -617,6 +617,44 @@ def _has_custom_credentials(manager, **kwargs):
                 (role and role != manager.role))
 
 
+def _release_old_connections(manager, entry, new_conn_ids):
+    """
+    Release the connections a Query Tool tab had before it was initialised
+    again, with the results they hold.
+
+    :param manager: Server manager of the tab's new connections
+    :param entry: What the session stored for the tab until now
+    :param new_conn_ids: Ids of the new connections, which are kept
+    :return: Ids of the connections still in use, to be released later
+    """
+    in_use = []
+    try:
+        cmd_obj = pickle.loads(entry['command_obj'])
+        if cmd_obj.sid != manager.sid:
+            return in_use
+
+        for conn_id in (cmd_obj.conn_id, getattr(cmd_obj, 'conn_id_ac', None),
+                        *entry.get('old_conn_ids', ())):
+            # Leave connections alone that the Query Tool did not open.
+            if conn_id in new_conn_ids or not str(conn_id).startswith(
+                    (_CONN_ID_PREFIX, _CONN_ID_AC_PREFIX)):
+                continue
+            conn = manager.connection_by_id(conn_id)
+            if conn is None:
+                continue
+            # 0 is idle: no query is running and no transaction is open.
+            if conn.connected() and (conn.has_active_download() or
+                                     conn.transaction_status() != 0):
+                in_use.append(conn_id)
+            else:
+                manager.release(conn_id=conn_id)
+    except Exception as e:
+        # The tab works without this, for example if an older version
+        # stored something that cannot be read any more.
+        current_app.logger.exception(e)
+    return in_use
+
+
 def _init_sqleditor(trans_id, connect, sgid, sid, did, dbname=None, **kwargs):
     # Reuse a connection id the caller already opened, so this session
     # keeps that connection. Otherwise mint one that cannot collide with
@@ -761,10 +799,16 @@ def _init_sqleditor(trans_id, connect, sgid, sid, did, dbname=None, **kwargs):
     command_obj.conn_role = kwargs.get('role')
     # Use pickle to store the command object which will be used
     # later by the sql grid module.
-    sql_grid_data[str(trans_id)] = {
+    entry = {
         # -1 specify the highest protocol version available
         'command_obj': pickle.dumps(command_obj, -1)
     }
+    if str(trans_id) in sql_grid_data:
+        # The tab is initialised again, and has new connections now.
+        entry['old_conn_ids'] = _release_old_connections(
+            manager, sql_grid_data[str(trans_id)], (conn_id, conn_id_ac))
+        auto_complete_objects.pop(_auto_complete_key(trans_id), None)
+    sql_grid_data[str(trans_id)] = entry
 
     # Store the grid dictionary into the session variable
     session['gridData'] = sql_grid_data
@@ -954,6 +998,10 @@ def close_sqleditor_session(trans_id):
     # has no autocomplete connection id.
     if hasattr(cmd_obj, 'conn_id_ac'):
         release_conn_by_id(manager, cmd_obj.conn_id_ac, cmd_obj.did)
+    # Connections from before the tab was initialised again, which were still
+    # in use then.
+    for conn_id in session['gridData'][str(trans_id)].get('old_conn_ids', ()):
+        release_conn_by_id(manager, conn_id, cmd_obj.did)
 
     # Check if all the connections of the adhoc server are closed, then
     # delete the server. Done after both releases, so a disconnected

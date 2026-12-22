@@ -23,6 +23,7 @@ import json
 import re
 from collections import deque
 from math import isfinite, isnan
+from weakref import ref
 from xml.sax.saxutils import escape as xml_escape, quoteattr as xml_quoteattr
 import psycopg
 from flask import g, current_app
@@ -421,6 +422,10 @@ class Connection(BaseConnection):
         self.__async_bytea_as_hex = False
         self.__backend_pid = None
         self.execution_aborted = False
+        # Weak references to the generators of downloads, which read rows from
+        # the async cursor. Not a WeakSet: before Python 3.14 that fails when
+        # another thread changes it while it is read.
+        self.__downloads = []
         self.row_count = 0
         self.__notices = None
         self.__notifies = None
@@ -1503,10 +1508,16 @@ WHERE db.datname = current_database()""")
             except Exception:
                 pass
 
+        def tracked_gen(*args, **kwargs):
+            """Remember the download, for has_active_download()."""
+            download = gen(*args, **kwargs)
+            self.__downloads.append(ref(download, self.__downloads.remove))
+            return download
+
         # Registering back type caster for large size data types to string
         # which was unregistered at starting
         register_string_typecasters(self.conn)
-        return True, gen, self
+        return True, tracked_gen, self
 
     def execute_scalar(self, query, params=None,
                        formatted_exception_msg=False):
@@ -2159,6 +2170,16 @@ Failed to reset the connection to the server due to following error:
             return False, superseded
 
         return True, None
+
+    def has_active_download(self):
+        """
+        Return True if a download still has rows to read, or has not started
+        reading yet. One that was dropped without being read does not count.
+        """
+        # A generator loses its frame when it ends or is closed.
+        downloads = [download() for download in list(self.__downloads)]
+        return any(download is not None and download.gi_frame is not None
+                   for download in downloads)
 
     def transaction_status(self):
         if self.conn and self.conn.info:
