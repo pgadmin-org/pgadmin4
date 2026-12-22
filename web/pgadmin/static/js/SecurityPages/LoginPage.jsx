@@ -5,8 +5,11 @@ import BasePage, { SecurityButton } from './BasePage';
 import gettext from 'sources/gettext';
 import PropTypes from 'prop-types';
 
-export default function LoginPage({userLanguage, langOptions, forgotPassUrl, csrfToken, loginUrl, authSources, authSourcesEnum, oauth2Config, loginBanner, ...props}) {
+export default function LoginPage({userLanguage, languagePicked: picked, langOptions, forgotPassUrl, csrfToken, loginUrl, authSources, authSourcesEnum, oauth2Config, loginBanner, ...props}) {
   const [form, setForm] = useState(({email: '', password: '', language: userLanguage}));
+  // Post a language only once one is picked: the page opens in the
+  // browser's or the default language, not the user's saved one.
+  const [languagePicked, setLanguagePicked] = useState(Boolean(picked));
 
   // Hide login form if auth source is only oauth2 and/or kerberos. #5386
   const showLoginForm = !((authSources?.includes('oauth2') || authSources?.includes('kerberos')) && authSources?.length == 1 || (authSources?.includes('oauth2')
@@ -46,7 +49,8 @@ export default function LoginPage({userLanguage, langOptions, forgotPassUrl, csr
               }}>
               <a style={{color: 'inherit'}} href={forgotPassUrl}>{gettext('Forgotten your password?')}</a>
             </Box>}
-            <InputSelectNonSearch name="language" options={langOptions} value={form.language} onChange={(v)=>onTextChange('language', v.target.value)} />
+            <InputSelectNonSearch name={languagePicked ? 'language' : undefined} options={langOptions} value={form.language}
+              onChange={(v)=>{setLanguagePicked(true); onTextChange('language', v.target.value);}} />
             <SecurityButton name="internal_button" value="Login" disabled={!(form.email && form.password)}>{gettext('Login')}</SecurityButton>
           </>
           }
@@ -74,6 +78,7 @@ export default function LoginPage({userLanguage, langOptions, forgotPassUrl, csr
 
 LoginPage.propTypes = {
   userLanguage: PropTypes.string,
+  languagePicked: PropTypes.bool,
   langOptions: PropTypes.arrayOf(PropTypes.object),
   forgotPassUrl: PropTypes.string,
   csrfToken: PropTypes.string,

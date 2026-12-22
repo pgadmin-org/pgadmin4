@@ -974,6 +974,9 @@ if hasattr(config, 'SECURITY_CHANGEABLE') and config.SECURITY_CHANGEABLE:
                     has_remember_cookie = (
                         remember_cookie_name in request.cookies and
                         session.get('remember') != 'clear')
+                    # Not a sign-in: register_language() saves nothing.
+                    from flask import g
+                    g.relogin = True
                     login_user(user, remember=has_remember_cookie,
                                authn_via=['change'])
 

@@ -48,6 +48,9 @@ class GetLocaleTestCase(BaseTestGenerator):
         with self.app.test_request_context(
                 '/', method='POST', data={'language': 'fr'}):
             self.assertEqual(self._get_locale(), 'fr')
+            # Marked as picked, so the login page keeps posting it if the
+            # login fails and the page comes back.
+            self.assertTrue(session.get('PGADMIN_LANGUAGE_PICKED'))
             response = self.app.response_class()
             self.app.session_interface.save_session(
                 self.app, session, response)
@@ -84,6 +87,7 @@ class GetLocaleTestCase(BaseTestGenerator):
                 '/', method='POST', data={'language': 'xx'}):
             self.assertEqual(self._get_locale(), 'en')
             self.assertNotIn('PGADMIN_LANGUAGE', session)
+            self.assertNotIn('PGADMIN_LANGUAGE_PICKED', session)
 
         with self.app.test_request_context(
                 '/', method='POST', data={'language': '<script>'}):
@@ -234,7 +238,7 @@ class RegisterLanguageTestCase(BaseTestGenerator):
         config.DEFAULT_LANGUAGE = self._orig_default
 
     def _sign_in(self, stored, oauth2_language=None, stale_language=None,
-                 **kwargs):
+                 relogin=False, session_values=None, **kwargs):
         # Call this hook alone: the other user_logged_in receivers need a
         # real user and write to the configuration database.
         from unittest.mock import MagicMock, patch
@@ -251,7 +255,11 @@ class RegisterLanguageTestCase(BaseTestGenerator):
                 g.oauth2_login_language = oauth2_language
             if stale_language:
                 session['oauth2_login_language'] = stale_language
+            if relogin:
+                g.relogin = True
+            session.update(session_values or {})
             hook(self.app, user=MagicMock(id=1))
+            self.session = dict(session)
         return module.preference.return_value.set
 
     def runTest(self):
@@ -272,6 +280,19 @@ class RegisterLanguageTestCase(BaseTestGenerator):
                       headers=french).assert_called_once_with('ja')
         self._sign_in(None, oauth2_language='xx',
                       headers=french).assert_called_once_with('fr')
+        # A password change signs the user in again; it saves nothing.
+        self._sign_in(None, relogin=True,
+                      headers=french).assert_not_called()
+        # A kept language is shown from the first page after sign-in, not
+        # the one the login page used; the login page's mark is cleared.
+        self._sign_in('it', headers=french, session_values={
+            'PGADMIN_LANGUAGE': 'fr', 'PGADMIN_LANGUAGE_PICKED': True})
+        self.assertEqual(self.session.get('PGADMIN_LANGUAGE'), 'it')
+        self.assertNotIn('PGADMIN_LANGUAGE_PICKED', self.session)
+        # A re-login leaves the session's language alone.
+        self._sign_in('it', relogin=True, headers=french,
+                      session_values={'PGADMIN_LANGUAGE': 'fr'})
+        self.assertEqual(self.session.get('PGADMIN_LANGUAGE'), 'fr')
         # A bad form value posted to the callback does not hide it.
         self._sign_in('it', oauth2_language='ja', method='POST',
                       data={'language': 'xx'},

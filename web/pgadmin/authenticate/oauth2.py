@@ -204,9 +204,11 @@ def init_app(app):
         # user who is signed in, and must not switch to another user.
         renew_user = session.pop('oauth2_renew_user', None)
         pass_enc_key = session.get('pass_enc_key')
+        # For register_language(): this callback has no login form.
         if renew_user is None:
-            # For register_language(): this callback has no login form.
             g.oauth2_login_language = login_language
+        else:
+            g.relogin = True
 
         try:
             status, msg = auth_obj.login()
