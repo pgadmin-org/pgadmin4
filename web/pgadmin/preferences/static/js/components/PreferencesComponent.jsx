@@ -21,7 +21,7 @@ import { PgButtonGroup, PgIconButton } from '../../../../static/js/components/Bu
 import usePreferences from '../store';
 import { usePgAdmin } from '../../../../static/js/PgAdminProvider';
 import { InputText } from '../../../../static/js/components/FormComponents';
-import { SearchRounded } from '@mui/icons-material';
+import SearchRounded from '@mui/icons-material/SearchRounded';
 import PreferencesSchema from './preferences.ui';
 import { useFuzzySearchList } from '@nozbe/microfuzz/react';
 import Loader from 'sources/components/Loader';
