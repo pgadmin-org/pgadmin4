@@ -45,9 +45,19 @@ jest.mock('../../../pgadmin/tools/sqleditor/static/js/components/sections/GraphV
 
 // Stands in for the grid, only exposing its selection.
 let mockGridProps;
+const mockScrollToCell = jest.fn();
 jest.mock('../../../pgadmin/tools/sqleditor/static/js/components/QueryToolDataGrid', () => ({
   __esModule: true,
-  default: (props) => { mockGridProps = props; return null; },
+  default: (props) => {
+    mockGridProps = props;
+    if(props.gridRef) {
+      props.gridRef.current = {
+        setActivePosition: ({ idx, rowIdx }) => props.onSelectedCellChange([props.rows[rowIdx], { ...props.columns[idx - 1], idx }]),
+        scrollToCell: mockScrollToCell,
+      };
+    }
+    return null;
+  },
   getGridSizes: () => ({ fontSize: 12 }),
   GRID_ROW_SELECT_KEY: 'select-row',
 }));
@@ -155,6 +165,20 @@ describe('ResultSet Single Record View', () => {
     await click('Single Record View');
     await click('Single Record View');
     expect(screen.getByText('Row 3 (3 of 3 on this page)')).toBeInTheDocument();
+  });
+
+  it('leaves the grid on the viewed row, and opens on a row clicked after that', async () => {
+    const rows = makeRows(4);
+    await renderResult(rows);
+    React.act(() => mockGridProps.onSelectedRowsChange(new Set(['2'])));
+    await click('Single Record View');
+    await click('Next row (Right arrow)');
+    await click('Single Record View');
+    expect(selected()).toEqual([]);
+    expect(mockScrollToCell).toHaveBeenLastCalledWith({ rowIdx: 2 });
+    React.act(() => mockGridProps.onSelectedCellChange([rows[3], columns[1]]));
+    await click('Single Record View');
+    expect(screen.getByText('Row 4 (4 of 4 on this page)')).toBeInTheDocument();
   });
 
   it('selects the viewed row again once the selection is cleared', async () => {

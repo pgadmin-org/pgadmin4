@@ -943,6 +943,7 @@ export function ResultSet() {
   // It will help to decide whether results refresh is required or not on page change.
   const pageDataOutOfSync = useRef(false);
 
+  const gridRef = useRef(null);
   const selectedCell = useRef([]);
   const selectedRange = useRef(null);
   const setSelectedCell = (val)=>{
@@ -1817,6 +1818,14 @@ export function ResultSet() {
         idx = rows.findIndex((r)=>rowKeyGetter(r)==cellRowKey);
       }
       setRecordIdx(Math.max(idx, 0));
+    } else {
+      // Leave the grid on the viewed row, but not selected. Else that selection
+      // would win over a cell clicked later when the view is opened again.
+      setSelectedRows(new Set());
+      if(rows.length > 0) {
+        gridRef.current?.setActivePosition({idx: selectedCell.current?.[1]?.idx ?? 1, rowIdx: recordRowIdx});
+        gridRef.current?.scrollToCell({rowIdx: recordRowIdx});
+      }
     }
     setRecordView((prev)=>!prev);
   };
@@ -1915,6 +1924,7 @@ export function ResultSet() {
             }
             maxColumnDataDisplayLength={queryToolCtx.preferences?.sqleditor?.max_column_data_display_length}
             key={rowsResetKey}
+            gridRef={gridRef}
             hidden={recordView}
             rowKeyGetter={rowKeyGetter}
             onRowsChange={onRowsChange}
