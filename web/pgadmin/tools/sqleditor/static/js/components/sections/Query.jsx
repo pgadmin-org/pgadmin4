@@ -7,6 +7,9 @@
 //
 //////////////////////////////////////////////////////////////
 import React, {useContext, useCallback, useEffect, useMemo, useState } from 'react';
+import { pickedCompletion } from '@codemirror/autocomplete';
+import { syntaxTree } from '@codemirror/language';
+import { EditorSelection } from '@codemirror/state';
 import { QueryToolContext, QueryToolEventsContext } from '../QueryToolComponent';
 import CodeMirror from '../../../../../../static/js/components/ReactCodeMirror';
 import { PANELS, QUERY_TOOL_EVENTS, MODAL_DIALOGS } from '../QueryToolConstants';
@@ -33,6 +36,67 @@ import { FileManagerUtils } from '../../../../../../misc/file_manager/static/js/
 // it on every keystroke but skips it for an explicit Ctrl+Space, including
 // one pressed while a typing delay is still pending.
 export const AUTOCOMPLETE_DEBOUNCE_MS = 300;
+
+// Check whether the quote at pos opens a quoted identifier according to the
+// SQL syntax tree, rather than just from adjacency: a quote right before the
+// replacement range may be the closing quote of the previous identifier.
+function isOpeningIdentifierQuote(state, pos, tree, selectionQuotePositions) {
+  if (pos < 0 || state.sliceDoc(pos, pos + 1) !== '"') {
+    return false;
+  }
+  if (tree.length <= pos) {
+    // No SQL grammar is loaded (plain editor mode), or the syntax tree has
+    // not reached this position yet (very large scripts). Fall back to the
+    // character-level check that the user typed an opening quote.
+    return true;
+  }
+  const node = tree.resolveInner(pos, 1);
+  if (node.name !== 'QuotedIdentifier') {
+    return false;
+  }
+  if (node.from === pos) {
+    return true;
+  }
+  // With several unfinished quoted identifiers, the parser can pair a quote
+  // opening an earlier selection with this one. Treat it as an opening quote
+  // when it is paired with the quote opening another matching range.
+  return node.to === pos + 1 && selectionQuotePositions.has(node.from);
+}
+
+function isClosingIdentifierQuote(state, pos, tree) {
+  if (pos < 0 || pos >= state.doc.length ||
+      state.sliceDoc(pos, pos + 1) !== '"') {
+    return false;
+  }
+  if (tree.length <= pos) {
+    return true;
+  }
+  const node = tree.resolveInner(pos, 1);
+  return node.name === 'QuotedIdentifier' &&
+    node.from < pos && node.to === pos + 1;
+}
+
+// Identifiers that need quoting (e.g. names containing upper-case letters)
+// come back already wrapped in double quotes. Drop a quote that the user has
+// already typed so that completing it does not double the quote. If a closing
+// quote is already present after the range, replace it too so the cursor ends
+// up after the completed identifier.
+function getCompletionEdit(state, key, from, to, tree, selectionQuotePositions) {
+  if (!key.startsWith('"')) {
+    return {text: key, to};
+  }
+  let text = key;
+  let end = to;
+  if (isOpeningIdentifierQuote(
+    state, from - 1, tree, selectionQuotePositions
+  )) {
+    text = text.slice(1);
+    if (isClosingIdentifierQuote(state, to, tree)) {
+      end = to + 1;
+    }
+  }
+  return {text, to: end};
+}
 
 export async function registerAutocomplete(editor, api, transId) {
   editor.registerAutocomplete((context, onAvailable)=>{
@@ -61,13 +125,55 @@ export async function registerAutocomplete(editor, api, transId) {
           resolve({
             from: word.from,
             options: Object.keys(res.data.data.result).map((key)=>({
-              label: key, type: res.data.data.result[key].object_type
+              label: key, type: res.data.data.result[key].object_type,
+              // Compute the quote trimming separately for every selection
+              // range, as CodeMirror applies one transaction to all ranges.
+              apply: (view, completion, from, to)=>{
+                const state = view.state;
+                const { main } = state.selection;
+                const fromOff = from - main.from;
+                const toOff = to - main.from;
+                const mainText = state.sliceDoc(from, to);
+                const matches = (range)=> range == main || from == to ||
+                  state.sliceDoc(range.from + fromOff,
+                    range.from + toOff) == mainText;
+                const selectionQuotePositions = new Set(
+                  state.selection.ranges.filter(matches).map((range)=>
+                    range.from + fromOff - 1
+                  )
+                );
+                const tree = syntaxTree(state);
+                view.dispatch({
+                  ...state.changeByRange((range)=>{
+                    if (!matches(range)) {
+                      return { range };
+                    }
+                    const rangeFrom = range.from + fromOff;
+                    const rangeTo = to == main.from ? range.to :
+                      range.from + toOff;
+                    const edit = getCompletionEdit(
+                      state, key, rangeFrom, rangeTo, tree,
+                      selectionQuotePositions
+                    );
+                    const lines = state.toText(edit.text);
+                    return {
+                      changes: {
+                        from: rangeFrom, to: edit.to, insert: lines,
+                      },
+                      range: EditorSelection.cursor(rangeFrom + lines.length),
+                    };
+                  }),
+                  scrollIntoView: true,
+                  userEvent: 'input.complete',
+                  annotations: pickedCompletion.of(completion),
+                });
+              },
             })),
             // Reuse these suggestions only while the user is still typing the
             // same identifier. A separator such as "." starts a new context
             // (public. needs the tables, not the names starting with p), so
             // CodeMirror then asks the server again.
-            validFor: (text, from)=>{
+            validFor: (text)=>{
               return /^[\w$]*$/.test(text) && text.startsWith(word.text);
             }
           });
