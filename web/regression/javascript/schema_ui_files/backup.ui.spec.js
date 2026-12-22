@@ -28,6 +28,11 @@ describe('getDefaultFileName', ()=>{
     expect(getDefaultFileName('विक्री 2026', 'plain')).toBe('विक्री 2026.sql');
   });
 
+  it('replaces %, as the selected path is decoded as a URI', ()=>{
+    expect(getDefaultFileName('a%20b', 'custom')).toBe('a_20b.backup');
+    expect(getDefaultFileName('100%', 'custom')).toBe('100_.backup');
+  });
+
   it('is empty when there is no object name', ()=>{
     expect(getDefaultFileName('', 'custom')).toBe('');
     expect(getDefaultFileName(undefined, 'custom')).toBe('');

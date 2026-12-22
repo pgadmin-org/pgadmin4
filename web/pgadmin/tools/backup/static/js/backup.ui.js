@@ -574,11 +574,12 @@ const FORMAT_EXTENSIONS = {
 };
 
 /* A name for the backup of an object, such as sales.backup for the database
- * sales. Characters that a file name can't have are replaced. */
+ * sales. Characters that a file name can't have are replaced, and so is %,
+ * because the selected path is decoded as a URI. */
 export function getDefaultFileName(objectName, format) {
   if(!objectName) return '';
   // eslint-disable-next-line no-control-regex
-  const name = objectName.replace(/[<>:"/\\|?*\x00-\x1f]/g, '_');
+  const name = objectName.replace(/[<>:"/\\|?*%\x00-\x1f]/g, '_');
   return name + (FORMAT_EXTENSIONS[format] ?? '');
 }
 

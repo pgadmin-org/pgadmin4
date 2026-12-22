@@ -751,7 +751,7 @@ export default function FileManager({params, closeModal, onOK, onCancel, sharedS
       if(params.default_file_name) {
         // The last used format can belong to another dialog, and it would be
         // added to the suggested name as a second extension.
-        const extn = params.default_file_name.split('.').pop();
+        const extn = fmUtilsObj.getExt(params.default_file_name);
         fmUtilsObj.config.options.last_selected_format =
           fmUtilsObj.allowedFileTypes?.includes(extn) ? extn : '*';
       }

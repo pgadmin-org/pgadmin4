@@ -563,7 +563,8 @@ function notifyUpdateInstalled() {
 // hasn't asked for a specific location. Callers may pass a purpose (e.g.
 // 'backup' or 'erd') so that each kind of dialog remembers its own directory;
 // a purpose with nothing saved yet falls back to the last directory used by
-// any dialog.
+// any dialog. A caller can also suggest a file name by passing it, without a
+// directory, as the defaultPath.
 function isValidDialogPurpose(purpose) {
   return typeof purpose === 'string' && /^[a-z][a-z0-9_]*$/.test(purpose);
 }
@@ -582,7 +583,8 @@ async function isExistingDirectory(dirPath) {
 }
 
 async function withLastVisitedDirectory(options, purpose) {
-  if (options.defaultPath) {
+  const fileName = options.defaultPath ?? '';
+  if (fileName !== path.basename(fileName)) {
     return options;
   }
   const candidates = [];
@@ -592,7 +594,7 @@ async function withLastVisitedDirectory(options, purpose) {
   candidates.push(configStore.get('lastVisitedDirectory'));
   for (const candidate of candidates) {
     if (await isExistingDirectory(candidate)) {
-      return { ...options, defaultPath: candidate };
+      return { ...options, defaultPath: path.join(candidate, fileName) };
     }
   }
   return options;

@@ -39,6 +39,14 @@ describe('FileManagerModule', ()=>{
       expect(onOK).toHaveBeenCalledWith('/backups/db.backup');
     });
 
+    it('passes the suggested file name to the save dialog', async ()=>{
+      await fmModule.showNative({dialog_type: 'create_file', default_file_name: 'sales.backup', purpose: 'backup'});
+      expect(window.electronUI.showSaveDialog).toHaveBeenCalledWith(
+        expect.objectContaining({defaultPath: 'sales.backup'}),
+        'backup',
+      );
+    });
+
     it('passes the purpose to the open dialog', async ()=>{
       const onOK = jest.fn();
       await fmModule.showNative({dialog_type: 'select_file', supported_types: ['pgerd'], purpose: 'erd'}, onOK);

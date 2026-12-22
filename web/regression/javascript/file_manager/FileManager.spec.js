@@ -175,6 +175,10 @@ describe('FileManger', ()=>{
         expect(await mountWith('sales.tar', 'sql')).toEqual({saveAs: 'sales.tar', fileType: '*'});
       });
 
+      it('shows all files when there is no extension', async ()=>{
+        expect(await mountWith('sql', 'sql')).toEqual({saveAs: 'sql', fileType: '*'});
+      });
+
       it('changes nothing when it is not given', async ()=>{
         expect(await mountWith(undefined, 'sql')).toEqual({saveAs: '', fileType: 'sql'});
       });
