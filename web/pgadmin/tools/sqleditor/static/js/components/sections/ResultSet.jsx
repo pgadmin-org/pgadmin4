@@ -1024,6 +1024,9 @@ export function ResultSet() {
       rsu.current.pollForResult(
         (procQueryData, procColumns, procRows)=>{
           setRowsResetKey((prev)=>prev+1);
+          // The new grid has no active cell. Not cleared on starting the query, as
+          // the old grid sets it again whenever it renders.
+          selectedCell.current = [];
           setQueryData(procQueryData);
           setRows(procRows);
           setColumns(procColumns);

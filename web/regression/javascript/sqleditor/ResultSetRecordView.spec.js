@@ -181,6 +181,23 @@ describe('ResultSet Single Record View', () => {
     expect(screen.getByText('Row 4 (4 of 4 on this page)')).toBeInTheDocument();
   });
 
+  it('opens on the first row of a new result', async () => {
+    const rows = makeRows(3);
+    await renderResult(rows);
+    const cell = [rows[1], columns[0]];
+    React.act(() => mockGridProps.onSelectedCellChange(cell));
+    // The old grid reports its cell each time it renders, until it is replaced.
+    const pollSpy = spies[1];
+    const poll = pollSpy.getMockImplementation();
+    pollSpy.mockImplementation(async (onResults) => {
+      mockGridProps.onSelectedCellChange(cell);
+      return poll(onResults);
+    });
+    await fire(QUERY_TOOL_EVENTS.EXECUTION_START, 'SELECT 2', {});
+    await click('Single Record View');
+    expect(screen.getByText('Row 1 (1 of 3 on this page)')).toBeInTheDocument();
+  });
+
   it('selects the viewed row again once the selection is cleared', async () => {
     await renderResult(makeRows(3));
     await click('Single Record View');
