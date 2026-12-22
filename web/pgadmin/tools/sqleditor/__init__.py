@@ -405,10 +405,16 @@ def initialize_viewdata(trans_id, cmd_type, obj_type, sgid, sid, did, obj_id):
 
     # Use pickle to store the command object which will be used later by the
     # sql grid module.
-    sql_grid_data[str(trans_id)] = {
+    entry = {
         # -1 specify the highest protocol version available
         'command_obj': pickle.dumps(command_obj, -1)
     }
+    if str(trans_id) in sql_grid_data:
+        # The tab is initialised again, and has a new connection now.
+        entry['old_conn_ids'] = _release_old_connections(
+            manager, sql_grid_data[str(trans_id)], (conn_id,))
+        auto_complete_objects.pop(_auto_complete_key(trans_id), None)
+    sql_grid_data[str(trans_id)] = entry
 
     # Store the grid dictionary into the session variable
     session['gridData'] = sql_grid_data
@@ -619,8 +625,8 @@ def _has_custom_credentials(manager, **kwargs):
 
 def _release_old_connections(manager, entry, new_conn_ids):
     """
-    Release the connections a Query Tool tab had before it was initialised
-    again, with the results they hold.
+    Release the connections a Query Tool or View/Edit Data tab had before it
+    was initialised again, with the results they hold.
 
     :param manager: Server manager of the tab's new connections
     :param entry: What the session stored for the tab until now
