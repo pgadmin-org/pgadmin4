@@ -40,7 +40,8 @@ from pgadmin.tools.sqleditor.command import QueryToolCommand, ObjectRegistry, \
 from pgadmin.tools.sqleditor.utils.constant_definition import ASYNC_OK, \
     ASYNC_EXECUTION_ABORTED, \
     CONNECTION_STATUS_MESSAGE_MAPPING, TX_STATUS_INERROR
-from pgadmin.tools.sqleditor.utils.start_running_query import StartRunningQuery
+from pgadmin.tools.sqleditor.utils.start_running_query import \
+    StartRunningQuery, QueryThread
 from pgadmin.tools.sqleditor.utils.update_session_grid_transaction import \
     update_session_grid_transaction
 from pgadmin.utils import PgAdminModule
@@ -1206,6 +1207,26 @@ def extract_sql_from_network_parameters(request_data, request_arguments,
         return request_arguments or request_form_data
 
 
+# Seconds a poll request waits for a running query before answering 'Busy'.
+POLL_WAIT = 0.1
+
+
+def _get_query_thread(trans_obj):
+    """
+    Return the thread still running the query of the given transaction object,
+    or None if there is none.
+    """
+    native_id = trans_obj.get_thread_native_id()
+    if native_id:
+        for thread in threading.enumerate():
+            # The system may give the id of a finished thread to another one,
+            # so look at query threads only.
+            if isinstance(thread, QueryThread) and thread.is_alive() and \
+                    native_id == getattr(thread, 'native_id', thread.ident):
+                return thread
+    return None
+
+
 @blueprint.route('/poll/<int:trans_id>', methods=["GET"], endpoint='poll')
 @permissions_required(AllPermissionTypes.tools_query_tool)
 @pga_login_required
@@ -1233,27 +1254,30 @@ def poll(trans_id):
     data_obj = {}
     data_result_rows_per_page = Preferences.module(MODULE_NAME).\
         preference('data_result_rows_per_page').get()
-    # Check the transaction and connection status
-    status, error_msg, conn, trans_obj, session_obj = \
-        check_transaction_status(trans_id)
 
-    if type(error_msg) is Response:
-        return error_msg
+    # For the first 10 seconds of a query the browser polls again as soon as
+    # it gets an answer, so give a running query a moment to finish rather
+    # than answer 'Busy' many times a second. Everything is read again after
+    # the wait, as other requests may have changed it.
+    for wait in (POLL_WAIT, None):
+        # Check the transaction and connection status
+        status, error_msg, conn, trans_obj, session_obj = \
+            check_transaction_status(trans_id)
 
-    if error_msg == ERROR_MSG_TRANS_ID_NOT_FOUND:
-        return make_json_response(success=0, errormsg=error_msg,
-                                  info='DATAGRID_TRANSACTION_REQUIRED',
-                                  status=404)
+        if type(error_msg) is Response:
+            return error_msg
 
-    is_thread_alive = False
-    if trans_obj.get_thread_native_id():
-        for thread in threading.enumerate():
-            _native_id = thread.native_id if hasattr(thread, 'native_id'
-                                                     ) else thread.ident
-            if _native_id == trans_obj.get_thread_native_id() and\
-                    thread.is_alive():
-                is_thread_alive = True
-                break
+        if error_msg == ERROR_MSG_TRANS_ID_NOT_FOUND:
+            return make_json_response(success=0, errormsg=error_msg,
+                                      info='DATAGRID_TRANSACTION_REQUIRED',
+                                      status=404)
+
+        thread = _get_query_thread(trans_obj)
+        if thread is None or wait is None:
+            break
+        thread.join(wait)
+
+    is_thread_alive = thread is not None
 
     # if transaction object is instance of QueryToolCommand
     # and transaction aborted for some reason then issue a
