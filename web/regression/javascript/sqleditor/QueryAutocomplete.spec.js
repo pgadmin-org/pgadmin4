@@ -36,8 +36,10 @@ jest.mock('../../../pgadmin/settings/static/ApplicationStateProvider', () => ({
   }),
 }));
 
-import { EditorState } from '@codemirror/state';
+import { EditorState, EditorSelection } from '@codemirror/state';
+import { sql } from '@codemirror/lang-sql';
 import { startCompletion, acceptCompletion } from '@codemirror/autocomplete';
+import PgSQL from 'sources/components/ReactCodeMirror/extensions/dialect';
 import CustomEditorView from 'sources/components/ReactCodeMirror/CustomEditorView';
 import { autoCompleteCompartment } from 'sources/components/ReactCodeMirror/extensions/extraStates';
 import {
@@ -107,7 +109,7 @@ describe('Query autocomplete source', () => {
 
     const res = await setup(api)(fakeContext(), onAvailable);
     expect(api.post).toHaveBeenCalledTimes(1);
-    expect(res.options).toEqual([{label: 'select', type: 'keyword'}]);
+    expect(res.options).toEqual([{label: 'select', type: 'keyword', apply: expect.any(Function)}]);
     expect(onAvailable).toHaveBeenCalled();
   });
 
@@ -183,9 +185,16 @@ describe('Query autocomplete source', () => {
 describe('Query autocomplete in the editor', () => {
   let view;
 
-  function createEditor(api) {
+  function createEditor(api, withSql = true) {
+    const extensions = [
+      autoCompleteCompartment.of([]),
+      EditorState.allowMultipleSelections.of(true),
+    ];
+    if (withSql) {
+      extensions.push(sql({dialect: PgSQL}));
+    }
     view = new CustomEditorView({
-      state: EditorState.create({extensions: [autoCompleteCompartment.of([])]}),
+      state: EditorState.create({extensions}),
       parent: document.body,
     });
     // jsdom has no layout; the loading indicator only needs a position.
@@ -378,5 +387,167 @@ describe('Query autocomplete in the editor', () => {
     await Promise.resolve();
     jest.advanceTimersByTime(AUTOCOMPLETE_DEBOUNCE_MS);
     expect(api.post).toHaveBeenCalledTimes(1);
+  });
+
+  it('does not duplicate the opening quote when completing a quoted identifier', async () => {
+    const api = deferredApi();
+    createEditor(api);
+
+    type('SELECT * FROM "Traffic"."Car');
+    jest.advanceTimersByTime(AUTOCOMPLETE_DEBOUNCE_MS);
+    expect(api.post).toHaveBeenCalledTimes(1);
+
+    api.resolvers[0]({'"CarGroupRun"': {object_type: 'table'}});
+    await Promise.resolve();
+    await Promise.resolve();
+    jest.advanceTimersByTime(AUTOCOMPLETE_DEBOUNCE_MS);
+
+    acceptCompletion(view);
+    expect(view.state.doc.toString()).toBe('SELECT * FROM "Traffic"."CarGroupRun"');
+  });
+
+  it('completes a quoted identifier after a typed quote with an empty word', async () => {
+    const api = deferredApi();
+    createEditor(api);
+
+    type('SELECT * FROM "Traffic"."');
+    jest.advanceTimersByTime(AUTOCOMPLETE_DEBOUNCE_MS);
+    expect(api.post).toHaveBeenCalledTimes(1);
+
+    api.resolvers[0]({'"CarGroupRun"': {object_type: 'table'}});
+    await Promise.resolve();
+    await Promise.resolve();
+    jest.advanceTimersByTime(AUTOCOMPLETE_DEBOUNCE_MS);
+
+    acceptCompletion(view);
+    expect(view.state.doc.toString()).toBe('SELECT * FROM "Traffic"."CarGroupRun"');
+  });
+
+  it('does not duplicate the closing quote when completing inside quotes', async () => {
+    const api = deferredApi();
+    createEditor(api);
+
+    const doc = 'SELECT * FROM "Traffic"."Car"';
+    view.dispatch({
+      changes: {from: 0, insert: doc},
+      selection: {anchor: doc.length - 1},
+    });
+    startCompletion(view);
+    jest.advanceTimersByTime(100);
+    expect(api.post).toHaveBeenCalledTimes(1);
+
+    api.resolvers[0]({'"CarGroupRun"': {object_type: 'table'}});
+    await Promise.resolve();
+    await Promise.resolve();
+    jest.advanceTimersByTime(AUTOCOMPLETE_DEBOUNCE_MS);
+
+    acceptCompletion(view);
+    expect(view.state.doc.toString()).toBe('SELECT * FROM "Traffic"."CarGroupRun"');
+    expect(view.state.selection.main.head).toBe(view.state.doc.length);
+  });
+
+  it.each([
+    ['SQL grammar', true],
+    ['plain editor mode', false],
+  ])(
+    'replaces the closing quote when completing a quoted function name (%s)',
+    async (_mode, withSql) => {
+      const api = deferredApi();
+      createEditor(api, withSql);
+
+      const doc = 'SELECT * FROM "My"';
+      view.dispatch({
+        changes: {from: 0, insert: doc},
+        selection: {anchor: doc.length - 1},
+      });
+      startCompletion(view);
+      jest.advanceTimersByTime(100);
+      expect(api.post).toHaveBeenCalledTimes(1);
+
+      api.resolvers[0]({'"MyFunc"()': {object_type: 'function'}});
+      await Promise.resolve();
+      await Promise.resolve();
+      jest.advanceTimersByTime(AUTOCOMPLETE_DEBOUNCE_MS);
+
+      acceptCompletion(view);
+      expect(view.state.doc.toString()).toBe('SELECT * FROM "MyFunc"()');
+      expect(view.state.selection.main.head).toBe(view.state.doc.length);
+    }
+  );
+
+  it('handles an opening quote without a SQL syntax tree (plain editor mode)', async () => {
+    const api = deferredApi();
+    createEditor(api, false);
+
+    type('SELECT * FROM "Traffic"."Car');
+    jest.advanceTimersByTime(AUTOCOMPLETE_DEBOUNCE_MS);
+    expect(api.post).toHaveBeenCalledTimes(1);
+
+    api.resolvers[0]({'"CarGroupRun"': {object_type: 'table'}});
+    await Promise.resolve();
+    await Promise.resolve();
+    jest.advanceTimersByTime(AUTOCOMPLETE_DEBOUNCE_MS);
+
+    acceptCompletion(view);
+    expect(view.state.doc.toString()).toBe('SELECT * FROM "Traffic"."CarGroupRun"');
+  });
+
+  it('trims the opening quote for multiple unfinished quoted identifiers', async () => {
+    const api = deferredApi();
+    createEditor(api);
+
+    const doc = 'SELECT "Car;\nSELECT "Car;';
+    const firstEnd = doc.indexOf('"Car;') + '"Car'.length;
+    const secondEnd = doc.indexOf('"Car;', firstEnd) + '"Car'.length;
+    view.dispatch({
+      changes: {from: 0, insert: doc},
+      selection: EditorSelection.create([
+        EditorSelection.cursor(firstEnd),
+        EditorSelection.cursor(secondEnd),
+      ]),
+    });
+    startCompletion(view);
+    jest.advanceTimersByTime(100);
+    expect(api.post).toHaveBeenCalledTimes(1);
+
+    api.resolvers[0]({'"CarGroupRun"': {object_type: 'table'}});
+    await Promise.resolve();
+    await Promise.resolve();
+    jest.advanceTimersByTime(AUTOCOMPLETE_DEBOUNCE_MS);
+
+    acceptCompletion(view);
+    expect(view.state.doc.toString()).toBe(
+      'SELECT "CarGroupRun";\nSELECT "CarGroupRun";'
+    );
+  });
+
+  it('handles existing quotes separately for each selection range', async () => {
+    const api = deferredApi();
+    createEditor(api);
+
+    const doc = 'SELECT * FROM "Traffic"."Car;\nSELECT * FROM Traffic.Car;';
+    const quotedEnd = doc.indexOf('"Car;') + '"Car'.length;
+    const unquotedEnd = doc.indexOf('Traffic.Car') + 'Traffic.Car'.length;
+    view.dispatch({
+      changes: {from: 0, insert: doc},
+      selection: EditorSelection.create([
+        EditorSelection.cursor(quotedEnd),
+        EditorSelection.cursor(unquotedEnd),
+      ]),
+    });
+    startCompletion(view);
+    jest.advanceTimersByTime(100);
+    expect(api.post).toHaveBeenCalledTimes(1);
+
+    api.resolvers[0]({'"CarGroupRun"': {object_type: 'table'}});
+    await Promise.resolve();
+    await Promise.resolve();
+    jest.advanceTimersByTime(AUTOCOMPLETE_DEBOUNCE_MS);
+
+    acceptCompletion(view);
+    expect(view.state.doc.toString()).toBe(
+      'SELECT * FROM "Traffic"."CarGroupRun";\n' +
+      'SELECT * FROM Traffic."CarGroupRun";'
+    );
   });
 });
