@@ -198,6 +198,25 @@ describe('ResultSet Single Record View', () => {
     expect(screen.getByText('Row 1 (1 of 3 on this page)')).toBeInTheDocument();
   });
 
+  it('filters by the selected cell only in the grid', async () => {
+    const rows = makeRows(3);
+    await renderResult(rows);
+    const includeSpy = jest.spyOn(ResultSetUtils.prototype, 'includeFilter').mockResolvedValue({});
+    const excludeSpy = jest.spyOn(ResultSetUtils.prototype, 'excludeFilter').mockResolvedValue({});
+    spies.push(includeSpy, excludeSpy);
+    React.act(() => mockGridProps.onSelectedCellChange([rows[1], columns[0]]));
+    await click('Single Record View');
+    await click('Next row (Right arrow)');
+    await fire(QUERY_TOOL_EVENTS.TRIGGER_INCLUDE_EXCLUDE_FILTER, true);
+    await fire(QUERY_TOOL_EVENTS.TRIGGER_INCLUDE_EXCLUDE_FILTER, false);
+    expect(includeSpy).not.toHaveBeenCalled();
+    expect(excludeSpy).not.toHaveBeenCalled();
+    // Leaving the view moves the cell to the viewed row.
+    await click('Single Record View');
+    await fire(QUERY_TOOL_EVENTS.TRIGGER_INCLUDE_EXCLUDE_FILTER, true);
+    expect(includeSpy).toHaveBeenCalledWith({ id: 3 });
+  });
+
   it('selects the viewed row again once the selection is cleared', async () => {
     await renderResult(makeRows(3));
     await click('Single Record View');

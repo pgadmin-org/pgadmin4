@@ -961,6 +961,7 @@ export function ResultSet() {
   };
   const [rowsResetKey, setRowsResetKey] = useState(0);
   const [recordView, setRecordView] = useState(false);
+  const recordViewRef = useRef(false);
   const [recordIdx, setRecordIdx] = useState(0);
   const [showColumnComments, setShowColumnComments] = useState(true);
   // null until fetched for the current columns.
@@ -989,6 +990,10 @@ export function ResultSet() {
   useEffect(()=>{
     isDataChangedRef.current = Boolean(_.size(dataChangeStore.updated) || _.size(dataChangeStore.added) || _.size(dataChangeStore.deleted));
   }, [dataChangeStore]);
+
+  useEffect(()=>{
+    recordViewRef.current = recordView;
+  }, [recordView]);
 
   const fireRowsColsCellChanged = ()=>{
     eventBus.fireEvent(QUERY_TOOL_EVENTS.SELECTED_ROWS_COLS_CELL_CHANGED, selectedRows.size, selectedColumns.size, selectedRange.current, selectedCell.current?.length);
@@ -1087,7 +1092,9 @@ export function ResultSet() {
   };
 
   const triggerFilter = async (include)=>{
-    if(_.isEmpty(selectedCell.current)) {
+    // The Single Record View shows no selected cell, and the one of the hidden
+    // grid can be on another row.
+    if(recordViewRef.current || _.isEmpty(selectedCell.current)) {
       return;
     }
     setLoaderText(gettext('Applying the new filter...'));
