@@ -14,7 +14,7 @@ import getApiInstance, { parseApiError } from '../../../../static/js/api_instanc
 import { Box, FormLabel } from '@mui/material';
 import SectionContainer from '../../../../dashboard/static/js/components/SectionContainer';
 import { InputCheckbox, InputSelect, InputText } from '../../../../static/js/components/FormComponents';
-import { SearchRounded } from '@mui/icons-material';
+import SearchRounded from '@mui/icons-material/SearchRounded';
 import { PgButtonGroup, PgIconButton, PrimaryButton } from '../../../../static/js/components/Buttons';
 import { usePgAdmin } from '../../../../static/js/PgAdminProvider';
 import Loader from 'sources/components/Loader';
