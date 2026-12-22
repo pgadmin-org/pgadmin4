@@ -11,9 +11,11 @@
 earlier statements of a script, the connections a tab had before it was
 initialised again, and repeated copies of the functions for autocomplete."""
 
+import gc
 import json
 import pickle
 import secrets
+from unittest.mock import MagicMock, patch
 
 import pgadmin.tools.sqleditor as sqleditor
 from config import PG_DEFAULT_DRIVER
@@ -22,6 +24,7 @@ from pgadmin.browser.server_groups.servers.databases.tests import utils as \
 from pgadmin.tools.sqleditor.tests.execute_query_test_utils \
     import execute_query
 from pgadmin.utils.driver import get_driver
+from pgadmin.utils.driver.psycopg3 import connection
 from pgadmin.utils.driver.psycopg3.server_manager import CONN_STRING
 from pgadmin.utils.route import BaseTestGenerator
 from regression import parent_node_dict
@@ -41,6 +44,11 @@ class QueryToolMemoryTest(BaseTestGenerator):
          dict(check='check_reinitialise_lost')),
         ('Initialising a tab again does not cut off a download',
          dict(check='check_reinitialise_during_download')),
+        ('Initialising a tab again does not cut off a download that has not '
+         'been read yet',
+         dict(check='check_reinitialise_before_download_is_read')),
+        ('A download that is never read does not keep the connection',
+         dict(check='check_reinitialise_after_unread_download')),
         ('A stored command that cannot be read does not matter',
          dict(check='check_reinitialise_unreadable')),
         ('Autocomplete does not add the same functions again',
@@ -68,14 +76,14 @@ class QueryToolMemoryTest(BaseTestGenerator):
 
     def check_earlier_results(self):
         data = self._execute(
-            "SELECT generate_series(1, 5000); SELECT 'shown' AS a;")
+            "SELECT generate_series(1, 5000); SELECT 1; SELECT 'shown' AS a;")
         self.assertEqual(data['data']['result'], [['shown']])
 
         cursor = self._connection(self._conn_id()). \
             _Connection__async_cursor
-        self.assertEqual(len(cursor._results), 2)
-        self.assertIsNone(cursor._results[0])
-        self.assertIsNotNone(cursor._results[1])
+        self.assertEqual(len(cursor._results), 3)
+        self.assertEqual(cursor._results[:2], [None, None])
+        self.assertIsNotNone(cursor._results[2])
 
     def check_reinitialise_idle(self):
         self._autocomplete('pg_sleep')
@@ -129,6 +137,38 @@ class QueryToolMemoryTest(BaseTestGenerator):
         # The download is over, so nothing keeps the connection any more.
         self._initialise()
         self.assertIsNone(self._connection(old_id))
+
+    def check_reinitialise_before_download_is_read(self):
+        old_id = self._conn_id()
+        rows = 10000
+        download = self._unread_download(rows)
+        self._initialise()
+        self.assertEqual(len(''.join(download).split()), rows + 1)
+
+        self._initialise()
+        self.assertIsNone(self._connection(old_id))
+
+    def check_reinitialise_after_unread_download(self):
+        old_id = self._conn_id()
+        download = self._unread_download(10)
+        del download
+        gc.collect()
+        self._initialise()
+        self.assertIsNone(self._connection(old_id))
+
+    def _unread_download(self, rows):
+        """
+        Return the generator of a download that has not started. The test
+        client would read the first rows, so ask the connection for it.
+        """
+        self._execute('SELECT generate_series(1, {0}) AS a'.format(rows))
+        command = self._command_obj()
+        conn = self._connection(command.conn_id)
+        with self.app.app_context(), \
+                patch.object(connection, 'current_user', MagicMock()):
+            ok, gen, _ = conn.execute_on_server_as_csv()
+        self.assertTrue(ok, gen)
+        return gen(conn, command)
 
     def check_reinitialise_unreadable(self):
         old_id = self._conn_id()

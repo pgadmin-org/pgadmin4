@@ -643,7 +643,7 @@ def _release_old_connections(manager, entry, new_conn_ids):
             if conn is None:
                 continue
             # 0 is idle: no query is running and no transaction is open.
-            if conn.connected() and (conn.active_downloads or
+            if conn.connected() and (conn.has_active_download() or
                                      conn.transaction_status() != 0):
                 in_use.append(conn_id)
             else:

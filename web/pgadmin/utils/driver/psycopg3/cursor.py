@@ -365,9 +365,10 @@ class AsyncDictCursor(_async_cursor):
         last one is ever shown, so free the rows of those already passed
         rather than keep them for as long as the Query Tool tab is open.
         """
+        passed = self._iresult
         more = self.cursor.nextset(self)
         if more:
-            self._results[:self._iresult] = [None] * self._iresult
+            self._results[passed] = None
         return more
 
     def fetchmany(self, size=None, _tupples=False):
