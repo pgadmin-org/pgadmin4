@@ -506,7 +506,7 @@ export default function FileManager({params, closeModal, onOK, onCancel, sharedS
   const [path, setPath] = useState('');
   const [errorMsg, setErrorMsg] = useState('');
   const [search, setSearch] = useState('');
-  const [saveAs, setSaveAs] = useState('');
+  const [saveAs, setSaveAs] = useState(params.default_file_name || '');
   const [okBtnDisable, setOkBtnDisable] = useState(true);
   const [viewMode, setViewMode] = useState('list');
   const [showUploader, setShowUploader] = useState(false);
@@ -748,6 +748,15 @@ export default function FileManager({params, closeModal, onOK, onCancel, sharedS
   useEffect(()=>{
     const init = async ()=>{
       await fmUtilsObj.initialize();
+      const options = fmUtilsObj.config.options;
+      if(params.default_file_name && options.last_selected_format != '*') {
+        // The last used format can belong to another dialog, and it would be
+        // added to the suggested name as a second extension. All Files adds
+        // no extension, so it is kept.
+        const extn = fmUtilsObj.getExt(params.default_file_name);
+        options.last_selected_format =
+          fmUtilsObj.allowedFileTypes?.includes(extn) ? extn : '*';
+      }
       if(params.dialog_type != 'select_folder') {
         setFileType(fmUtilsObj.config?.options?.last_selected_format || '*');
       }

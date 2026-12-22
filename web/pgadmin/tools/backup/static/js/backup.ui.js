@@ -566,8 +566,27 @@ export function getExcludePatternsSchema() {
   return new ExcludePatternsSchema();
 }
 
+const FORMAT_EXTENSIONS = {
+  custom: '.backup',
+  tar: '.tar',
+  plain: '.sql',
+  directory: '',
+};
+
+/* A name for the backup of an object, such as sales.backup for the database
+ * sales. Characters that a file name can't have are replaced, and so is %,
+ * because the selected path is decoded as a URI. Windows also rejects its
+ * device names, such as con, even with an extension. */
+export function getDefaultFileName(objectName, format) {
+  if(!objectName) return '';
+  // eslint-disable-next-line no-control-regex
+  const name = objectName.replace(/[<>:"/\\|?*%\x00-\x1f]/g, '_')
+    .replace(/^(con|prn|aux|nul|com[1-9]|lpt[1-9])(?=\.|$)/i, '$1_');
+  return name + (FORMAT_EXTENSIONS[format] ?? '');
+}
+
 export default class BackupSchema extends BaseUISchema {
-  constructor(sectionSchema, typeObjSchema, saveOptSchema, disabledOptionSchema, miscellaneousSchema, excludePatternsSchema, fieldOptions = {}, treeNodeInfo=[], pgBrowser=null, backupType='server', objects={}) {
+  constructor(sectionSchema, typeObjSchema, saveOptSchema, disabledOptionSchema, miscellaneousSchema, excludePatternsSchema, fieldOptions = {}, treeNodeInfo=[], pgBrowser=null, backupType='server', objects={}, objectName='') {
     super({
       file: undefined,
       format: 'custom',
@@ -585,6 +604,7 @@ export default class BackupSchema extends BaseUISchema {
     this.treeNodeInfo = treeNodeInfo;
     this.pgBrowser = pgBrowser;
     this.backupType = backupType;
+    this.objectName = objectName;
     this.getSectionSchema = sectionSchema;
     this.getTypeObjSchema = typeObjSchema;
     this.getSaveOptSchema = saveOptSchema;
@@ -602,14 +622,19 @@ export default class BackupSchema extends BaseUISchema {
     return [{
       id: 'file',
       label: gettext('Filename'),
-      type: 'file',
-      disabled: false,
-      controlProps: {
-        dialogType: 'create_file',
-        dialogPurpose: 'backup',
-        supportedTypes: ['*', 'sql', 'backup'],
-        dialogTitle: 'Select file',
+      type: (state) => {
+        return {
+          type: 'file',
+          controlProps: {
+            dialogType: 'create_file',
+            dialogPurpose: 'backup',
+            supportedTypes: ['*', 'sql', 'backup'],
+            dialogTitle: 'Select file',
+            defaultFileName: getDefaultFileName(obj.objectName, state.format),
+          }
+        };
       },
+      disabled: false,
       deps: ['format'],
     }, {
       id: 'format',
