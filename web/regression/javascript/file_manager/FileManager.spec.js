@@ -182,6 +182,31 @@ describe('FileManger', ()=>{
       it('changes nothing when it is not given', async ()=>{
         expect(await mountWith(undefined, 'sql')).toEqual({saveAs: '', fileType: 'sql'});
       });
+
+      it('keeps All Files when it was the last used format', async ()=>{
+        expect(await mountWith('sales.backup', '*')).toEqual({saveAs: 'sales.backup', fileType: '*'});
+      });
+
+      it('adds no extension to an edited name under All Files', async ()=>{
+        networkMock.onPost(`/file_manager/filemanager/${transId}/`).reply((config)=>{
+          const mode = JSON.parse(config.data).mode;
+          if(mode == 'permission') {
+            return [200, {data: {result: {Code: 1}}}];
+          } else if(mode == 'is_file_exist') {
+            return [200, {data: {result: {Code: 0}}}];
+          }
+          return [200, {data: {result: files}}];
+        });
+        onOK.mockClear();
+        await mountWith('sales.backup', '*');
+        const user = userEvent.setup();
+        const saveAs = document.querySelector('.FileManager-footerSaveAs input');
+        await user.clear(saveAs);
+        await user.type(saveAs, 'sales.dump');
+        await user.click(document.querySelector('button[data-test="save"]'));
+        expect(onOK).toHaveBeenCalledWith('/home/current/sales.dump', expect.anything());
+        networkMock.onPost(`/file_manager/filemanager/${transId}/`).reply(200, {data: {result: files}});
+      });
     });
 
     it('Change Shared Storage', async ()=>{

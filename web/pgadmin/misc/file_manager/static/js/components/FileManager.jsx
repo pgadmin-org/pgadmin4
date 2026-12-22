@@ -748,11 +748,13 @@ export default function FileManager({params, closeModal, onOK, onCancel, sharedS
   useEffect(()=>{
     const init = async ()=>{
       await fmUtilsObj.initialize();
-      if(params.default_file_name) {
+      const options = fmUtilsObj.config.options;
+      if(params.default_file_name && options.last_selected_format != '*') {
         // The last used format can belong to another dialog, and it would be
-        // added to the suggested name as a second extension.
+        // added to the suggested name as a second extension. All Files adds
+        // no extension, so it is kept.
         const extn = fmUtilsObj.getExt(params.default_file_name);
-        fmUtilsObj.config.options.last_selected_format =
+        options.last_selected_format =
           fmUtilsObj.allowedFileTypes?.includes(extn) ? extn : '*';
       }
       if(params.dialog_type != 'select_folder') {
