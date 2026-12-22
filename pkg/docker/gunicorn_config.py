@@ -23,7 +23,8 @@ def _read_config(*names):
     """
     code = ('import json, sys, config; print("\\n" + json.dumps('
             '[getattr(config, n) for n in sys.argv[1:]]))')
-    env = dict(os.environ, PYTHONPATH=os.pathsep.join(sys.path))
+    env = dict(os.environ,
+               PYTHONPATH=os.pathsep.join([_APP_DIR, *sys.path]))
     out = subprocess.run([sys.executable, '-c', code, *names], cwd=_APP_DIR,
                          env=env, stdout=subprocess.PIPE, text=True).stdout
     # Judge by the output, not the exit status: when Gunicorn reloads this

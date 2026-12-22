@@ -48,6 +48,11 @@ class TestGunicornConfigTls(BaseTestGenerator):
                     self.tmp)
         shutil.copy(os.path.join(_WEB_DIR, 'pgadmin', 'utils', 'tls.py'),
                     os.path.join(self.tmp, 'pgadmin', 'utils'))
+        # The logging settings are read from this one, in another process.
+        with open(os.path.join(self.tmp, 'config.py'), 'w') as f:
+            f.write('JSON_LOGGER = True\n'
+                    'CONSOLE_LOG_LEVEL = 25\n'
+                    "CONSOLE_LOG_FORMAT_JSON = {'message': 'message'}\n")
 
     def tearDown(self):
         shutil.rmtree(self.tmp, ignore_errors=True)
@@ -69,10 +74,10 @@ class TestGunicornConfigTls(BaseTestGenerator):
         factory.assert_called_once_with()
         self.assertIs(result, context)
         self.assertEqual(context.minimum_version, self.expected)
-        # These are read in another process, to keep Flask out of this one.
-        for name in ('JSON_LOGGER', 'CONSOLE_LOG_LEVEL',
-                     'CONSOLE_LOG_FORMAT_JSON'):
-            self.assertEqual(getattr(module, name), getattr(config, name))
+        self.assertIs(module.JSON_LOGGER, True)
+        self.assertEqual(module.CONSOLE_LOG_LEVEL, 25)
+        self.assertEqual(module.CONSOLE_LOG_FORMAT_JSON,
+                         {'message': 'message'})
 
         with self.assertRaisesRegex(RuntimeError, 'configuration'):
             module._read_config('NO_SUCH_SETTING')
