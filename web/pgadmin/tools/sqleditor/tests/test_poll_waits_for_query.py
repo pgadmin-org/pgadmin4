@@ -26,7 +26,7 @@ from regression.python_test_utils import test_utils as utils
 
 
 class PollWaitsForQueryTest(BaseTestGenerator):
-    """Few polls are needed, and the result comes without delay."""
+    """'Busy' is answered only after the wait, a result without delay."""
 
     def setUp(self):
         database_info = parent_node_dict["database"][-1]
@@ -57,13 +57,27 @@ class PollWaitsForQueryTest(BaseTestGenerator):
             self.assertEqual(self._poll(), 'Success')
             self.assertLess(time.monotonic() - start, 15)
 
-        self._start('SELECT pg_sleep(1)')
-        busy = 0
-        while self._poll() == 'Busy':
-            busy += 1
-        self.assertGreater(busy, 0)
-        # At most one for each wait, with room for a slow server.
-        self.assertLess(busy, 30)
+        # Stand in for the query's thread, so that it runs for as long as
+        # needed however slow the test is.
+        self._start('SELECT 1')
+        stop = threading.Event()
+        with self.app.app_context():
+            thread = QueryThread(target=stop.wait)
+        thread.start()
+        self.addCleanup(thread.join)
+        self.addCleanup(stop.set)
+        find_thread = sqleditor._get_query_thread
+        with patch.object(sqleditor, '_get_query_thread',
+                          side_effect=lambda trans_obj: thread
+                          if thread.is_alive() else find_thread(trans_obj)):
+            start = time.monotonic()
+            self.assertEqual(self._poll(), 'Busy')
+            self.assertGreaterEqual(time.monotonic() - start,
+                                    sqleditor.POLL_WAIT / 2)
+            stop.set()
+            thread.join()
+            with patch.object(sqleditor, 'POLL_WAIT', 30):
+                self.assertEqual(self._poll(), 'Success')
 
     def _start(self, sql):
         response = self.tester.post(
