@@ -268,10 +268,30 @@ describe('CodeMirrorCustomEditorView', ()=>{
       expect(editor.getQueryAt(query.indexOf('\n\n') + 1).value).toBe(query);
     });
 
-    it('a closed parenthesis after an unclosed one still keeps its blank lines together',()=>{
-      const text = 'SELECT (1\n\nSELECT f(\n\n2)';
+    it('parentheses that the parser pairs across a semicolon do not join two statements',()=>{
+      // Dollar quoting is off in the dialect, so the ( and ) inside the
+      // two strings are read as one pair of parentheses.
+      const first = 'SELECT ' + '$' + '$(' + '$' + '$ AS a;';
+      const second = 'SELECT ' + '$' + '$)' + '$' + '$ AS b;';
+      const text = first + '\n\n' + second;
       cmRerender({value: text});
-      expect(editor.getQueryAt(text.length).value).toBe('SELECT f(\n\n2)');
+      expect(editor.getQueryAt(text.length).value).toBe(second);
+      expect(editor.getQueryAt(text.lastIndexOf('SELECT')).value).toBe(second);
+      expect(editor.getQueryAt(0).value).toBe(first);
+    });
+
+    it('a semicolon inside a string in parentheses does not stop a blank line being kept inside them',()=>{
+      const query = 'SELECT f(\';\',\n\n1)';
+      cmRerender({value: query});
+      expect(editor.getQueryAt(0).value).toBe(query);
+      expect(editor.getQueryAt(query.length).value).toBe(query);
+    });
+
+    it('a cursor after a blank line inside parentheses still gets the rest of the statement',()=>{
+      const query = 'SELECT max(\n\nn)\n\nFROM generate_series(1, 3) AS n;';
+      cmRerender({value: query});
+      expect(editor.getQueryAt(query.indexOf('n)')).value).toBe(query);
+      expect(editor.getQueryAt(query.indexOf('FROM')).value).toBe(query);
     });
 
     it('queries with balanced parentheses still split at a blank line',()=>{

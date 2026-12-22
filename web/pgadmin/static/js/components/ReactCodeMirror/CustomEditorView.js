@@ -69,6 +69,20 @@ export default class CustomEditorView extends EditorView {
     return this.state.sliceDoc();
   }
 
+  /* The parser can pair a ( in one statement with a ) in a later one
+   * (for example inside $$ ... $$, as dollar quoting is turned off).  A
+   * ; directly inside the parentheses means they span two statements.
+   */
+  _hasSemicolonChild(node) {
+    for (let child = node.firstChild; child; child = child.nextSibling) {
+      // The parser often wraps the stray ; in an error node.
+      if (child.type.name === ';' || this._hasSemicolonChild(child)) {
+        return true;
+      }
+    }
+    return false;
+  }
+
   /* Is pos inside a closed (...)?  A blank line there (in a subquery,
    * function arguments or an IN list) cannot end a statement.  An
    * unclosed ( is ignored: error recovery runs it to the end of the
@@ -77,7 +91,7 @@ export default class CustomEditorView extends EditorView {
   _insideClosedParens(pos, tree) {
     for (let node = tree.resolve(pos); node; node = node.parent) {
       if (node.type.name === 'Parens' && node.from < pos && node.to > pos &&
-        node.lastChild?.type.name === ')') {
+        node.lastChild?.type.name === ')' && !this._hasSemicolonChild(node)) {
         return true;
       }
     }
@@ -143,7 +157,7 @@ export default class CustomEditorView extends EditorView {
   }
 
   /* Internal helper to find query boundaries with blank line as boundary */
-  _findQueryBoundaries(currPos, tree, stopAtBlankLine = true) {
+  _findQueryBoundaries(currPos, tree, stopAtBlankLine = true, skipParens = false) {
     let origLine = this.state.doc.lineAt(currPos);
     let startPos = currPos;
 
@@ -171,7 +185,7 @@ export default class CustomEditorView extends EditorView {
       // If empty line in between then that's it
       if(currLine.text.trim() == '') {
         if(origLine.number != currLine.number && stopAtBlankLine &&
-          !this._insideClosedParens(currLine.from, tree)) {
+          !(skipParens && this._insideClosedParens(currLine.from, tree))) {
           startPos = currLine.to + 1;
           break;
         }
@@ -231,7 +245,7 @@ export default class CustomEditorView extends EditorView {
 
       // If empty line in between then that's it
       if(currLine.text.trim() == '' && stopAtBlankLine &&
-        !this._insideClosedParens(currLine.from, tree)) {
+        !(skipParens && this._insideClosedParens(currLine.from, tree))) {
         break;
       }
 
@@ -286,6 +300,14 @@ export default class CustomEditorView extends EditorView {
         const expanded = this._findQueryBoundaries(currPos, tree, false);
         startPos = expanded.startPos;
         endPos = expanded.endPos;
+      } else {
+        // Otherwise a blank line inside (...) must not end the query, or a
+        // subquery or function call is sent to the server in pieces.  Done
+        // only now, so a cursor that the expansion above already handles
+        // behaves as before.
+        const kept = this._findQueryBoundaries(currPos, tree, true, true);
+        startPos = kept.startPos;
+        endPos = kept.endPos;
       }
 
       return {
