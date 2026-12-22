@@ -151,6 +151,35 @@ describe('FileManger', ()=>{
       expect(ctrl.container.querySelector('[id="grid"]')).not.toBeNull();
     });
 
+    describe('default_file_name', ()=>{
+      const mountWith = async (default_file_name, last_selected_format)=>{
+        networkMock.onPost('/file_manager/init').reply(200, {'data': {
+          ...configData, options: {...configData.options, last_selected_format},
+        }});
+        networkMock.onPost(`/file_manager/save_last_dir/${transId}`).reply(200, {'success':1,'errormsg':'','info':'','result':null,'data':null});
+        let ctrl;
+        await act(async ()=>{
+          ctrl = ctrlMount({params: {dialog_type: 'create_file', default_file_name}});
+        });
+        return {
+          saveAs: ctrl.container.querySelector('.FileManager-footerSaveAs input').value,
+          fileType: ctrl.container.querySelector('.FileManager-formatSelect select').value,
+        };
+      };
+
+      it('fills in Save As and selects its format', async ()=>{
+        expect(await mountWith('sales.backup', 'sql')).toEqual({saveAs: 'sales.backup', fileType: 'backup'});
+      });
+
+      it('shows all files when the extension is not in the list', async ()=>{
+        expect(await mountWith('sales.tar', 'sql')).toEqual({saveAs: 'sales.tar', fileType: '*'});
+      });
+
+      it('changes nothing when it is not given', async ()=>{
+        expect(await mountWith(undefined, 'sql')).toEqual({saveAs: '', fileType: 'sql'});
+      });
+    });
+
     it('Change Shared Storage', async ()=>{
       networkMock.onPost('/file_manager/init').reply(200, {'data': configData});
       networkMock.onPost(`/file_manager/save_last_dir/${transId}`).reply(200, {'success':1,'errormsg':'','info':'','result':null,'data':null});

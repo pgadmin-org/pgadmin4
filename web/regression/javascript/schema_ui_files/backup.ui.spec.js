@@ -10,12 +10,41 @@
 
 import pgAdmin from 'sources/pgadmin';
 import SchemaView from '../../../pgadmin/static/js/SchemaView';
-import BackupSchema, {getSectionSchema, getTypeObjSchema, getSaveOptSchema, getDisabledOptionSchema, getMiscellaneousSchema, getExcludePatternsSchema} from '../../../pgadmin/tools/backup/static/js/backup.ui';
+import BackupSchema, {getDefaultFileName, getSectionSchema, getTypeObjSchema, getSaveOptSchema, getDisabledOptionSchema, getMiscellaneousSchema, getExcludePatternsSchema} from '../../../pgadmin/tools/backup/static/js/backup.ui';
 import { getCreateView, withBrowser } from '../genericFunctions';
 import { act, render } from '@testing-library/react';
 
 
+describe('getDefaultFileName', ()=>{
+  it('has the extension of the format', ()=>{
+    expect(getDefaultFileName('sales', 'custom')).toBe('sales.backup');
+    expect(getDefaultFileName('sales', 'tar')).toBe('sales.tar');
+    expect(getDefaultFileName('sales', 'plain')).toBe('sales.sql');
+    expect(getDefaultFileName('sales', 'directory')).toBe('sales');
+  });
+
+  it('replaces the characters a file name can not have', ()=>{
+    expect(getDefaultFileName('a/b\\c:d*"e"', 'custom')).toBe('a_b_c_d__e_.backup');
+    expect(getDefaultFileName('विक्री 2026', 'plain')).toBe('विक्री 2026.sql');
+  });
+
+  it('is empty when there is no object name', ()=>{
+    expect(getDefaultFileName('', 'custom')).toBe('');
+    expect(getDefaultFileName(undefined, 'custom')).toBe('');
+  });
+});
+
 describe('BackupSchema', ()=>{
+  it('suggests a file name that follows the format', ()=>{
+    const schema = new BackupSchema(
+      ()=>null, ()=>null, ()=>null, ()=>null, ()=>null, ()=>null,
+      {}, {}, null, 'backup_objects', {}, 'sales'
+    );
+    const { type } = schema.baseFields.find((f)=>f.id == 'file');
+    expect(type({format: 'custom'}).controlProps.defaultFileName).toBe('sales.backup');
+    expect(type({format: 'plain'}).controlProps.defaultFileName).toBe('sales.sql');
+  });
+
   let backupSchemaObj = new BackupSchema(
     ()=> getSectionSchema(),
     ()=> getTypeObjSchema(),
