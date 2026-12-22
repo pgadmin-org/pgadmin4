@@ -597,6 +597,11 @@ async function withLastVisitedDirectory(options, purpose) {
       return { ...options, defaultPath: path.join(candidate, fileName) };
     }
   }
+  if (fileName) {
+    // With a bare file name, Windows and macOS choose the folder themselves.
+    // Use the one Electron opens when it isn't given a path.
+    return { ...options, defaultPath: path.join(app.getPath('downloads'), fileName) };
+  }
   return options;
 }
 

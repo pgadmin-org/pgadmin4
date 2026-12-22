@@ -33,6 +33,13 @@ describe('getDefaultFileName', ()=>{
     expect(getDefaultFileName('100%', 'custom')).toBe('100_.backup');
   });
 
+  it('changes the names that Windows reserves for devices', ()=>{
+    expect(getDefaultFileName('con', 'custom')).toBe('con_.backup');
+    expect(getDefaultFileName('NUL', 'directory')).toBe('NUL_');
+    expect(getDefaultFileName('com1.old', 'plain')).toBe('com1_.old.sql');
+    expect(getDefaultFileName('contacts', 'custom')).toBe('contacts.backup');
+  });
+
   it('is empty when there is no object name', ()=>{
     expect(getDefaultFileName('', 'custom')).toBe('');
     expect(getDefaultFileName(undefined, 'custom')).toBe('');

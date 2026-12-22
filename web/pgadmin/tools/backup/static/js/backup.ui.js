@@ -575,11 +575,13 @@ const FORMAT_EXTENSIONS = {
 
 /* A name for the backup of an object, such as sales.backup for the database
  * sales. Characters that a file name can't have are replaced, and so is %,
- * because the selected path is decoded as a URI. */
+ * because the selected path is decoded as a URI. Windows also rejects its
+ * device names, such as con, even with an extension. */
 export function getDefaultFileName(objectName, format) {
   if(!objectName) return '';
   // eslint-disable-next-line no-control-regex
-  const name = objectName.replace(/[<>:"/\\|?*%\x00-\x1f]/g, '_');
+  const name = objectName.replace(/[<>:"/\\|?*%\x00-\x1f]/g, '_')
+    .replace(/^(con|prn|aux|nul|com[1-9]|lpt[1-9])(?=\.|$)/i, '$1_');
   return name + (FORMAT_EXTENSIONS[format] ?? '');
 }
 
