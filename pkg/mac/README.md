@@ -1,5 +1,8 @@
 # pgAdmin macOS Builds
 
+pgAdmin is built for Apple Silicon (arm64) Macs only, and the build must run
+on one; it stops with an error on an Intel (x86_64) Mac.
+
 ## Required Packages
 
 Either build the sources or get them from macports or similar:
@@ -15,11 +18,10 @@ Either build the sources or get them from macports or similar:
        https://github.com/pgadmin-org/pgbuild/releases/download/<tag>/<tag>.tar.gz
 
    where <tag> is the release tag named in *pkg/pgbuild-deps.lock*, on the
-   *<pkg>-macos-<arch>* line, and <arch> is arm64 or x86_64. Use those rather
-   than the rolling *-latest* tags, so that what you build locally is what CI
-   builds and what we ship. They unpack into subdirectories of a common prefix,
-   /opt/pgbuild in CI, which is then given to the build as
-   *PGADMIN_POSTGRES_DIR=/opt/pgbuild/postgresql*.
+   *<pkg>-macos-arm64* line. Use those rather than the rolling *-latest* tags,
+   so that what you build locally is what CI builds and what we ship. They
+   unpack into subdirectories of a common prefix, /opt/pgbuild in CI, which is
+   then given to the build as *PGADMIN_POSTGRES_DIR=/opt/pgbuild/postgresql*.
 
    These matter beyond convenience: they are built against each other with
    *--with-zstd* and *--with-lz4* and a consistent deployment target, which
