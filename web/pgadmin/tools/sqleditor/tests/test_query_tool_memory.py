@@ -12,9 +12,11 @@ earlier statements of a script, the connections a tab had before it was
 initialised again, and repeated copies of the functions for autocomplete."""
 
 import gc
+import importlib
 import json
 import pickle
 import secrets
+import threading
 from unittest.mock import MagicMock, patch
 
 import pgadmin.tools.sqleditor as sqleditor
@@ -23,12 +25,17 @@ from pgadmin.browser.server_groups.servers.databases.tests import utils as \
     database_utils
 from pgadmin.tools.sqleditor.tests.execute_query_test_utils \
     import execute_query
+from pgadmin.tools.sqleditor.utils import start_running_query
 from pgadmin.utils.driver import get_driver
 from pgadmin.utils.driver.psycopg3 import connection
 from pgadmin.utils.driver.psycopg3.server_manager import CONN_STRING
 from pgadmin.utils.route import BaseTestGenerator
 from regression import parent_node_dict
 from regression.python_test_utils import test_utils as utils
+
+# The package has a function of the same name.
+update_module = importlib.import_module(
+    'pgadmin.tools.sqleditor.utils.update_session_grid_transaction')
 
 
 class QueryToolMemoryTest(BaseTestGenerator):
@@ -51,6 +58,15 @@ class QueryToolMemoryTest(BaseTestGenerator):
          dict(check='check_reinitialise_after_unread_download')),
         ('A stored command that cannot be read does not matter',
          dict(check='check_reinitialise_unreadable')),
+        ('A query sent just before a tab is initialised again does not bring '
+         'back the old connection',
+         dict(check='check_reinitialise_before_query_starts')),
+        ('A request that ends after a tab is closed does not bring it back',
+         dict(check='check_save_after_close')),
+        ('A changed copy of what is stored for a tab is saved',
+         dict(check='check_save_copy')),
+        ('Initialising a View/Edit Data tab again releases its connection',
+         dict(check='check_reinitialise_view_data')),
         ('Autocomplete does not add the same functions again',
          dict(check='check_autocomplete_functions')),
     ]
@@ -183,6 +199,85 @@ class QueryToolMemoryTest(BaseTestGenerator):
         with self.app.test_request_context():
             manager.release(conn_id=old_id)
 
+    def check_reinitialise_before_query_starts(self):
+        old_id = self._conn_id()
+
+        def initialise_again():
+            thread = threading.Thread(target=self._initialise)
+            thread.start()
+            thread.join()
+            return False
+
+        # This is read between the two times the request saves the tab.
+        with patch.object(start_running_query, 'get_display_bytea_as_hex',
+                          side_effect=initialise_again) as reading:
+            self._start("SELECT 'lost' AS a")
+        reading.assert_called_once_with()
+
+        new_id = self._conn_id()
+        self.assertNotEqual(new_id, old_id)
+        self.assertIsNone(self._connection(old_id))
+        data = self._execute("SELECT 'usable' AS a")
+        self.assertEqual(data['data']['result'], [['usable']])
+
+        manager = self._manager()
+        self._close()
+        self.assertNotIn(CONN_STRING.format(new_id), manager.connections)
+
+    def check_save_after_close(self):
+        def close(*args):
+            self._close()
+            return False
+
+        with patch.object(start_running_query, 'get_display_bytea_as_hex',
+                          side_effect=close):
+            self._start('SELECT 1')
+        with self.tester.session_transaction() as sess:
+            self.assertNotIn(self.trans_id, sess['gridData'])
+
+    def check_save_copy(self):
+        # Another process reads its own copy of the session from the disk.
+        command = pickle.dumps(self._command_obj(), -1)
+        grid = {self.trans_id: {'command_obj': command}}
+        copy = {'command_obj': command, 'changed': True}
+        with patch.object(update_module, 'session', {'gridData': grid}):
+            update_module.update_session_grid_transaction(
+                int(self.trans_id), copy)
+        self.assertIs(grid[self.trans_id], copy)
+
+    def check_reinitialise_view_data(self):
+        table = 'memory_test_' + secrets.token_hex(4)
+        self._execute(
+            'CREATE TABLE public.{0} (id integer PRIMARY KEY)'.format(table))
+        try:
+            data = self._execute(
+                "SELECT 'public.{0}'::regclass::oid::integer".format(table))
+            table_id = data['data']['result'][0][0]
+            manager = self._manager()
+            self._close()
+            conn_ids = []
+            for _ in range(3):
+                self._initialise_view_data(table_id)
+                conn_ids.append(self._conn_id())
+            for conn_id in conn_ids[:2]:
+                self.assertIsNone(self._connection(conn_id))
+            self.assertTrue(self._connection(conn_ids[2]).connected())
+
+            # One with an open transaction is kept until the tab is closed.
+            with self.app.test_request_context(), \
+                    patch.object(connection, 'current_user', MagicMock()):
+                self._connection(conn_ids[2]).execute_void('BEGIN')
+            self._initialise_view_data(table_id)
+            conn_ids.append(self._conn_id())
+            self.assertTrue(self._connection(conn_ids[2]).connected())
+            self._close()
+            for conn_id in conn_ids:
+                self.assertNotIn(CONN_STRING.format(conn_id),
+                                 manager.connections)
+        finally:
+            self._initialise()
+            self._execute('DROP TABLE public.{0}'.format(table))
+
     def check_autocomplete_functions(self):
         name = 'memory_test_' + secrets.token_hex(4)
         self._execute(
@@ -208,6 +303,26 @@ class QueryToolMemoryTest(BaseTestGenerator):
                 self.trans_id, utils.SERVER_GROUP, self.server_id,
                 self.db_id),
             data=json.dumps({"dbname": self.db_name}))
+        self.assertEqual(response.status_code, 200)
+
+    def _initialise_view_data(self, table_id):
+        response = self.tester.post(
+            '/sqleditor/initialize/viewdata/{0}/3/table/{1}/{2}/{3}/{4}'
+            .format(self.trans_id, utils.SERVER_GROUP, self.server_id,
+                    self.db_id, table_id),
+            data=json.dumps({"dbname": self.db_name}))
+        self.assertEqual(response.status_code, 200)
+
+    def _close(self):
+        response = self.tester.delete(
+            '/sqleditor/close/{0}'.format(self.trans_id))
+        self.assertEqual(response.status_code, 200)
+
+    def _start(self, sql):
+        response = self.tester.post(
+            '/sqleditor/query_tool/start/{0}'.format(self.trans_id),
+            data=json.dumps({"sql": sql, "explain_plan": None}),
+            content_type='html/json')
         self.assertEqual(response.status_code, 200)
 
     def _execute(self, sql):
