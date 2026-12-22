@@ -63,7 +63,8 @@ LANGUAGES = {
     'ru': 'Russian',
     'es': 'Spanish',
     'sv': 'Swedish',
-    'uk': 'Ukrainian'
+    'uk': 'Ukrainian',
+    'ar': 'Arabic'
 }
 
 # DO NOT CHANGE UNLESS YOU KNOW WHAT YOU ARE DOING!
