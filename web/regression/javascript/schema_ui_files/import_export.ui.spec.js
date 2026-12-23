@@ -131,6 +131,47 @@ describe('ImportExportSchema', ()=>{
       expect(export19.format).toBe('json');
     });
 
+    it('forces is_import to false on load for query export so json remains available on PG 19+', ()=>{
+      const schema19 = new ImportExportSchema({
+        columns: ()=>[],
+        isQueryExport: true,
+        serverVersion: 190000,
+      });
+      const queryExportAfterImport = {
+        is_query_export: true,
+        is_import: true,
+        format: 'csv',
+      };
+      schema19.initialise(queryExportAfterImport);
+      expect(queryExportAfterImport.is_import).toBe(false);
+      const opts = formatField(schema19).type(queryExportAfterImport).options.map((o)=>o.value);
+      expect(opts).toContain('json');
+      expect(forceArrayField(schema19).disabled({...queryExportAfterImport, format: 'json'})).toBe(false);
+
+      const queryExportSavedJson = {
+        is_query_export: true,
+        is_import: true,
+        format: 'json',
+      };
+      schema19.initialise(queryExportSavedJson);
+      expect(queryExportSavedJson.is_import).toBe(false);
+      expect(queryExportSavedJson.format).toBe('json');
+
+      const schema18 = new ImportExportSchema({
+        columns: ()=>[],
+        isQueryExport: true,
+        serverVersion: 180000,
+      });
+      const queryExport18 = {
+        is_query_export: true,
+        is_import: true,
+        format: 'json',
+      };
+      schema18.initialise(queryExport18);
+      expect(queryExport18.is_import).toBe(false);
+      expect(queryExport18.format).toBe('csv');
+    });
+
     it('requires PostgreSQL 19 for force_array', ()=>{
       expect(forceArrayField().min_version).toBe(190000);
     });
