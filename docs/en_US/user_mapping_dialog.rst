@@ -36,6 +36,11 @@ option/value pair.
 * Specify the option name in the *Option* field.
 * Provide a corresponding value in the *Value* field.
 
+The value of an option whose name ends in *password*, *passwd*, *passphrase*,
+*secret*, *token*, *private_key*, *api_key* or similar is hidden in the *Value*
+field. This is based on the option name only, so a secret stored under another
+name is shown as typed, and the *SQL* tab always shows every value.
+
 Click *Add* to specify each additional option/value pair; to discard an option,
 click the trash icon to the left of the row and confirm deletion in the *Delete
 Row* popup.
