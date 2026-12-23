@@ -89,6 +89,18 @@ class GetLocaleTestCase(BaseTestGenerator):
             self.assertNotIn('PGADMIN_LANGUAGE', session)
             self.assertNotIn('PGADMIN_LANGUAGE_PICKED', session)
 
+        # Once signed in, a later lookup in the sign-in request must not
+        # mark the language as picked again after register_language()
+        # cleared the mark.
+        from unittest.mock import MagicMock, patch
+        with self.app.test_request_context(
+                '/', method='POST', data={'language': 'fr'}), \
+                patch('flask_login.utils._get_user',
+                      return_value=MagicMock(is_authenticated=True)):
+            self.assertEqual(self._get_locale(), 'fr')
+            self.assertEqual(session.get('PGADMIN_LANGUAGE'), 'fr')
+            self.assertNotIn('PGADMIN_LANGUAGE_PICKED', session)
+
         with self.app.test_request_context(
                 '/', method='POST', data={'language': '<script>'}):
             self.assertEqual(self._get_locale(), 'en')
@@ -248,8 +260,11 @@ class RegisterLanguageTestCase(BaseTestGenerator):
         hook = next(r for r in user_logged_in.receivers_for(self.app)
                     if getattr(r, '__name__', '') == 'register_language')
         module = MagicMock()
+        # login_user() sets the user before sending user_logged_in.
         with patch.object(Preferences, 'raw_value', return_value=stored), \
                 patch.object(Preferences, 'module', return_value=module), \
+                patch('flask_login.utils._get_user',
+                      return_value=MagicMock(is_authenticated=True)), \
                 self.app.test_request_context('/', **kwargs):
             if oauth2_language:
                 g.oauth2_login_language = oauth2_language
@@ -269,6 +284,8 @@ class RegisterLanguageTestCase(BaseTestGenerator):
         self._sign_in('it', headers=french).assert_not_called()
         self._sign_in('it', method='POST', data={'language': 'ja'},
                       headers=french).assert_called_once_with('ja')
+        # The hook's own locale lookup must not mark it picked again.
+        self.assertNotIn('PGADMIN_LANGUAGE_PICKED', self.session)
         # An unknown form value is never stored; the page fell through to
         # the browser's French, so French is what gets kept.
         self._sign_in(None, method='POST', data={'language': 'xx'},
@@ -276,8 +293,11 @@ class RegisterLanguageTestCase(BaseTestGenerator):
 
         # The OAuth2 callback hands over the language posted with the
         # button; it is saved like a form login's.
-        self._sign_in('it', oauth2_language='ja',
-                      headers=french).assert_called_once_with('ja')
+        self._sign_in('it', oauth2_language='ja', headers=french,
+                      session_values={'PGADMIN_LANGUAGE': 'it'}
+                      ).assert_called_once_with('ja')
+        # The first page after sign-in shows the language just saved.
+        self.assertEqual(self.session.get('PGADMIN_LANGUAGE'), 'ja')
         self._sign_in(None, oauth2_language='xx',
                       headers=french).assert_called_once_with('fr')
         # A password change signs the user in again; it saves nothing.

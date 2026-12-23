@@ -469,7 +469,8 @@ def create_app(app_name=None):
         if chosen:
             session['PGADMIN_LANGUAGE'] = chosen
             # Picked on the login page: kept until a sign-in saves it.
-            session['PGADMIN_LANGUAGE_PICKED'] = True
+            if not current_user.is_authenticated:
+                session['PGADMIN_LANGUAGE_PICKED'] = True
         return chosen or \
             _known_language(session.get('PGADMIN_LANGUAGE')) or \
             _known_language(request.cookies.get('PGADMIN_LANGUAGE')) or \
@@ -767,9 +768,11 @@ def create_app(app_name=None):
                 'user_language')
             if user_languages:
                 user_languages.set(language)
-        elif sign_in and _known_language(stored):
-            # Otherwise the first page shows the login page's language.
-            session['PGADMIN_LANGUAGE'] = stored
+        elif sign_in:
+            language = _known_language(stored)
+        # Otherwise the first page shows the login page's language.
+        if language:
+            session['PGADMIN_LANGUAGE'] = language
 
     ##########################################################################
     # Register any local servers we can discover
