@@ -65,18 +65,24 @@ describe('UserMappingSchema', () => {
       try { await waitFor(()=>expect(typeOf(value)).toBe(expected), {timeout: 5000}); }
       catch(e) {
         let got; try { got = typeOf(value); } catch(x) { got = 'missing'; }
-        throw new Error('STEP ' + label + ': expected ' + expected + ' got ' + got);
+        throw new Error(
+          'STEP ' + label + ': expected ' + expected + ' got ' + got, {cause: e}
+        );
       }
     };
     await check('initial host', 'abc123', 'text');
     await check('initial password', 'hunter2', 'password');
+    expect(screen.queryAllByTitle('hunter2')).toHaveLength(0);
 
     // Renaming the option in the same row changes how its value is shown.
     const nameInput = screen.getByDisplayValue('host');
     fireEvent.change(nameInput, {target: {value: 'api_key'}});
     await check('after rename api_key', 'abc123', 'password');
+    // The tooltip of the cell must not show the value either.
+    await waitFor(()=>expect(screen.queryAllByTitle('abc123')).toHaveLength(0));
 
     fireEvent.change(nameInput, {target: {value: 'hostname'}});
     await check('after rename hostname', 'abc123', 'text');
+    await waitFor(()=>expect(screen.queryAllByTitle('abc123')).toHaveLength(1));
   });
 });
