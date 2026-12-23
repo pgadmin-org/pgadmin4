@@ -109,6 +109,30 @@ describe('database node connection', () => {
     expect(dbData.connected).toBe(true);
     expect(pgBrowser.Node.callbacks.selected).toHaveBeenCalledWith(dbItem, dbData);
   });
+
+  it('selects and opens the database after it is connected by selecting it', async () => {
+    tree.selected.mockReturnValue(dbItem);
+    const node = pgBrowser.Nodes['database'];
+
+    node.callbacks.selected.call(node, dbItem, dbData);
+    await flushPromises();
+    jest.advanceTimersByTime(10);
+
+    expect(tree.select).toHaveBeenCalledWith(dbItem);
+    expect(tree.open).toHaveBeenCalledWith(dbItem);
+  });
+
+  it('does not reselect the database when another node was selected while connecting', async () => {
+    tree.selected.mockReturnValue(serverItem);
+    const node = pgBrowser.Nodes['database'];
+
+    node.callbacks.selected.call(node, dbItem, dbData);
+    await flushPromises();
+    jest.advanceTimersByTime(10);
+
+    expect(tree.select).not.toHaveBeenCalled();
+    expect(tree.open).not.toHaveBeenCalled();
+  });
 });
 
 describe('database node disconnection', () => {
