@@ -47,7 +47,7 @@ export default class OptionsSchema extends BaseUISchema {
       cell: obj.maskSecrets ? (row)=>(
         isSecretOptionName(row?.[obj.optionID]) ? {
           cell: 'password',
-          controlProps: {autoComplete: 'new-password'},
+          controlProps: {maxLength: null, autoComplete: 'new-password'},
         } : {cell: 'text'}
       ) : 'text',
       ...(obj.maskSecrets ? {deps: [obj.optionID]} : {}),

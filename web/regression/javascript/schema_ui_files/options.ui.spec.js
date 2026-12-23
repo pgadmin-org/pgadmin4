@@ -41,7 +41,8 @@ describe('OptionsSchema', ()=>{
     const schema = new OptionsSchema('umoption', 'umvalue', true);
     const cell = valueField(schema).cell;
     expect(cell({umoption: 'password', umvalue: 'x'})).toEqual({
-      cell: 'password', controlProps: {autoComplete: 'new-password'},
+      cell: 'password',
+      controlProps: {maxLength: null, autoComplete: 'new-password'},
     });
     expect(cell({umoption: 'user', umvalue: 'x'})).toEqual({cell: 'text'});
     expect(cell({umoption: 'password_required', umvalue: 'false'})).toEqual({cell: 'text'});
