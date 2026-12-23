@@ -40,6 +40,8 @@ export class FileTreeX extends React.Component<IFileTreeXProps> {
   private fileTreeEvent: IFileTreeXTriggerEvents;
   private readonly hoverTimeoutId: React.RefObject<number|null> = React.createRef<number|null>();
   private readonly hoverDispatchId: React.RefObject<number|null> = React.createRef<number|null>();
+  private lastClickItem: FileOrDir | null = null;
+  private lastClickExpanded = false;
   constructor(props: IFileTreeXProps) {
     super(props);
     this.events = new Notificar();
@@ -82,7 +84,6 @@ export class FileTreeX extends React.Component<IFileTreeXProps> {
               itemType={props.itemType}
               decorations={decorations.getDecorations(props.item as FileEntry|Directory)}
               onClick={this.handleItemClicked}
-              onDoubleClick={this.handleItemDoubleClicked}
               onContextMenu={this.handleItemCtxMenu}
               onMouseEnter={this.onItemMouseEnter}
               onMouseLeave={this.onItemMouseLeave}
@@ -606,17 +607,45 @@ export class FileTreeX extends React.Component<IFileTreeXProps> {
   };
 
   private readonly handleItemClicked = async (ev: React.MouseEvent, item: FileOrDir, type: ItemType) => {
-    if (type === ItemType.Directory && ev.target.className.includes('directory-toggle')) {
-      await this.toggleDirectory(item as Directory);
+    const isDirectory = type === ItemType.Directory;
+    const isToggleTarget = isDirectory &&
+      ev.target instanceof Element && ev.target.classList.contains('directory-toggle');
+    // detail is 1 for the first click, 2 for the second click of a double
+    // click, and 0 for keyboard-generated events.
+    const isFirstClick = !ev.detail || ev.detail === 1;
+    const isSecondClick = ev.detail === 2;
+    const isSecondClickOnItem = isSecondClick && this.lastClickItem === item;
+    let expandedStateChanged = false;
+
+    if (isFirstClick && isDirectory) {
+      this.lastClickItem = item;
+      this.lastClickExpanded = (item as Directory).expanded;
+    } else if (isSecondClick) {
+      if (isSecondClickOnItem) {
+        expandedStateChanged = isDirectory &&
+          (item as Directory).expanded !== this.lastClickExpanded;
+      }
+      this.lastClickItem = null;
     }
+
+    // Select the item immediately, before any directory loading starts.
     await this.setActiveFile(item as FileEntry);
 
-  };
-
-  private readonly handleItemDoubleClicked = async (ev: React.MouseEvent, item: FileOrDir) => {
-    await this.toggleDirectory(item as Directory);
-    await this.setActiveFile(item as FileEntry);
-
+    const isConnecting = Boolean(item._metadata?.data?.is_connecting);
+    if (isToggleTarget) {
+      // A double click on the toggle should not collapse the directory that
+      // was just expanded by its first click. While a database connection is
+      // in progress, its success handler opens the node.
+      if (isFirstClick && !isConnecting) {
+        await this.toggleDirectory(item as Directory);
+      }
+    } else if (isSecondClickOnItem && isDirectory) {
+      // The second click of a double click on the item expands/collapses it,
+      // unless the node was expanded or started connecting in the meantime.
+      if (!isConnecting && !expandedStateChanged) {
+        await this.toggleDirectory(item as Directory);
+      }
+    }
   };
 
   private readonly getItemFromDOM = (clientReact) => {

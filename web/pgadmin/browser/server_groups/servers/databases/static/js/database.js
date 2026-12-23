@@ -530,8 +530,12 @@ define('pgadmin.node.database', [
 
               if (!_connected) {
                 setTimeout(function() {
-                  _tree.select(_item);
-                  _tree.open(_item);
+                  // Do not restore the selection if the user selected another
+                  // node while the connection was being established.
+                  if (_tree.selected() === _item) {
+                    _tree.select(_item);
+                    _tree.open(_item);
+                  }
                 }, 10);
               }
             }
