@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="{{ request.cookies.get('PGADMIN_LANGUAGE') or 'en' }}">
+<html lang="{{ ui_language()|replace('_', '-') }}">
 <head>
     <meta charset="utf-8">
     <meta http-equiv="X-UA-Compatible" content="IE=edge,chrome=1">

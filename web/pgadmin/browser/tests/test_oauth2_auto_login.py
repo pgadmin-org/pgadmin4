@@ -133,6 +133,9 @@ class Oauth2AutoLoginTestCase(BaseTestGenerator):
             self.fail(f'Unknown test kind: {self.kind}')
 
     def _test_redirects(self):
+        # Left by an abandoned button login; auto-login picked no language.
+        with self.tester.session_transaction() as sess:
+            sess['oauth2_login_language'] = 'ja'
         res = self.tester.get(self.url, follow_redirects=False)
         self.assertEqual(res.status_code, 302)
         self.assertTrue(
@@ -141,6 +144,7 @@ class Oauth2AutoLoginTestCase(BaseTestGenerator):
         with self.tester.session_transaction() as sess:
             self.assertEqual(sess.get('oauth2_current_client'),
                              PROVIDER['OAUTH2_NAME'])
+            self.assertNotIn('oauth2_login_language', sess)
 
     def _assert_login_page(self):
         res = self.tester.get(self.url, follow_redirects=False)

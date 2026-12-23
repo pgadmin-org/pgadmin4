@@ -224,6 +224,7 @@ def get_test_modules(arguments):
         exclude_pkgs.extend([
             "browser.tests.test_change_password",
             "browser.tests.test_change_password_invalidates_sessions",
+            "browser.tests.test_change_password_language",
             "browser.tests.test_gravatar_image_display",
             "browser.tests.test_login",
             "browser.tests.test_logout",
