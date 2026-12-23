@@ -14,7 +14,7 @@ import { Directory, FileEntry, IItemRendererProps, ItemType, RenamePromptHandle,
 import {IFileTreeXTriggerEvents, FileTreeXEvent } from '../types';
 import { Notificar } from 'notificar';
 import _ from 'lodash';
-import DoubleClickHandler from './DoubleClickHandler';
+import { getEnterKeyHandler } from '../../../../js/utils';
 interface IItemRendererXProps {
     /**
      * In this implementation, decoration are null when item is `PromptHandle`
@@ -83,7 +83,7 @@ export class FileTreeItem extends React.Component<IItemRendererXProps & IItemRen
     const tags = item._metadata.data?.tags ?? [];
 
     return (
-      <DoubleClickHandler onDoubleClick={this.handleDoubleClick} onSingleClick={this.handleClick}>
+      <div onClick={this.handleClick} onKeyDown={getEnterKeyHandler(this.handleClick)}>
         <div
           className={cn('file-entry', {
             renaming: isRenamePrompt,
@@ -123,7 +123,7 @@ export class FileTreeItem extends React.Component<IItemRendererXProps & IItemRen
           ))}
           </span>
         </div>
-      </DoubleClickHandler>
+      </div>
     );
   }
 
@@ -179,13 +179,6 @@ export class FileTreeItem extends React.Component<IItemRendererXProps & IItemRen
     const { item, itemType, onClick } = this.props;
     if (itemType === ItemType.File || itemType === ItemType.Directory) {
       onClick(ev, item as FileEntry, itemType);
-    }
-  };
-
-  private readonly handleDoubleClick = (ev: React.MouseEvent) => {
-    const { item, itemType, onDoubleClick } = this.props;
-    if (itemType === ItemType.File || itemType === ItemType.Directory) {
-      onDoubleClick(ev, item as FileEntry, itemType);
     }
   };
 
