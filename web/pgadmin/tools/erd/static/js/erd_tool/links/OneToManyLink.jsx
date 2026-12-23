@@ -116,20 +116,7 @@ const svgLinkSelected =   keyframes`
   to { stroke-dashoffset: 0; }
 `;
 
-const StyledG = styled('g')((
-  {
-    theme
-  }
-) => ({
-
-  '& .OneToMany-svgLink': {
-    stroke: theme.palette.text.primary,
-    fontSize: '0.8em',
-  },
-  '& .OneToMany-svgLinkCircle': {
-    fill: theme.palette.text.primary,
-  },
-
+const StyledG = styled('g')({
   '& .OneToMany-svgLinkSelected': {
     strokeDasharray: '10, 2',
     animation: `${svgLinkSelected} 1s linear infinite`
@@ -138,7 +125,7 @@ const StyledG = styled('g')((
     pointerEvents: 'all',
     cursor: 'move',
   }
-}));
+});
 
 
 function ChenNotation({rotation, type}) {
@@ -147,10 +134,10 @@ function ChenNotation({rotation, type}) {
   const textY = -5;
   return (
     <>
-      <text className='OneToMany-svgLink' x={textX} y={textY} transform={'rotate(' + -rotation + ')' }>
+      <text fontSize='0.8em' x={textX} y={textY} transform={'rotate(' + -rotation + ')' }>
         {type == 'one' ? '1' : 'N'}
       </text>
-      <line className='OneToMany-svgLink' x1="0" y1="0" x2="0" y2="30"></line>
+      <line x1="0" y1="0" x2="0" y2="30"></line>
     </>
   );
 }
@@ -168,13 +155,13 @@ function NotationForType({itype, width, rotation}) {
   if(itype == 'many') {
     return (
       <>
-        <circle className={['OneToMany-svgLink','OneToMany-svgLinkCircle'].join(' ')} cx="0" cy="16" r={width*2.5} />
-        <polyline className='OneToMany-svgLink' points="-8,0 0,15 0,0 0,30 0,15 8,0" fill="none" />
+        <circle fill='currentColor' cx="0" cy="16" r={width*2.5} />
+        <polyline points="-8,0 0,15 0,0 0,30 0,15 8,0" fill="none" />
       </>
     );
   } else if (itype == 'one') {
     return (
-      <polyline className='OneToMany-svgLink' points="-8,15 0,15 0,0 0,30 0,15 8,15" fill="none" strokeWidth={width} />
+      <polyline points="-8,15 0,15 0,0 0,30 0,15 8,15" fill="none" strokeWidth={width} />
     );
   }
 }
@@ -350,7 +337,8 @@ export class OneToManyLinkWidget extends RightAngleLinkWidget {
     }
     paths.push(this.generateCustomEndWidget(manyPoint));
 
-    return <StyledG data-default-link-test={this.props.link.getOptions().testName}>{paths}</StyledG>;
+    // Image export clones SVG descendants without copying their stylesheet rules.
+    return <StyledG stroke='currentColor' data-default-link-test={this.props.link.getOptions().testName}>{paths}</StyledG>;
   }
 }
 
@@ -358,7 +346,7 @@ function LinkSegment({ref, selected, path, ...props}) {
   return (
     <path
       ref={ref}
-      className={['OneToMany-svgLink','OneToMany-svgLinkPath', (selected ? 'OneToMany-svgLinkSelected' : '')].join(' ')}
+      className={selected ? 'OneToMany-svgLinkPath OneToMany-svgLinkSelected' : 'OneToMany-svgLinkPath'}
       selected={selected}
       d={path}
       {...props}
