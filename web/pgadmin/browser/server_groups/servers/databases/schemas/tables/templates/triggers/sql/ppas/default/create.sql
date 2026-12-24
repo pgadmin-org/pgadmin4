@@ -15,6 +15,9 @@ CREATE{% if not data.is_constraint_trigger %} OR REPLACE{% endif %}{% if data.is
 {% endif %}
 
     ON {{ conn|qtIdent(data.schema, data.table) }}
+{% if data.constraint_table %}
+    FROM {{ conn|qtIdent(data.constraint_schema or data.schema, data.constraint_table) }}
+{% endif %}
 {% if data.tgdeferrable %}
     DEFERRABLE{% if data.tginitdeferred %} INITIALLY DEFERRED{% endif %}
 

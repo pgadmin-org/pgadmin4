@@ -154,7 +154,6 @@ def get_sql(conn, **kwargs):
     trid = kwargs.get('trid')
     datlastsysoid = kwargs.get('datlastsysoid')
     show_system_objects = kwargs.get('show_system_objects')
-    is_schema_diff = kwargs.get('is_schema_diff', False)
     template_path = kwargs.get('template_path', None)
 
     name = data['name'] if 'name' in data else None
@@ -176,9 +175,6 @@ def get_sql(conn, **kwargs):
         if 'name' not in data:
             name = data['name'] = old_data['name']
 
-        drop_sql = _check_schema_diff_sql(is_schema_diff, data, old_data,
-                                          template_path, conn)
-
         old_data = get_trigger_function_and_columns(
             conn, old_data, tid, show_system_objects)
 
@@ -194,9 +190,6 @@ def get_sql(conn, **kwargs):
             "/".join([template_path, 'update.sql']),
             data=data, o_data=old_data, conn=conn
         )
-
-        if is_schema_diff:
-            sql = drop_sql + '\n' + sql
     else:
         required_args = {
             'name': 'Name',
@@ -211,48 +204,6 @@ def get_sql(conn, **kwargs):
         sql = render_template("/".join([template_path, 'create.sql']),
                               data=data, conn=conn)
     return sql, name
-
-
-def _check_schema_diff_sql(is_schema_diff, data, old_data, template_path,
-                           conn):
-    """
-    Check for schema diff and perform required actions.
-    is_schema_diff: flag for check req for schema diff.
-    data: Data.
-    old_data: properties sql data.
-    template_path: template path for get correct template location.
-    conn: Connection.
-    return: return deleted sql statement if any.
-    """
-    drop_sql = ''
-    if is_schema_diff:
-        if 'table' not in data:
-            data['table'] = old_data['relname']
-        if 'schema' not in data:
-            data['schema'] = old_data['nspname']
-
-        # If any of the below key is present in data then we need to drop
-        # trigger and re-create it.
-        key_array = ['prosrc', 'is_row_trigger', 'evnt_insert',
-                     'evnt_delete', 'evnt_update', 'fires', 'tgdeferrable',
-                     'whenclause', 'tfunction', 'tgargs', 'columns',
-                     'is_constraint_trigger', 'tginitdeferred']
-
-        is_drop_trigger = False
-        for key in key_array:
-            if key in data:
-                is_drop_trigger = True
-                break
-
-        if is_drop_trigger:
-            tmp_data = dict()
-            tmp_data['name'] = data['name']
-            tmp_data['nspname'] = old_data['nspname']
-            tmp_data['relname'] = old_data['relname']
-            drop_sql = render_template("/".join([template_path,
-                                                 'delete.sql']),
-                                       data=tmp_data, conn=conn)
-    return drop_sql
 
 
 @get_template_path
@@ -290,8 +241,15 @@ def get_reverse_engineered_sql(conn, **kwargs):
     data['schema'] = schema
     data['table'] = table
 
+    function_name = data['tfunction']
     data = \
         get_trigger_function_and_columns(conn, data, tid, show_system_objects)
+
+    # Schema Diff can compare schemas with different names. A function in the
+    # schema of the trigger's own table is then the one in the target schema.
+    if data['is_function_in_table_schema'] and schema != data['nspname']:
+        data['tfunction'] = get_driver(PG_DEFAULT_DRIVER).qtIdent(
+            conn, schema, function_name)
 
     data = trigger_definition(data)
 
