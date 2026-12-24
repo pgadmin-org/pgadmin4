@@ -86,6 +86,16 @@ class TestSchemaDiffCrossSchemaUnit(BaseTestGenerator):
         ('Tables with a foreign key to the target schema and one to its '
          'own schema are identical',
          dict(test_method='test_tables_fk_to_target_schema_identical')),
+        ('Tables in the same named tablespace with different catalog '
+         'OIDs are identical',
+         dict(test_method='test_tablespace_comparison',
+              expected_identical=True,
+              target_tablespace='fast_storage', target_spcoid=18420)),
+        ('Tables in differently named tablespaces with the same catalog '
+         'OID are different',
+         dict(test_method='test_tablespace_comparison',
+              expected_identical=False,
+              target_tablespace='slow_storage', target_spcoid=16420)),
         ('compare() adds the referenced schema to every foreign key',
          dict(test_method='test_compare_adds_referenced_schema')),
         ('A SERIAL column whose default names another schema is not '
@@ -163,6 +173,16 @@ class TestSchemaDiffCrossSchemaUnit(BaseTestGenerator):
         target = _table('app_prod', [], [_foreign_key('app_prod')])
 
         self.assertTrue(self._tables_identical(source, target))
+
+    def test_tablespace_comparison(self):
+        source = _table('app', [], [])
+        source.update(spcname='fast_storage', spcoid=16420)
+        target = _table('app_prod', [], [])
+        target.update(spcname=self.target_tablespace,
+                      spcoid=self.target_spcoid)
+
+        self.assertEqual(self._tables_identical(source, target),
+                         self.expected_identical)
 
     def test_compare_adds_referenced_schema(self):
         source = _table('app', [], [_foreign_key('app', refnsp='common_a'),
