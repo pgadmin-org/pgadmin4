@@ -316,7 +316,59 @@ ActiveOnlyHeader.propTypes = {
   setAutoRefresh: PropTypes.func,
 };
 
-function Dashboard({
+export const DASHBOARD_TAB_VALUES = {
+  ACTIVITY: 0,
+  STATE: 1,
+  CONFIGURATION: 2,
+  LOGS: 3,
+  SYSTEM: 4,
+  REPLICATION: 5,
+};
+
+export function getVisibleMainTabs(preferences, hasReplication = false) {
+  const tabs = [];
+  if (!_.isUndefined(preferences) && preferences.show_graphs) {
+    tabs.push({
+      id: 'activity',
+      label: gettext('Activity'),
+      value: DASHBOARD_TAB_VALUES.ACTIVITY,
+    });
+  }
+  if (!_.isUndefined(preferences) && preferences.show_activity) {
+    tabs.push({
+      id: 'state',
+      label: gettext('State'),
+      value: DASHBOARD_TAB_VALUES.STATE,
+    });
+  }
+  tabs.push(
+    {
+      id: 'configuration',
+      label: gettext('Configuration'),
+      value: DASHBOARD_TAB_VALUES.CONFIGURATION,
+    },
+    {
+      id: 'logs',
+      label: gettext('Logs'),
+      value: DASHBOARD_TAB_VALUES.LOGS,
+    },
+    {
+      id: 'system',
+      label: gettext('System'),
+      value: DASHBOARD_TAB_VALUES.SYSTEM,
+    },
+  );
+  if (hasReplication) {
+    tabs.push({
+      id: 'replication',
+      label: gettext('Replication'),
+      value: DASHBOARD_TAB_VALUES.REPLICATION,
+    });
+  }
+  return tabs;
+}
+
+export function Dashboard({
   nodeItem, nodeData, node, treeNodeInfo,
   ...props
 }) {
@@ -326,16 +378,21 @@ function Dashboard({
     usePreferences().getPreferencesForModule('misc')
   );
 
-  // Set Active tab depending on preferences setting
-  let activeTab = 0;
-  if (!_.isUndefined(preferences) && !preferences.show_graphs && preferences.show_activity) activeTab = 1;
-  else if (!_.isUndefined(preferences) && !preferences.show_graphs && !preferences.show_activity) activeTab = 2;
+  const mainTabs = getVisibleMainTabs(
+    preferences,
+    Boolean(treeNodeInfo?.server?.replication_type)
+  );
+  // First visible tab according to current preferences
+  const activeTab = mainTabs[0].value;
 
   const api = getApiInstance();
   const [dashData, setDashData] = useState([]);
   const [msg, setMsg] = useState('');
   const [ssMsg, setSsMsg] = useState('');
   const [mainTabVal, setMainTabVal] = useState(activeTab);
+  const effectiveMainTabVal = mainTabs.some((tab) => tab.value === mainTabVal)
+    ? mainTabVal
+    : activeTab;
   const [refresh, setRefresh] = useState(false);
   const [activeOnly, setActiveOnly] = useState(false);
   const [autoRefresh, setAutoRefresh] = useState(false);
@@ -364,12 +421,6 @@ function Dashboard({
   const dbConnected = treeNodeInfo?.database?.connected ?? false;
   const serverConnected = treeNodeInfo?.server?.connected ?? false;
   const prefStore = usePreferences();
-  let mainTabs = [gettext('Activity'), gettext('State')];
-
-  mainTabs.push(gettext('Configuration'), gettext('Logs'), gettext('System'));
-  if(treeNodeInfo?.server?.replication_type) {
-    mainTabs.push(gettext('Replication'));
-  }
   let systemStatsTabs = [gettext('Summary'), gettext('CPU'), gettext('Memory'), gettext('Storage')];
 
   const mainTabChanged = (e, tabVal) => {
@@ -846,7 +897,13 @@ function Dashboard({
     },
   ];
   useEffect(() => {
-    if (mainTabVal == 3) {
+    if (effectiveMainTabVal !== mainTabVal) {
+      setMainTabVal(effectiveMainTabVal);
+    }
+  }, [effectiveMainTabVal, mainTabVal]);
+
+  useEffect(() => {
+    if (effectiveMainTabVal == 3) {
       setLogFormat('T');
       let url = url_for('dashboard.log_formats') +  '/' + sid;
       api({
@@ -869,15 +926,9 @@ function Dashboard({
           );
         });
     }
-  },[nodeData, mainTabVal]);
+  },[nodeData, effectiveMainTabVal]);
 
   useEffect(() => {
-
-    // disable replication tab
-    if(!treeNodeInfo?.server?.replication_type && mainTabVal == 5) {
-      setMainTabVal(0);
-    }
-
     let url,
       ssExtensionCheckUrl = url_for('dashboard.check_system_statistics'),
       message = gettext(
@@ -889,11 +940,11 @@ function Dashboard({
       message = gettext('Loading dashboard...');
       if (did && !dbConnected) return;
 
-      if (mainTabVal === 1) {
+      if (effectiveMainTabVal === 1) {
         url = getActivityUrl(sid, did);
-      } else if (mainTabVal === 2) {
+      } else if (effectiveMainTabVal === 2) {
         url = url_for('dashboard.config', {'sid': sid});
-      } else if (mainTabVal === 3) {
+      } else if (effectiveMainTabVal === 3) {
         if(logCol === false) {
           url = url_for('dashboard.logs', {'log_format': logFormat, 'disp_format': 'plain', 'sid': sid});
         } else if (logCol === true) {
@@ -908,21 +959,23 @@ function Dashboard({
       if (node) {
         setSsMsg(gettext('Loading logs...'));
         setDashData([]);
-        if (mainTabVal == 1 || mainTabVal == 2 || mainTabVal == 3) {
+        if (effectiveMainTabVal == 1 || effectiveMainTabVal == 2 || effectiveMainTabVal == 3) {
           let activityReqId = null;
-          if (mainTabVal == 1) {
+          if (effectiveMainTabVal == 1) {
             activityRequests.current.pending++;
             activityReqId = ++activityRequests.current.latest;
           }
+          // Hiding State can switch tabs without starting another activity request.
+          const isStaleActivityRequest = () => activityReqId !== null && (
+            activityReqId !== activityRequests.current.latest ||
+            currentActivityUrl.current !== url
+          );
           api({
             url: url,
             type: 'GET',
           })
             .then((res) => {
-              if (activityReqId !== null &&
-                activityReqId !== activityRequests.current.latest) {
-                return;
-              }
+              if (isStaleActivityRequest()) return;
               if (res?.data?.['logs_disabled']) {
                 setSsMsg(gettext('Please enable logging to view the server logs, or check if the log file is in place.'));
               } else {
@@ -930,6 +983,7 @@ function Dashboard({
               }
             })
             .catch((error) => {
+              if (isStaleActivityRequest()) return;
               pgAdmin.Browser.notifier.alertText(
                 gettext('Failed to retrieve data from the server.'),
                 _.isUndefined(error.response) ? error.message : error.response.data.errormsg
@@ -941,7 +995,7 @@ function Dashboard({
               if (activityReqId !== null) activityRequests.current.pending--;
             });
         }
-        else if (mainTabVal == 4) {
+        else if (effectiveMainTabVal == 4) {
           api({
             url: ssExtensionCheckUrl,
             type: 'GET',
@@ -971,9 +1025,9 @@ function Dashboard({
     if (message != '') {
       setMsg(message);
     }
-  }, [nodeData, treeNodeInfo, prefStore, refresh, mainTabVal, logCol, logFormat]);
+  }, [nodeData, treeNodeInfo, prefStore, refresh, effectiveMainTabVal, logCol, logFormat]);
 
-  currentActivityUrl.current = (mainTabVal === 1 && sid) ?
+  currentActivityUrl.current = (effectiveMainTabVal === 1 && sid) ?
     getActivityUrl(sid, did) : null;
 
   /* Auto refresh of the State tab. Unlike the manual refresh, the current
@@ -1011,7 +1065,7 @@ function Dashboard({
       });
   }, getSessionsAutoRefreshDelay({
     autoRefresh: autoRefresh,
-    onStateTab: mainTabVal === 1,
+    onStateTab: effectiveMainTabVal === 1,
     pageVisible: props.isActive,
     serverConnected: serverConnected,
     did: did,
@@ -1020,12 +1074,12 @@ function Dashboard({
   }));
 
   const filteredDashData = useMemo(()=>{
-    if (mainTabVal == 1 && activeOnly && dashData.length > 0) {
+    if (effectiveMainTabVal == 1 && activeOnly && dashData.length > 0) {
       // we want to show 'idle in transaction', 'active', 'active in transaction', and future non-blank, non-"idle" status values
       return dashData[0]['activity']?.filter((r)=>(r.state && r.state != '' && r.state != 'idle'));
     }
     return dashData?.[0]?.['activity'] || [];
-  }, [dashData, activeOnly, mainTabVal]);
+  }, [dashData, activeOnly, effectiveMainTabVal]);
 
   const showDefaultContents = () => {
     return (
@@ -1140,28 +1194,17 @@ function Dashboard({
             <Box className='Dashboard-mainTabs'>
               <Box>
                 <Tabs
-                  value={mainTabVal}
+                  value={effectiveMainTabVal}
                   onChange={mainTabChanged}
                 >
-                  {mainTabs.map((tabValue, i) => {
-                    if (tabValue == 'Activity') {
-                      if (!_.isUndefined(preferences) && preferences.show_graphs) {
-                        return <Tab key={tabValue} label={tabValue} value={i}/>;
-                      }
-                    } else if (tabValue == 'State') {
-                      if (!_.isUndefined(preferences) && preferences.show_activity) {
-                        return <Tab key={tabValue} label={tabValue} value={i}/>;
-                      }
-                    }
-                    else {
-                      return <Tab key={tabValue} label={tabValue} value={i}/>;
-                    }
-                  })}
+                  {mainTabs.map((tab) => (
+                    <Tab key={tab.id} label={tab.label} value={tab.value}/>
+                  ))}
                 </Tabs>
               </Box>
               {/* Server Activity */}
               {!_.isUndefined(preferences) && preferences.show_graphs && (
-                <TabPanel value={mainTabVal} index={0}>
+                <TabPanel value={effectiveMainTabVal} index={0}>
                   <Graphs
                     key={sid + did}
                     preferences={preferences}
@@ -1172,7 +1215,7 @@ function Dashboard({
                 </TabPanel>
               )}
               {/* Server Activity */}
-              <TabPanel value={mainTabVal} index={1} classNameRoot='Dashboard-tabPanel'>
+              <TabPanel value={effectiveMainTabVal} index={1} classNameRoot='Dashboard-tabPanel'>
                 {!_.isUndefined(preferences) && preferences.show_activity && (
                   <Fragment>
                     <CustomRefresh refresh={refresh} setRefresh={setRefresh}/>
@@ -1206,7 +1249,7 @@ function Dashboard({
                 )}
               </TabPanel>
               {/* Server Configuration */}
-              <TabPanel value={mainTabVal} index={2} classNameRoot='Dashboard-tabPanel'>
+              <TabPanel value={effectiveMainTabVal} index={2} classNameRoot='Dashboard-tabPanel'>
                 <PgTable
                   caveTable={false}
                   tableNoBorder={false}
@@ -1215,7 +1258,7 @@ function Dashboard({
                 ></PgTable>
               </TabPanel>
               {/* Server Logs */}
-              <TabPanel value={mainTabVal} index={3} classNameRoot='Dashboard-tabPanel serverLog'>
+              <TabPanel value={effectiveMainTabVal} index={3} classNameRoot='Dashboard-tabPanel serverLog'>
                 {dashData &&  dashData.length != 0 &&
                   <CustomLogHeader/>}
                 {dashData.length == 0 && <div className='Dashboard-emptyPanel'>
@@ -1244,7 +1287,7 @@ function Dashboard({
                 ></PgTable>}
               </TabPanel>
               {/* System Statistics */}
-              <TabPanel value={mainTabVal} index={4} classNameRoot='Dashboard-tabPanel systemStorage'>
+              <TabPanel value={effectiveMainTabVal} index={4} classNameRoot='Dashboard-tabPanel systemStorage'>
                 <Box
                   sx={{
                     height: '100%',
@@ -1312,7 +1355,7 @@ function Dashboard({
                 </Box>
               </TabPanel>
               {/* Replication */}
-              <TabPanel value={mainTabVal} index={5} classNameRoot='Dashboard-tabPanel'>
+              <TabPanel value={effectiveMainTabVal} index={5} classNameRoot='Dashboard-tabPanel'>
                 <Replication key={sid} sid={sid} node={node}
                   preferences={preferences} treeNodeInfo={treeNodeInfo} nodeData={nodeData} pageVisible={props.isActive} />
               </TabPanel>
