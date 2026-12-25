@@ -13,7 +13,7 @@
 ###############################################################################
 
 Authlib==1.6.*; python_version <= '3.9'
-Authlib==1.9.*; python_version > '3.9'
+Authlib==1.10.*; python_version > '3.9'
 azure-identity==1.26.0; python_version <= '3.9'
 azure-identity==1.27.1; python_version > '3.9'
 azure-mgmt-rdbms==10.1.1
