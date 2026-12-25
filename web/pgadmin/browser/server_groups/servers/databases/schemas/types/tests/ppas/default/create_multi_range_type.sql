@@ -6,7 +6,7 @@ CREATE TYPE public."range_type_$%{}[]()&*^!@""'`\/#" AS RANGE
 (
     SUBTYPE=bool,
     SUBTYPE_OPCLASS = bool_ops,
-    MULTIRANGE_TYPE_NAME = multirange_type
+    MULTIRANGE_TYPE_NAME = public.multirange_type
 );
 
 ALTER TYPE public."range_type_$%{}[]()&*^!@""'`\/#"
