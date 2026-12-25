@@ -1998,9 +1998,10 @@ class ViewNode(PGChildNodeView, VacuumSettings, SchemaDiffViewCompare):
                     view_dependencies.extend(result)
 
         # Remove the same table from the dependency list
-        for item in view_dependencies:
-            if 'oid' in item and item['oid'] == vid:
-                view_dependencies.remove(item)
+        view_dependencies = [
+            item for item in view_dependencies
+            if not ('oid' in item and item['oid'] == vid)
+        ]
 
         return view_dependencies
 
