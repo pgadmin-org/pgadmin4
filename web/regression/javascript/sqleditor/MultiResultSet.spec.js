@@ -732,6 +732,29 @@ describe('Data Output', ()=>{
       expect(api.post.mock.calls.map(([url])=>url).at(-1)).toMatch(/query_tool_start/);
     });
 
+    it('cancels the queued script while Save finishes both results', async ()=>{
+      await editBoth();
+      let finish;
+      api.post.mockReturnValueOnce(new Promise(resolve=>{finish=resolve;}))
+        .mockResolvedValueOnce(saved());
+      await fire(events.EXECUTION_START,'SELECT 1',{});
+      let saving;
+      await React.act(async ()=>{saving = dialog().onSave();});
+      expect(saves()).toHaveLength(1);
+      await fire(events.TRIGGER_STOP_EXECUTION);
+      expect(bus.fireEvent).toHaveBeenCalledWith(events.EXECUTION_END);
+      await React.act(async ()=>{
+        finish(saved());
+        await saving;
+      });
+      expect(saves().map(body=>body.result_index)).toEqual([0,2]);
+      expect(api.post).toHaveBeenCalledTimes(2);
+      expect(starts()).toHaveLength(0);
+      expect(tabs().some(tab=>tab.textContent.endsWith(' *'))).toBe(false);
+      await execute(editable(40),'SELECT 40');
+      expect(starts()).toHaveLength(1);
+    });
+
     it('does not run the script if a result set could not be saved', async ()=>{
       await editBoth();
       api.post.mockResolvedValueOnce(saved()).mockResolvedValueOnce(response({status:false,result:'row is gone',query_results:[],transaction_status:0}));
@@ -802,6 +825,17 @@ describe('Data Output', ()=>{
       expect(saves()[0]).toMatchObject({execution_id:'run',result_index:2});
     });
 
+    // ModalProvider calls the OK callback and then closes the dialog,
+    // which also invokes the cancellation callback.
+    const confirmDiscard = async ()=>{
+      const [,,ok,close] = modal.confirm.mock.calls.at(-1);
+      await React.act(async ()=>{
+        ok();
+        close();
+      });
+      expect(bus.fireEvent).not.toHaveBeenCalledWith(events.EXECUTION_END);
+    };
+
     it('cancels the query waiting after Discard without cancelling the save', async ()=>{
       await start([row(0)]);
       edit(21);
@@ -809,7 +843,7 @@ describe('Data Output', ()=>{
       api.post.mockReturnValueOnce(new Promise(resolve=>{finish=resolve;}));
       await fire(events.TRIGGER_SAVE_DATA);
       await fire(events.EXECUTION_START,'SELECT 30',{});
-      await React.act(async ()=>{modal.confirm.mock.calls.at(-1)[2]();});
+      await confirmDiscard();
       await fire(events.TRIGGER_STOP_EXECUTION);
       expect(bus.fireEvent).toHaveBeenCalledWith(events.EXECUTION_END);
       await React.act(async ()=>finish(saved({query_results:[{status:true,sql:'UPDATE t'}]})));
@@ -828,7 +862,7 @@ describe('Data Output', ()=>{
       await fire(events.TRIGGER_SAVE_DATA);
       api.get.mockResolvedValueOnce(response(editable(30)));
       await fire(events.EXECUTION_START,'SELECT 30',{});
-      await React.act(async ()=>{modal.confirm.mock.calls.at(-1)[2]();});
+      await confirmDiscard();
       expect(starts()).toHaveLength(0);
       const sql = 'UPDATE t SET value=21';
       await React.act(async ()=>finish(saved({
@@ -851,7 +885,7 @@ describe('Data Output', ()=>{
       await fire(events.TRIGGER_SAVE_DATA);
       api.get.mockResolvedValueOnce(response({...editable(20),...batch,execution_id:'next'}));
       await fire(events.EXECUTION_START,'SELECT 1; SELECT 20',{});
-      await React.act(async ()=>{modal.confirm.mock.calls.at(-1)[2]();});
+      await confirmDiscard();
       await React.act(async ()=>finish(saved()));
       await waitFor(()=>expect(bus.fireEvent).toHaveBeenCalledWith(events.EXECUTION_END,true));
       api.get.mockResolvedValueOnce(response(editable(20)));

@@ -1259,10 +1259,17 @@ export function ResultSet() {
       );
     };
 
+    // Cancellation must cover the confirmation itself, including Save All.
+    const token = {};
+    queuedExecution.current = token;
+    const cancelQueued = ()=>{
+      if (queuedExecution.current !== token) return;
+      queuedExecution.current = null;
+      eventBus.fireEvent(QUERY_TOOL_EVENTS.EXECUTION_END);
+    };
     const executeAndPoll = async ()=>{
+      if (queuedExecution.current !== token) return;
       const generation = rsu.current.executionCount;
-      const token = {};
-      queuedExecution.current = token;
       // Discard cannot cancel a save already sent to the server. Let it
       // record its history and transaction status before replacing the grid.
       while (saving.current || pendingLimit.current) {
@@ -1271,14 +1278,11 @@ export function ResultSet() {
         } catch {
           if (queuedExecution.current !== token) return;
           // The limit handler reports the error. Never run with a stale limit.
-          if (!pendingLimit.current) {
-            eventBus.fireEvent(QUERY_TOOL_EVENTS.EXECUTION_END);
-            return;
-          }
+          if (!pendingLimit.current) return cancelQueued();
         }
         // A tab may close or change connections while the request is pending.
-        if (queuedExecution.current !== token ||
-            generation !== rsu.current.executionCount) return;
+        if (queuedExecution.current !== token) return;
+        if (generation !== rsu.current.executionCount) return cancelQueued();
       }
       queuedExecution.current = null;
       if (!refreshData) pageDataOutOfSync.current = false;
@@ -1300,18 +1304,21 @@ export function ResultSet() {
     if (rsu.current.manifest?.multiple && (saving.current || hasUnsaved())) {
       // EXECUTION_END must come after everyone has handled EXECUTION_START.
       await Promise.resolve();
-      if (saving.current || !await confirmUnsaved()) {
-        eventBus.fireEvent(QUERY_TOOL_EVENTS.EXECUTION_END);
-        return;
-      }
+      if (queuedExecution.current !== token) return;
+      if (saving.current || !await confirmUnsaved()) return cancelQueued();
       await executeAndPoll();
     } else if(isDataChangedRef.current && !refreshData) {
+      let confirmed = false;
       queryToolCtx.modal.confirm(
         gettext('Unsaved changes'),
         gettext('The data has been modified, but not saved. Are you sure you wish to discard the changes?'),
-        executeAndPoll,
-        function() {
-          eventBus.fireEvent(QUERY_TOOL_EVENTS.EXECUTION_END);
+        ()=>{
+          confirmed = true;
+          return executeAndPoll();
+        },
+        ()=>{
+          // ModalProvider closes the dialog on Yes as well as No.
+          if (!confirmed) cancelQueued();
         }
       );
     } else {
@@ -1376,7 +1383,6 @@ export function ResultSet() {
     });
 
     eventBus.registerListener(QUERY_TOOL_EVENTS.EXECUTION_END, ()=>{
-      queuedExecution.current = null;
       executing.current = false;
       setLoaderText(null);
     });
