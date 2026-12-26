@@ -19,6 +19,7 @@ import contextMenu from 'electron-context-menu';
 import { setupDownloader } from './downloader.js';
 import { setupAutoUpdater, updateConfigAndMenus } from './autoUpdaterHandler.js';
 import { isAutoUpdateDisabled } from './auto_update_support.js';
+import { StartupTimer } from './startup_timer.js';
 import { classifyWindowOpen, isAppUrl, isExternalUrl } from './window_policy.js';
 
 const configStore = new Store({
@@ -237,6 +238,8 @@ function startDesktopMode() {
     return;
 
   let pingTimeoutID;
+  // Set once the server has responded, or we have given up waiting for it.
+  let startupFinished = false;
   // Set the environment variables so that pgAdmin 4 server
   // starts listening on the appropriate port.
   process.env.PGADMIN_INT_PORT = serverPort;
@@ -291,7 +294,16 @@ function startDesktopMode() {
     // Log the error into the log file if process failed to launch
     misc.writeServerLog('Failed to launch pgAdmin4. Error:');
     misc.writeServerLog(err);
-    showErrorDialog(pingTimeoutID);
+    failStartup();
+  });
+  // Unlike 'exit', 'close' waits for the server's remaining output, so that it
+  // is in the log by the time the error dialog reads it.
+  pgadminServerProcess.on('close', function (code, signal) {
+    // A server that dies while starting may not print anything, so record it.
+    if (!startupFinished) {
+      misc.writeServerLog(`pgAdmin4 server process exited during startup: code=${code}, signal=${signal}`);
+      failStartup();
+    }
   });
 
   let spawnEndTime = (new Date).getTime();
@@ -308,16 +320,25 @@ function startDesktopMode() {
   });
 
   // This function is used to ping the pgAdmin4 server whether it
-  // it is started or not.
+  // it is started or not. A server that accepts the request but never answers
+  // must not stop us from noticing that the connection timeout has lapsed.
   function pingServer() {
-    return axios.get(serverCheckUrl);
+    return axios.get(serverCheckUrl, {timeout: 10000});
   }
 
   let connectionTimeout = configStore.get('connectionTimeout', 180) * 1000;
-  let currentTime = (new Date).getTime();
-  let endTime = currentTime + connectionTimeout;
-  let midTime1 = currentTime + (connectionTimeout / 2);
-  let midTime2 = currentTime + (connectionTimeout * 2 / 3);
+  const startupTimer = new StartupTimer(connectionTimeout);
+
+  // Stop waiting for the server and show the error dialog.
+  function failStartup() {
+    if (startupFinished) {
+      return;
+    }
+    startupFinished = true;
+    startupTimer.stop();
+    showErrorDialog(pingTimeoutID);
+  }
+
   let pingInProgress = false;
   let currentPingInterval = 100;
 
@@ -335,6 +356,9 @@ function startDesktopMode() {
     pingInProgress = true;
     pingServer().then(() => {
       pingInProgress = false;
+      if (startupFinished) {
+        return;
+      }
       splashWindow.webContents.executeJavaScript('document.getElementById(\'loader-text-status\').innerHTML = \'pgAdmin 4 started\';', true);
       // Set the pgAdmin process object to misc
       misc.setProcessObject(pgadminServerProcess);
@@ -347,18 +371,27 @@ function startDesktopMode() {
       misc.writeServerLog('Total launch time of pgAdmin4: ' + (appEndTime - appStartTime) / 1000 + ' Sec');
       misc.writeServerLog('------------------------------------------');
       launchPgAdminWindow();
+      startupFinished = true;
+      startupTimer.stop();
     }).catch(() => {
       pingInProgress = false;
-      let curTime = (new Date).getTime();
+      if (startupFinished) {
+        return;
+      }
       // if the connection timeout has lapsed then throw an error
       // and stop pinging the server.
-      if (curTime >= endTime) {
-        showErrorDialog(pingTimeoutID);
+      if (startupTimer.expired) {
+        misc.writeServerLog(`The pgAdmin4 server did not respond within ${connectionTimeout / 1000} seconds.`);
+        // The server is otherwise only stopped on exit once the main window has
+        // been opened. Don't stop it before then, as it may just be slow and
+        // still be upgrading the configuration database.
+        app.once('quit', () => pgadminServerProcess.kill());
+        failStartup();
         return;
       }
 
-      if (curTime > midTime1) {
-        if (curTime < midTime2) {
+      if (startupTimer.progress > 1 / 2) {
+        if (startupTimer.progress < 2 / 3) {
           splashWindow.webContents.executeJavaScript('document.getElementById(\'loader-text-status\').innerHTML = \'Taking longer than usual...\';', true);
         } else {
           splashWindow.webContents.executeJavaScript('document.getElementById(\'loader-text-status\').innerHTML = \'Almost there...\';', true);
