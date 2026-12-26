@@ -15,6 +15,7 @@ jest.mock('../../pgadmin/settings/static/ApplicationStateProvider', () => ({
 
 import ToolErrorView from '../../pgadmin/static/js/ToolErrorView';
 import { withTheme } from './fake_theme';
+import EventBus from '../../pgadmin/static/js/helpers/EventBus';
 
 const ThemedToolErrorView = withTheme(ToolErrorView);
 
@@ -59,5 +60,17 @@ describe('ToolErrorView', () => {
     // Should render the wrapper without crashing.
     expect(ctrl.container.textContent)
       .toContain('An error occurred while opening the tool');
+  });
+
+  it('keeps one listener on the main window and removes it when the tool goes away', () => {
+    const panelDocker = {eventBus: new EventBus(), close: jest.fn()};
+    const ui = <ThemedToolErrorView error="err" panelId="p1" panelDocker={panelDocker} />;
+    const ctrl = render(ui);
+    ctrl.rerender(ui);
+    expect(panelDocker.eventBus._eventListeners).toHaveLength(1);
+
+    // Closing the tab discards the page without unmounting the component.
+    window.dispatchEvent(new Event('pagehide'));
+    expect(panelDocker.eventBus._eventListeners).toHaveLength(0);
   });
 });

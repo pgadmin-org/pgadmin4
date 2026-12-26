@@ -24,7 +24,7 @@ import { Box } from '@mui/material';
 import { getDatabaseLabel, getTitle, setQueryToolDockerTitle } from '../sqleditor_title';
 import gettext from 'sources/gettext';
 import NewConnectionDialog from './dialogs/NewConnectionDialog';
-import { evalFunc, registerPageHideHandler } from '../../../../../static/js/utils';
+import { evalFunc, registerMainWindowListener, registerPageHideHandler } from '../../../../../static/js/utils';
 import { Notifications } from './sections/Notifications';
 import MacrosDialog from './dialogs/MacrosDialog';
 import FilterDialog from './dialogs/FilterDialog';
@@ -551,7 +551,7 @@ export default function QueryToolComponent({params, pgWindow, pgAdmin, selectedN
         eventBus.current.fireEvent(QUERY_TOOL_EVENTS.WARN_SAVE_DATA_CLOSE);
       }
     };
-    qtPanelDocker.eventBus.registerListener(LAYOUT_EVENTS.CLOSING, onLayoutClosing);
+    const deregisterClosing = registerMainWindowListener(qtPanelDocker.eventBus, LAYOUT_EVENTS.CLOSING, onLayoutClosing);
 
     const onLayoutActive = _.debounce((currentTabId)=>{
       /* Focus the appropriate panel on visible */
@@ -569,7 +569,7 @@ export default function QueryToolComponent({params, pgWindow, pgAdmin, selectedN
         setQtStatePartial({is_visible: false});
       }
     }, 100);
-    qtPanelDocker.eventBus.registerListener(LAYOUT_EVENTS.ACTIVE, onLayoutActive);
+    const deregisterActive = registerMainWindowListener(qtPanelDocker.eventBus, LAYOUT_EVENTS.ACTIVE, onLayoutActive);
 
     /* If the tab or window is not visible, applicable for open in new tab */
     // Track whether this panel was active before the window was hidden,
@@ -597,10 +597,8 @@ export default function QueryToolComponent({params, pgWindow, pgAdmin, selectedN
     return ()=>{
       document.removeEventListener('visibilitychange', onVisibilityChange);
       onLayoutActive.cancel();
-      if(qtPanelDocker?.eventBus) {
-        qtPanelDocker.eventBus.deregisterListener(LAYOUT_EVENTS.CLOSING, onLayoutClosing);
-        qtPanelDocker.eventBus.deregisterListener(LAYOUT_EVENTS.ACTIVE, onLayoutActive);
-      }
+      deregisterClosing();
+      deregisterActive();
     };
   }, []);
 

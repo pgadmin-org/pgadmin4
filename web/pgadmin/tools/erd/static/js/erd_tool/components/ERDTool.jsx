@@ -29,7 +29,7 @@ import { MainToolBar } from './MainToolBar';
 import EventBus from '../../../../../../static/js/helpers/EventBus';
 import { ERD_EVENTS } from '../ERDConstants';
 import getApiInstance, { callFetch, parseApiError } from '../../../../../../static/js/api_instance';
-import { registerPageHideHandler } from '../../../../../../static/js/utils';
+import { registerMainWindowListener, registerPageHideHandler } from '../../../../../../static/js/utils';
 import { openSocket, socketApiGet } from '../../../../../../static/js/socket_instance';
 import { LAYOUT_EVENTS } from '../../../../../../static/js/helpers/Layout';
 import usePreferences from '../../../../../../preferences/static/js/store';
@@ -341,6 +341,7 @@ export default class ERDTool extends React.Component {
 
   componentWillUnmount() {
     this.deregisterPageHide?.();
+    this.deregisterClosing?.();
   }
 
   async componentDidMount() {
@@ -372,7 +373,7 @@ export default class ERDTool extends React.Component {
       backgroundPosition: '0px 0px',
     });
 
-    this.props.panelDocker.eventBus.registerListener(LAYOUT_EVENTS.CLOSING, (id)=>{
+    this.deregisterClosing = registerMainWindowListener(this.props.panelDocker.eventBus, LAYOUT_EVENTS.CLOSING, (id)=>{
       if(this.props.panelId == id) {
         this.confirmBeforeClose();
       }

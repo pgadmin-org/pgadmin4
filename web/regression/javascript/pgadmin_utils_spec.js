@@ -8,7 +8,8 @@
 //////////////////////////////////////////////////////////////
 
 import { getEpoch, getGCD, getMod, quote_ident, parseFuncParams,
-  getRandomInt, sprintf, CSVToArray, registerPageHideHandler } from 'sources/utils';
+  getRandomInt, sprintf, CSVToArray, registerPageHideHandler, registerMainWindowListener } from 'sources/utils';
+import EventBus from 'sources/helpers/EventBus';
 
 describe('getEpoch', function () {
   it('should return non zero', function () {
@@ -221,5 +222,59 @@ describe('registerPageHideHandler', function() {
     deregister();
     window.dispatchEvent(pageEvent('pageshow', true));
     expect(onRestore).toHaveBeenCalledTimes(1);
+  });
+});
+
+// Closing a tool discards its document without unmounting React, so 'pagehide'
+// is the only chance to remove what the tool registered on the main window.
+describe('registerMainWindowListener', function() {
+  const pageEvent = (type, persisted)=>{
+    const e = new Event(type);
+    Object.defineProperty(e, 'persisted', {value: persisted});
+    return e;
+  };
+  const flushEvents = ()=>new Promise((resolve)=>setTimeout(resolve, 0));
+  let eventBus, callback, deregister;
+
+  beforeEach(function() {
+    eventBus = new EventBus();
+    callback = jest.fn();
+    deregister = registerMainWindowListener(eventBus, 'evt', callback);
+  });
+
+  afterEach(function() {
+    deregister();
+  });
+
+  it('calls the callback until the page goes away', async function() {
+    eventBus.fireEvent('evt', 1);
+    await flushEvents();
+    expect(callback).toHaveBeenCalledWith(1);
+
+    window.dispatchEvent(pageEvent('pagehide', false));
+    expect(eventBus._eventListeners).toHaveLength(0);
+  });
+
+  it('leaves the listeners of other tools alone', function() {
+    const other = jest.fn();
+    eventBus.registerListener('evt', other);
+    window.dispatchEvent(pageEvent('pagehide', false));
+    expect(eventBus._eventListeners.map((l)=>l.callback)).toEqual([other]);
+  });
+
+  it('registers again when the page is restored from the back/forward cache', async function() {
+    window.dispatchEvent(pageEvent('pagehide', true));
+    window.dispatchEvent(pageEvent('pageshow', true));
+    expect(eventBus._eventListeners).toHaveLength(1);
+    eventBus.fireEvent('evt', 2);
+    await flushEvents();
+    expect(callback).toHaveBeenCalledTimes(1);
+  });
+
+  it('removes the listener and the page handlers when deregistered', function() {
+    deregister();
+    expect(eventBus._eventListeners).toHaveLength(0);
+    window.dispatchEvent(pageEvent('pageshow', true));
+    expect(eventBus._eventListeners).toHaveLength(0);
   });
 });
