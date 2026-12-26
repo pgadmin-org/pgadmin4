@@ -138,6 +138,8 @@ class MultiResultSetsTest(BaseTestGenerator):
          dict(check='check_explain_analyze_error')),
         ('EXPLAIN ANALYZE follows the transactions of the script',
          dict(check='check_explain_analyze_transaction')),
+        ('EXPLAIN ANALYZE refuses to chain a transaction that is not open',
+         dict(check='check_explain_analyze_chain')),
         ('EXPLAIN ANALYZE leaves the transaction open without auto-commit',
          dict(check='check_explain_analyze_no_auto_commit')),
         ('EXPLAIN ANALYZE runs a single statement without a transaction',
@@ -936,6 +938,40 @@ class MultiResultSetsTest(BaseTestGenerator):
         self._assert_rows(0)
         self._run('ROLLBACK;')
         self._assert_rows(4)
+
+    def check_explain_analyze_chain(self):
+        self._add_rows()
+        for end, name in (('COMMIT', 'COMMIT'), ('END WORK', 'COMMIT'),
+                          ('ROLLBACK TRANSACTION', 'ROLLBACK'),
+                          ('abort', 'ROLLBACK')):
+            sql = 'DELETE FROM {0}; ' + end + ' /* c */ AND CHAIN;' \
+                  'DELETE FROM {0}'
+            data = self._explain_error(sql, True)
+            message = name + ' AND CHAIN can only be used in transaction ' \
+                             'blocks'
+            self.assertIn(message, data['errormsg'])
+            self.assertEqual(data['data']['statement_index'], 1)
+            self._assert_rows(5)
+            # The same as when the script is run.
+            self._start(sql.format(self.table))
+            self.assertIn(message, self._poll_error()['errormsg'])
+            self._assert_rows(5)
+
+        # It is allowed in a transaction of the script or the user.
+        data = self._explain('SELECT 1; BEGIN; DELETE FROM {0} WHERE id = 1;'
+                             'COMMIT AND CHAIN; DELETE FROM {0}', True)
+        self.assertEqual(data['transaction_status'], 2)
+        data = self._explain('SELECT 1; ROLLBACK AND CHAIN; SELECT 1', True)
+        self.assertEqual(data['transaction_status'], 2)
+        self._run('ROLLBACK;')
+        self._assert_rows(4)
+
+        data = self._explain('DELETE FROM {0} WHERE id = 2;'
+                             'COMMIT AND NO CHAIN; SELECT 1', True)
+        self.assertEqual(data['transaction_status'], 0)
+        self._assert_rows(3)
+        self._explain('DELETE FROM {0}; SELECT 1', True)
+        self._assert_rows(0)
 
     def check_explain_analyze_no_auto_commit(self):
         self._add_rows()

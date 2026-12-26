@@ -201,11 +201,20 @@ class IsExplainableTest(BaseTestGenerator):
                 'DECLARE c CURSOR FOR SELECT 1',
                 'CREATE TABLE t AS SELECT 1',
                 'CREATE LOCAL TEMP TABLE IF NOT EXISTS t (a) AS SELECT 1',
-                'CREATE MATERIALIZED VIEW v AS SELECT 1')),
+                'CREATE TEMPORARY TABLE t AS SELECT 1',
+                'CREATE GLOBAL TEMP TABLE t AS SELECT 1',
+                'CREATE UNLOGGED TABLE s.t AS (SELECT 1)',
+                'CREATE MATERIALIZED VIEW v AS SELECT 1',
+                'CREATE MATERIALIZED VIEW IF NOT EXISTS v AS SELECT 1')),
             (False, (
                 'CREATE TABLE t (a int, b int GENERATED ALWAYS AS (1) '
                 'STORED)', 'CREATE TABLE "as" (a int)',
-                'CREATE VIEW v AS SELECT 1', 'REFRESH MATERIALIZED VIEW v',
+                'CREATE VIEW v AS SELECT 1', 'CREATE VIEW s.table AS SELECT 1',
+                'CREATE VIEW "v" AS TABLE t',
+                'CREATE FUNCTION s.table() RETURNS int LANGUAGE sql AS $$ $$',
+                'CREATE FUNCTION "f"() RETURNS TABLE (a int) LANGUAGE sql '
+                'AS $$ $$',
+                'REFRESH MATERIALIZED VIEW v',
                 'CREATE FUNCTION f() RETURNS int LANGUAGE sql AS $$ $$',
                 'DROP TABLE t', 'SET a = 1', 'SHOW a', 'VACUUM', 'ANALYZE t',
                 'COPY t TO STDOUT', 'DO $$ $$', 'CALL p()', 'NOTIFY a',

@@ -336,6 +336,10 @@ _TRANSACTION_COMMANDS = ('BEGIN', 'START', 'COMMIT', 'END', 'ROLLBACK',
                          'ABORT')
 # What the server returns for those that end one, or go back to a savepoint.
 _TRANSACTION_END_TAGS = ('COMMIT', 'ROLLBACK', 'PREPARE TRANSACTION')
+# Those that end one and can start the next with AND CHAIN, with the name that
+# the server's error has for them.
+_CHAIN_COMMANDS = {'COMMIT': 'COMMIT', 'END': 'COMMIT',
+                   'ROLLBACK': 'ROLLBACK', 'ABORT': 'ROLLBACK'}
 _PARAMETER = re.compile(r'\$\d')
 
 
@@ -473,6 +477,7 @@ class _ExplainRun:
     def _run(self, index, statement):
         self._current = (index, statement)
         self._check_cancelled()
+        self._check_chain(statement['words'])
         cur = self.cursor = self._get_cursor()
         query = statement['query'].encode(self.connection.python_encoding)
         current_app.logger.log(
@@ -539,6 +544,17 @@ class _ExplainRun:
         if self.execution.is_cancelled:
             raise psycopg.errors.QueryCanceled(
                 gettext('The script was cancelled.'))
+
+    def _check_chain(self, words):
+        """
+        Refuse to chain the transaction started here, as the server does when
+        the script is run. What follows would be committed otherwise.
+        """
+        if self._own_transaction and words[-2:] == ['AND', 'CHAIN'] and \
+                words[0] in _CHAIN_COMMANDS:
+            raise psycopg.errors.NoActiveSqlTransaction(gettext(
+                '%(command)s AND CHAIN can only be used in transaction '
+                'blocks', command=_CHAIN_COMMANDS[words[0]]))
 
     def _status(self):
         return self.conn.info.transaction_status

@@ -45,6 +45,11 @@ _COMMENT_EDGE = re.compile(r'/\*|\*/')
 
 _EXPLAINABLE = {'SELECT', 'INSERT', 'UPDATE', 'DELETE', 'MERGE', 'VALUES',
                 'TABLE', 'WITH', 'EXECUTE', 'DECLARE'}
+# The start of the CREATE commands that can have a query, as words. TABLE can
+# also come later in others, as in CREATE FUNCTION f() RETURNS TABLE.
+_CREATE_FROM_QUERY = re.compile(
+    r'CREATE (?:(?:(?:GLOBAL |LOCAL )?TEMP(?:ORARY)? |UNLOGGED )?TABLE|'
+    r'MATERIALIZED VIEW) ')
 
 
 def split_statements(sql, standard_strings=True):
@@ -182,6 +187,6 @@ def is_explainable(words):
     if not words:
         return False
     if words[0] == 'CREATE':
-        return 'AS' in words and (
-            'TABLE' in words[1:4] or words[1:3] == ['MATERIALIZED', 'VIEW'])
+        return 'AS' in words and \
+            _CREATE_FROM_QUERY.match(' '.join(words)) is not None
     return words[0] in _EXPLAINABLE
