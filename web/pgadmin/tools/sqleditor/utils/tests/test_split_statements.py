@@ -135,6 +135,12 @@ class SplitStatementsTest(BaseTestGenerator):
                 'SELECT begin atomic FROM t; END; SELECT 2',
             expected=['CREATE FUNCTION f() RETURNS int BEGIN ATOMIC SELECT 0; '
                       'SELECT begin atomic FROM t; END', 'SELECT 2'])),
+        ('Column named as before the END of a CASE, in a body', dict(
+            sql='CREATE FUNCTION f() RETURNS int BEGIN ATOMIC SELECT CASE '
+                'WHEN true THEN t.as END AS end FROM t; END; SELECT 2',
+            expected=['CREATE FUNCTION f() RETURNS int BEGIN ATOMIC SELECT '
+                      'CASE WHEN true THEN t.as END AS end FROM t; END',
+                      'SELECT 2'])),
         ('BEGIN and END elsewhere', dict(
             sql='CREATE TABLE e("end" int, begin int); SELECT CASE WHEN true '
                 'THEN 1 END; SELECT 2',

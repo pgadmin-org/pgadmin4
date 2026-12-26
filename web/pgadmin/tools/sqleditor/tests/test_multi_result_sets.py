@@ -1275,6 +1275,10 @@ class MultiResultSetsTest(BaseTestGenerator):
             self._assert_saved(self._save(
                 data, 0, updated=[self._update(1, id=10)]))
             self._assert_tables(a={1: None, 110: 'a'})
+            # The key changes even if the client only changed another column.
+            self._assert_saved(self._save(
+                data, 0, updated=[self._update(3, v='x')]))
+            self._assert_tables(a={1: None, 110: 'a', 3: None, 103: 'x'})
             self._assert_saved(self._save(
                 data, 0, deleted=[{'id': 2}], delete_all=True))
             self._assert_tables(a=dict.fromkeys(range(1, 6)))

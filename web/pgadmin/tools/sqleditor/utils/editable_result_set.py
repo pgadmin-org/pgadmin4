@@ -84,12 +84,14 @@ class EditableResultSet:
         for row in deleted:
             self.saved_keys[self._identify(row)] = None
         for index, row in (changed_data.get('updated') or {}).items():
-            if any(key in row['data'] for key in self._keys):
-                # A trigger may have set another key than the client did.
-                values = {**row['primary_keys'], **row['data'],
-                          **updated.get(index, {})}
-                current = {key: values[key] for key in self._keys}
-                self.saved_keys[self._identify(row['primary_keys'])] = None
+            # A trigger can set another key than the client did, or even if
+            # the client did not change the key.
+            values = {**row['primary_keys'], **row['data'],
+                      **updated.get(index, {})}
+            current = {key: values[key] for key in self._keys}
+            old = self._identify(row['primary_keys'])
+            if self._identify(current) != old:
+                self.saved_keys[old] = None
                 self.saved_keys[self._identify(current)] = current
         # Last, as they can have a key that another row had until now.
         for row in added:

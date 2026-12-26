@@ -974,7 +974,7 @@ export function ResultSet() {
   const savedChanges = useRef(new Map());
   // The shown rows without the unsaved changes.
   const savedRows = useRef([]);
-  const saving = useRef(false);
+  const saving = useRef(null);
   const pendingLimit = useRef(null);
   const lastSaveStatus = useRef(null);
   const pendingScroll = useRef(null);
@@ -1260,9 +1260,11 @@ export function ResultSet() {
 
     const executeAndPoll = async ()=>{
       const generation = rsu.current.executionCount;
-      while (pendingLimit.current) {
+      // Discard cannot cancel a save already sent to the server. Let it
+      // record its history and transaction status before replacing the grid.
+      while (saving.current || pendingLimit.current) {
         try {
-          await pendingLimit.current;
+          await (pendingLimit.current || saving.current);
         } catch {
           // The limit handler reports the error. Never run with a stale limit.
           if (!pendingLimit.current) {
@@ -1727,7 +1729,8 @@ export function ResultSet() {
   // resolves to whether all were saved.
   const saveWindows = async (windowList)=>{
     if (saving.current) return false;
-    saving.current = true;
+    let releaseSave;
+    saving.current = new Promise(resolve=>{ releaseSave = resolve; });
     const utils = rsu.current;
     // A pending tab or page fetch must not replace the grid being saved.
     if (windowList.length) utils.requestId++;
@@ -1750,7 +1753,8 @@ export function ResultSet() {
         }
       }
     } finally {
-      saving.current = false;
+      saving.current = null;
+      releaseSave();
     }
     if (windowList.length) {
       pgAdmin.Browser.notifier.success(gettext('Data saved successfully.'));

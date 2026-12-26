@@ -789,6 +789,29 @@ describe('Data Output', ()=>{
       expect(saves()[0]).toMatchObject({execution_id:'run',result_index:2});
     });
 
+    it('records an in-flight save before executing after Discard', async ()=>{
+      await start([row(0)]);
+      edit(21);
+      let finish;
+      api.post.mockReturnValueOnce(new Promise(resolve=>{finish=resolve;}));
+      await fire(events.TRIGGER_SAVE_DATA);
+      api.get.mockResolvedValueOnce(response(editable(30)));
+      await fire(events.EXECUTION_START,'SELECT 30',{});
+      await React.act(async ()=>{modal.confirm.mock.calls.at(-1)[2]();});
+      expect(starts()).toHaveLength(0);
+      const sql = 'UPDATE t SET value=21';
+      await React.act(async ()=>finish(saved({
+        query_results:[{status:true,sql,result:'UPDATE 1',rows_affected:1}],
+        transaction_status:2,
+      })));
+      await waitFor(()=>expect(shown()).toBe('30'));
+      expect(starts()).toHaveLength(1);
+      expect(bus.fireEvent).toHaveBeenCalledWith(events.PUSH_HISTORY,expect.objectContaining({
+        query:sql,message:'UPDATE 1',status:true,
+      }));
+      expect(bus.fireEvent).toHaveBeenCalledWith(events.SET_CONNECTION_STATUS,2);
+    });
+
     it('does not overlay a late save on a replacement execution', async ()=>{
       await start([command,row(2)]);
       edit(21);
@@ -797,9 +820,9 @@ describe('Data Output', ()=>{
       await fire(events.TRIGGER_SAVE_DATA);
       api.get.mockResolvedValueOnce(response({...editable(20),...batch,execution_id:'next'}));
       await fire(events.EXECUTION_START,'SELECT 1; SELECT 20',{});
-      await answer(modal.confirm.mock.calls.at(-1)[2]);
-      await waitFor(()=>expect(bus.fireEvent).toHaveBeenCalledWith(events.EXECUTION_END,true));
+      await React.act(async ()=>{modal.confirm.mock.calls.at(-1)[2]();});
       await React.act(async ()=>finish(saved()));
+      await waitFor(()=>expect(bus.fireEvent).toHaveBeenCalledWith(events.EXECUTION_END,true));
       api.get.mockResolvedValueOnce(response(editable(20)));
       await fire(events.FETCH_WINDOW,1,10);
       expect(shown()).toBe('20');

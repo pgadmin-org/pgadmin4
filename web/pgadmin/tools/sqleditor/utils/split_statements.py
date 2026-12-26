@@ -156,8 +156,10 @@ def _count_blocks(words, last, blocks):
     if last[1:] == ('BEGIN', 'ATOMIC') and last[0] != '.' and \
             words[0] == 'CREATE' and {'FUNCTION', 'PROCEDURE'} & set(words):
         return blocks + 1
-    # They are names in SELECT t.end and SELECT 1 AS end.
-    if blocks == 0 or last[-2] in ('.', 'AS'):
+    # They are names in SELECT t.end and SELECT 1 AS end, but the last one is
+    # not in CASE WHEN true THEN t.as END.
+    if blocks == 0 or last[-2] == '.' or \
+            (last[-2] == 'AS' and last[0] != '.'):
         return blocks
     return blocks + {'CASE': 1, 'END': -1}.get(last[-1], 0)
 
