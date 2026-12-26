@@ -9,6 +9,7 @@
 
 """ Implemented classes for the different object type used by data grid """
 
+import copy
 from abc import ABCMeta, abstractmethod
 from collections import OrderedDict
 from flask import render_template, current_app
@@ -1124,9 +1125,25 @@ class QueryToolCommand(BaseCommand, FetchedRowTracker):
         self.columns_types = None
         self.thread_native_id = None
         self.server_cursor = False
+        # Number of rows to keep of each result, or -1 to keep them all.
+        self.limit = -1
 
     def get_sql(self, default_conn=None):
         return None
+
+    def get_limit(self):
+        # One stored in the session by an older version has no limit.
+        return getattr(self, 'limit', -1)
+
+    def set_limit(self, limit):
+        """
+        Set the number of rows to keep of each result of the queries run from
+        now on. The queries are not changed.
+
+        Args:
+            limit: number of rows, or -1 to keep them all.
+        """
+        self.limit = limit
 
     def get_all_columns_with_order(self):
         return None
@@ -1146,13 +1163,48 @@ class QueryToolCommand(BaseCommand, FetchedRowTracker):
     def can_filter(self):
         return False
 
-    def check_updatable_results_pkeys_oids(self):
+    def for_result_set(self, columns_info):
+        """
+        Return a copy of this command to edit one of the results of a script
+        with. This one is not changed.
+
+        Args:
+            columns_info: the columns of the result
+        """
+        command = copy.copy(self)
+        command.is_updatable_resultset = False
+        command.primary_keys = None
+        command.pk_names = None
+        command.table_has_oids = False
+        command.columns_types = None
+        command.update_fetched_row_cnt(0)
+        command.check_updatable_results_pkeys_oids(columns_info)
+        return command
+
+    def is_table_unchanged(self, conn):
+        """
+        Return whether the table that the results are from still has the name
+        it is updated by.
+        """
+        status, result = conn.execute_dict(render_template(
+            "/".join([self.sql_path, 'objectname.sql']), obj_id=self.obj_id))
+        if not status:
+            raise ExecuteError(result)
+        return [(row['nspname'], row['relname'])
+                for row in result['rows']] == [
+            (self.nsp_name, self.object_name)]
+
+    def check_updatable_results_pkeys_oids(self, columns_info=None):
         """
             This function is used to check whether the last successful query
             produced updatable results and sets the necessary flags and
             attributes accordingly.
             Should be called after polling for the results is successful
             (results are ready)
+
+            Args:
+                columns_info: the columns of the results, if they are not
+                those of the last query.
         """
         # Fetch the connection object
         driver = get_driver(PG_DEFAULT_DRIVER)
@@ -1171,7 +1223,8 @@ class QueryToolCommand(BaseCommand, FetchedRowTracker):
 
         self.is_updatable_resultset, self.table_has_oids,\
             self.primary_keys, pk_names, table_oid,\
-            self.columns_types = is_query_resultset_updatable(conn, sql_path)
+            self.columns_types = is_query_resultset_updatable(
+                conn, sql_path, columns_info)
 
         # Create pk_names attribute in the required format
         if pk_names is not None:
@@ -1195,7 +1248,9 @@ class QueryToolCommand(BaseCommand, FetchedRowTracker):
              changed_data,
              columns_info,
              client_primary_key='__temp_PK',
-             default_conn=None):
+             default_conn=None,
+             result_set=None,
+             result_cursor=None):
         if not self.is_updatable_resultset:
             return False, gettext('Resultset is not updatable.'), None, None
         else:
@@ -1211,7 +1266,9 @@ class QueryToolCommand(BaseCommand, FetchedRowTracker):
                                      conn=conn,
                                      command_obj=self,
                                      client_primary_key=client_primary_key,
-                                     auto_commit=self.auto_commit)
+                                     auto_commit=self.auto_commit,
+                                     result_set=result_set,
+                                     result_cursor=result_cursor)
 
     def set_connection_id(self, conn_id):
         self.conn_id = conn_id

@@ -15,6 +15,8 @@ import url_for from 'sources/url_for';
 import getApiInstance, { parseApiError } from '../../../../../../static/js/api_instance';
 import { QueryToolContext, QueryToolEventsContext } from '../QueryToolComponent';
 import gettext from 'sources/gettext';
+import ResultSetTabs from './ResultSetTabs';
+import { applySave, batchSummary, editPermissions, getManifest, isDirty, resultParams, resultUrl, retainsResults, SavedChanges, statementStatus } from './resultSets';
 import Loader from 'sources/components/Loader';
 import { Box } from '@mui/material';
 import { ResultSetToolbar } from './ResultSetToolbar';
@@ -55,6 +57,8 @@ export class ResultSetUtils {
     this.setLoaderText = null;
     /* Counts executions, so a fetch can tell whether its result was replaced */
     this.executionCount = 0;
+    this.requestId = 0;
+    this.manifest = null;
   }
 
   static generateURLReconnectionFlag(baseUrl, transId, shouldReconnect) {
@@ -203,7 +207,10 @@ export class ResultSetUtils {
   async startExecution(query, explainObject, macroSQL, onIncorrectSQL, flags={
     isQueryTool: true, external: false, reconnect: false, executeCursor: false, refreshData: false,
   }) {
-    this.executionCount++;
+    const execution = ++this.executionCount;
+    this.requestId++;
+    this.isQueryTool = flags.isQueryTool;
+    this.multiResults = flags.isQueryTool && this.qtPref?.multi_result_sets !== false;
     let startTime = new Date();
     this.eventBus.fireEvent(QUERY_TOOL_EVENTS.SET_MESSAGE, '');
     this.eventBus.fireEvent(QUERY_TOOL_EVENTS.TASK_START,
@@ -229,6 +236,7 @@ export class ResultSetUtils {
     try {
       let {data: httpMessageData} = await this.postExecutionApi(query, explainObject, flags.isQueryTool, flags.reconnect);
 
+      if (execution !== this.executionCount) return;
       if (ResultSetUtils.isSqlCorrect(httpMessageData)) {
         this.setStartData(httpMessageData.data);
         if(!flags.isQueryTool) {
@@ -262,6 +270,7 @@ export class ResultSetUtils {
         }
       }
     } catch(e) {
+      if (execution !== this.executionCount) return;
       /* After reconnecting, re-initialise the transaction and re-run the
        * query. REINIT_QT_CONNECTION is handled by initializeQueryTool(password,
        * explainObject, macroSQL, executeCursor, executeServerCursor, reexecute):
@@ -359,8 +368,10 @@ export class ResultSetUtils {
   }
 
   async pollForResult(onResultsAvailable, onExplain, onPollError, explainObject, flags) {
+    const execution = this.executionCount;
     try {
       let httpMessage = await this.poll();
+      if (execution !== this.executionCount) return;
       let msg = '';
       if (ResultSetUtils.isQueryFailed(httpMessage)) {
         onPollError();
@@ -381,24 +392,26 @@ export class ResultSetUtils {
         }
         return Promise.resolve(this.pollForResult(onResultsAvailable, onExplain, onPollError, explainObject, flags));
       } else if (ResultSetUtils.isConnectionToServerLostWhilePolling(httpMessage)) {
+        if (this.manifest) onPollError();
         this.setEndTime(new Date());
         msg = httpMessage.data.data.result;
         this.eventBus.fireEvent(QUERY_TOOL_EVENTS.SET_MESSAGE, msg, true);
         this.eventBus.fireEvent(QUERY_TOOL_EVENTS.EXECUTION_END);
         this.eventBus.fireEvent(QUERY_TOOL_EVENTS.TASK_END, gettext('Connection Error'), this.endTime);
       } else if (ResultSetUtils.isQueryCancelled(httpMessage)) {
+        if (this.manifest) onPollError();
         this.setEndTime(new Date());
         msg = httpMessage.data.data.result || gettext('Execution Cancelled!');
         this.eventBus.fireEvent(QUERY_TOOL_EVENTS.SET_MESSAGE, httpMessage.data.data.result || gettext('Execution Cancelled!'), true);
         this.eventBus.fireEvent(QUERY_TOOL_EVENTS.EXECUTION_END);
         this.eventBus.fireEvent(QUERY_TOOL_EVENTS.TASK_END, gettext('Execution Cancelled'), this.endTime);
       }
-      if(this.qtPref?.query_success_notification) {
+      if(ResultSetUtils.isQueryFinished(httpMessage) && this.qtPref?.query_success_notification) {
         pgAdmin.Browser.notifier.success(msg);
       }
       if(!ResultSetUtils.isQueryStillRunning(httpMessage) && this.historyQuerySource) {
         this.eventBus.fireEvent(QUERY_TOOL_EVENTS.PUSH_HISTORY, {
-          status: true,
+          status: ResultSetUtils.isQueryFinished(httpMessage),
           start_time: this.startTime,
           query: this.query,
           row_affected: httpMessage.data.data?.rows_affected,
@@ -409,19 +422,37 @@ export class ResultSetUtils {
         });
       }
     } catch (error) {
+      if (execution !== this.executionCount) return;
       onPollError();
       this.handlePollError(error, explainObject, flags);
     }
   }
 
-  async getWindowRows(fromRownum, toRownum) {
+  canRefreshQuery() {
+    // Refresh replays SQL. Even a single editable result may be preceded
+    // by a command with side effects.
+    return !this.manifest || (!this.manifest.multiple && !this.manifest.readOnly && this.manifest.sets.length === 1);
+  }
+
+  async getResultSet(index) {
+    const url = url_for('sqleditor.result_set', {
+      trans_id: this.transId, execution_id: this.manifest.id, index,
+    });
+    const res = await this.api.get(url);
+    const data = res.data.data;
+    if (!data?.colinfo) throw new Error(data?.result || gettext('Failed to fetch rows.'));
+    return data;
+  }
+
+  async getWindowRows(fromRownum, toRownum, request = ++this.requestId) {
     let url = url_for('sqleditor.fetch_window', {
       'trans_id': this.transId,
       'from_rownum': fromRownum,
       'to_rownum': toRownum,
     });
     const executionCount = this.executionCount;
-    const res = await this.api.get(url);
+    const res = await this.api.get(resultUrl(url, resultParams(this.manifest)));
+    if (request !== this.requestId) return null;
     /* Another query ran whilst fetching, so these rows are no longer shown */
     if(executionCount != this.executionCount) {
       return null;
@@ -457,38 +488,37 @@ export class ResultSetUtils {
         if (error.response?.status === 428) {
           // Handle 428: Show password dialog.
           return new Promise((resolve, reject) => {
+            const cancel = () => {
+              this.setLoaderText(null);
+              resolve(null);
+            };
             connectServerModal(
               this.queryToolCtx.modal,
               error.response?.data?.result,
-              async (formData) => {
-                try {
-                  await connectServer(
-                    this.api,
-                    this.queryToolCtx.modal,
-                    this.queryToolCtx.params.sid,
-                    this.queryToolCtx.params.user,
-                    formData,
-                    async () => {
-                      let retryRespData = await this.saveData(reqData);
-                      // Set the commit flag to true if the save was successful
-                      this.hasQueryCommitted = true;
-                      pgAdmin.Browser.notifier.success(gettext('Server Connected.'));
-                      resolve(retryRespData);
-                    }
-                  );
-
-                } catch (retryError) {
-                  reject(retryError);
-                }
+              (formData) => {
+                connectServer(
+                  this.api,
+                  this.queryToolCtx.modal,
+                  this.queryToolCtx.params.sid,
+                  this.queryToolCtx.params.user,
+                  formData,
+                  () => {
+                    pgAdmin.Browser.notifier.success(gettext('Server Connected.'));
+                    resolve(this.saveData(reqData));
+                  },
+                  cancel
+                ).catch(reject);
               },
-              () => this.setLoaderText(null)
+              cancel
             );
           });
-        } else if (error.response?.status === 503) {
+        } else if (error.response && ResultSetUtils.wasDatabaseConnectionLost(error)) {
           // Handle 503: Fire HANDLE_API_ERROR and wait for connectionLostCallback.
           return new Promise((resolve, reject) => {
+            let retrying = false;
             this.eventBus.fireEvent(QUERY_TOOL_EVENTS.HANDLE_API_ERROR, error, {
               connectionLostCallback: async () => {
+                retrying = true;
                 try {
                   // Retry saveData with connect=1
                   let retryRespData = await this.saveData(reqData, true);
@@ -498,7 +528,12 @@ export class ResultSetUtils {
                 }
               },
               checkTransaction: true,
-              cancelCallback: () => this.setLoaderText(null)
+              cancelCallback: () => {
+                // Continue also closes the confirmation dialog.
+                if (retrying) return;
+                this.setLoaderText(null);
+                resolve(null);
+              }
             },
             );
           });
@@ -519,7 +554,7 @@ export class ResultSetUtils {
         }),
         options: {
           method: 'POST',
-          body: JSON.stringify({filename: fileName, query_commited: this.hasQueryCommitted, format: dataFormat})
+          body: JSON.stringify({...resultParams(this.manifest), filename: fileName, query_commited: this.hasQueryCommitted, format: dataFormat})
         }}, fileName, mimeTypes[dataFormat] ?? 'text/csv', onProgress);
       this.eventBus.fireEvent(QUERY_TOOL_EVENTS.TRIGGER_SAVE_RESULTS_END);
     } catch (error) {
@@ -536,7 +571,7 @@ export class ResultSetUtils {
         }),
         options: {
           method: 'POST',
-          body: JSON.stringify({filename: fileName, rowpos: rowPos, colpos: colPos})
+          body: JSON.stringify({...resultParams(this.manifest), filename: fileName, rowpos: rowPos, colpos: colPos})
         }}, fileName, 'application/octet-stream', onProgress);
       this.eventBus.fireEvent(QUERY_TOOL_EVENTS.TRIGGER_SAVE_RESULTS_END);
     } catch (error) {
@@ -778,6 +813,15 @@ export class ResultSetUtils {
     return null;
   }
 
+  prepareGrid(data) {
+    this.resetClientPKIndex();
+    this.setClientPK(data.client_primary_key);
+    data.primary_keys = (_.isEmpty(data.primary_keys) && data.has_oids) ? data.oids : data.primary_keys;
+    Object.assign(data, editPermissions(data, this.manifest, this.qtPref?.multi_result_sets_editable));
+    const columns = this.processColumns(data);
+    return [data, columns, this.processRows(data.result, columns)];
+  }
+
   queryFinished(httpMessage, onResultsAvailable, onExplain) {
     this.eventBus.fireEvent(QUERY_TOOL_EVENTS.EXECUTION_END, true);
     this.eventBus.fireEvent(QUERY_TOOL_EVENTS.SET_CONNECTION_STATUS, httpMessage.data.data.transaction_status);
@@ -786,48 +830,68 @@ export class ResultSetUtils {
     let retMsg, tabMsg;
     retMsg = tabMsg = gettext('Query returned successfully in %s.', this.queryRunTime());
 
+    const payload = httpMessage.data.data;
+    if (retainsResults(this.manifest, payload)) {
+      // Transaction control changed the connection, not the displayed snapshot.
+      this.setStartData(null);
+      this.manifest = {...this.manifest, readOnly: true};
+      this.onRetained?.();
+      this.eventBus.fireEvent(QUERY_TOOL_EVENTS.SET_MESSAGE, payload.result || tabMsg, true);
+      return retMsg;
+    }
+    this.manifest = getManifest(payload, this.multiResults);
+    const batch = this.manifest?.sets.length > 1;
+    if (batch) {
+      retMsg = batchSummary(this.manifest.sets);
+      const lines = this.manifest.sets.map(statementStatus);
+      if (payload.additional_messages) lines.unshift(payload.additional_messages);
+      this.eventBus.fireEvent(QUERY_TOOL_EVENTS.SET_MESSAGE, lines.join('\n') + '\n', true);
+    }
+
     if (httpMessage.data.data?.server_cursor) {
       this.eventBus.fireEvent(QUERY_TOOL_EVENTS.SERVER_CURSOR, httpMessage.data.data?.server_cursor);
     }
+    const explainResults = payload.explain_results;
+    let manualPlan = null;
     if(this.hasResultsToDisplay(httpMessage.data.data)) {
-      let msg1 = gettext('Successfully run. Total query runtime: %s.', this.queryRunTime());
-      let msg2 = gettext('%s rows affected.', httpMessage.data.data?.rows_affected);
-      retMsg = msg1 + ' ' + msg2;
-      tabMsg = msg1 + '\n' + msg2;
-      if(!_.isNull(httpMessage.data.data.additional_messages)){
-        tabMsg = httpMessage.data.data.additional_messages + '\n' + tabMsg;
+      if (!batch) {
+        let msg1 = gettext('Successfully run. Total query runtime: %s.', this.queryRunTime());
+        let msg2 = gettext('%s rows affected.', httpMessage.data.data?.rows_affected);
+        retMsg = msg1 + ' ' + msg2;
+        tabMsg = msg1 + '\n' + msg2;
+        if(!_.isNull(httpMessage.data.data.additional_messages)){
+          tabMsg = httpMessage.data.data.additional_messages + '\n' + tabMsg;
+        }
+        this.eventBus.fireEvent(QUERY_TOOL_EVENTS.SET_MESSAGE, tabMsg, true);
       }
-      this.eventBus.fireEvent(QUERY_TOOL_EVENTS.SET_MESSAGE, tabMsg, true);
-      this.setClientPK(httpMessage.data.data.client_primary_key);
-      let {result} = httpMessage.data.data;
-      let data = {
-        ...this.startData,
-        ...httpMessage.data.data,
-      };
-      data.primary_keys = (_.isEmpty(data.primary_keys) && data.has_oids) ? data.oids : data.primary_keys;
-      data.can_edit = !_.isEmpty(data.primary_keys);
-      /* View Data on a view reports can_insert false: rows can be edited
-       and deleted through it, but not added. The Query Tool doesn't send
-       the flag, so it follows can_edit. */
-      data.can_insert = data.can_edit && data.can_insert !== false;
-      let procColumns = this.processColumns(data);
-      onResultsAvailable(data, procColumns, this.processRows(result, procColumns));
+      const {result} = payload;
+      // The Query Tool start response predates discovery of editable keys.
+      // Only the finished response may veto editing there. View Data knows
+      // its permissions at start.
+      const data = {...this.startData, ...payload};
+      if (this.isQueryTool) data.can_edit = payload.can_edit;
+      onResultsAvailable(...this.prepareGrid(data));
       this.setStartData(null);
-      let planJson = this.getPlanJson(result, data);
-      if(planJson) {
-        onExplain(planJson);
-      } else {
-        onExplain(null);
-        this.eventBus.fireEvent(QUERY_TOOL_EVENTS.FOCUS_PANEL, PANELS.DATA_OUTPUT);
-      }
+      if (!explainResults?.length) manualPlan = this.getPlanJson(result, data);
     } else {
-      if (httpMessage.data.data.result) {
-        tabMsg = httpMessage.data.data.result + '\n\n' + tabMsg;
+      if (!batch) {
+        if (payload.result) tabMsg = payload.result + '\n\n' + tabMsg;
+        this.eventBus.fireEvent(QUERY_TOOL_EVENTS.SET_MESSAGE, tabMsg, true);
       }
-      this.eventBus.fireEvent(QUERY_TOOL_EVENTS.SET_MESSAGE, tabMsg, true);
-      this.eventBus.fireEvent(QUERY_TOOL_EVENTS.FOCUS_PANEL, PANELS.MESSAGES);
-      /* Clear the query data if the query has no result to display.*/
+      this.setStartData(null);
       onResultsAvailable(null, [], []);
+    }
+
+    // A final command may have no columns, even when other statements
+    // returned plans. Explicit Explain results take priority over grid JSON.
+    if (explainResults?.length || manualPlan) {
+      onExplain(explainResults?.length ? explainResults : manualPlan);
+      this.eventBus.fireEvent(QUERY_TOOL_EVENTS.FOCUS_PANEL, PANELS.EXPLAIN);
+    } else if (this.hasResultsToDisplay(payload) || batch) {
+      onExplain(null);
+      this.eventBus.fireEvent(QUERY_TOOL_EVENTS.FOCUS_PANEL, PANELS.DATA_OUTPUT);
+    } else {
+      this.eventBus.fireEvent(QUERY_TOOL_EVENTS.FOCUS_PANEL, PANELS.MESSAGES);
     }
     return retMsg;
   }
@@ -873,6 +937,9 @@ function dataChangeReducer(state, action) {
       dataChange.delete_all = false;
     }
     break;
+  case 'restore':
+    dataChange = action.changes;
+    break;
   case 'reset':
     dataChange = {
       updated: {},
@@ -898,6 +965,21 @@ export function ResultSet() {
   const [loaderText, setLoaderText] = useState('');
   const [dataOutputQuery,setDataOutputQuery] = useState('');
   const [llmEnabled, setLlmEnabled] = useState(false);
+  const [manifest, setManifest] = useState(null);
+  const command = manifest?.command;
+  // The result sets that are not shown. Those with unsaved changes are kept
+  // apart, as only the others may be dropped and fetched again.
+  const windows = useRef(new Map());
+  const drafts = useRef(new Map());
+  const savedChanges = useRef(new Map());
+  // The shown rows without the unsaved changes.
+  const savedRows = useRef([]);
+  const saving = useRef(null);
+  const pendingLimit = useRef(null);
+  const queuedExecution = useRef(null);
+  const lastSaveStatus = useRef(null);
+  const pendingScroll = useRef(null);
+  const executing = useRef(false);
   const [queryData, setQueryData] = useState(null);
   const [rows, setRows] = useState([]);
   const [columns, setColumns] = useState([]);
@@ -933,6 +1015,8 @@ export function ResultSet() {
   const isResettingScroll = useRef(true);
   const pgAdmin = usePgAdmin();
 
+  rsu.current.queryToolCtx = queryToolCtx;
+  rsu.current.isQueryTool = queryToolCtx.params.is_query_tool;
   rsu.current.setEventBus(eventBus);
   rsu.current.setQtPref(queryToolCtx.preferences?.sqleditor);
   // To use setLoaderText to the ResultSetUtils.
@@ -950,17 +1034,181 @@ export function ResultSet() {
   });
 
   useEffect(()=>{
-    isDataChangedRef.current = Boolean(_.size(dataChangeStore.updated) || _.size(dataChangeStore.added) || _.size(dataChangeStore.deleted));
+    isDataChangedRef.current = isDirty(dataChangeStore);
   }, [dataChangeStore]);
+
+  const hasUnsaved = ()=>isDataChangedRef.current || drafts.current.size > 0;
 
   const fireRowsColsCellChanged = ()=>{
     eventBus.fireEvent(QUERY_TOOL_EVENTS.SELECTED_ROWS_COLS_CELL_CHANGED, selectedRows.size, selectedColumns.size, selectedRange.current, selectedCell.current?.length);
   };
 
+  // Event listeners, including keyboard shortcuts, can outlive a tab switch.
+  const showingCommand = ()=>Boolean(rsu.current.manifest?.command);
+
   const resetSelectionAndChanges = ()=>{
     dispatchDataChange({type: 'reset'});
+    isDataChangedRef.current = false;
     setSelectedRows(new Set());
     setSelectedColumns(new Set());
+  };
+
+  const forgetWindows = ()=>{
+    windows.current.clear();
+    drafts.current.clear();
+    savedChanges.current.clear();
+  };
+
+  const lockQueryData = data=>data && {...data, can_edit: false, can_insert: false, primary_keys: null};
+  const lockColumns = cols=>cols.some(col=>col.can_edit) ? cols.map(col=>({...col, can_edit: false})) : cols;
+  const lockWindow = win=>({...win, queryData: lockQueryData(win.queryData), columns: lockColumns(win.columns)});
+
+  rsu.current.onRetained = ()=>{
+    // The rows stay, but not the changes that were not saved.
+    discardAll();
+    setManifest(rsu.current.manifest);
+    setQueryData(lockQueryData);
+    setColumns(lockColumns);
+    for (const kept of [windows.current, drafts.current]) {
+      kept.forEach((win, index)=>kept.set(index, lockWindow(win)));
+    }
+    pageDataOutOfSync.current = false;
+  };
+
+  // The server no longer has this result set. The unsaved values stay, so that
+  // they can be copied.
+  const markExpired = index=>{
+    if (index === rsu.current.manifest?.active) {
+      setQueryData(lockQueryData);
+      setColumns(lockColumns);
+    } else if (drafts.current.has(index)) {
+      drafts.current.set(index, lockWindow(drafts.current.get(index)));
+    }
+  };
+
+  const currentWindow = useLatestFunc(()=>{
+    const grid = containerRef.current?.querySelector('[role="grid"]');
+    return {
+      index: rsu.current.manifest?.active, queryData, columns, rows, selectedRows, selectedColumns,
+      changes: dataChangeStore, savedRows: savedRows.current,
+      scroll: {top: grid?.scrollTop || 0, left: grid?.scrollLeft || 0},
+      clientPK: rsu.current.clientPK, clientPKLastIndex: rsu.current.clientPKLastIndex,
+    };
+  });
+
+  const keepWindow = win=>{
+    if (isDirty(win.changes)) {
+      drafts.current.set(win.index, win);
+      return;
+    }
+    const cache = windows.current;
+    cache.set(win.index, win);
+    // Keep at most two inactive windows plus the visible grid, and those with
+    // saved changes, as rows that were added cannot be fetched again.
+    const spare = [...cache.keys()].filter(index=>!savedChanges.current.has(index));
+    if (spare.length > 2) cache.delete(spare[0]);
+  };
+
+  React.useLayoutEffect(()=>{
+    const position = pendingScroll.current;
+    if (position) {
+      const grid = containerRef.current?.querySelector('[role="grid"]');
+      if (grid) {
+        grid.scrollTop = position.top;
+        grid.scrollLeft = position.left;
+      }
+      pendingScroll.current = null;
+    }
+  }, [rowsResetKey]);
+
+  const clearOutput = ()=>{
+    pageDataOutOfSync.current = false;
+    rsu.current.manifest = null;
+    forgetWindows();
+    setManifest(null);
+    setQueryData(null);
+    setColumns([]);
+    setRows([]);
+    resetSelectionAndChanges();
+  };
+
+  const displayGrid = (data, nextColumns, nextRows, saved)=>{
+    pendingScroll.current = saved?.scroll;
+    selectedCell.current = [];
+    selectedRange.current = null;
+    setAllRowsSelect('NONE');
+    resetSelectionAndChanges();
+    if (saved) {
+      setSelectedRows(saved.selectedRows);
+      setSelectedColumns(saved.selectedColumns);
+      if (isDirty(saved.changes)) {
+        dispatchDataChange({type: 'restore', changes: saved.changes});
+        isDataChangedRef.current = true;
+      }
+    }
+    savedRows.current = saved?.savedRows ?? nextRows;
+    setRowsResetKey(prev=>prev + 1);
+    setQueryData(data);
+    setColumns(nextColumns);
+    setRows(nextRows);
+    setManifest(rsu.current.manifest);
+  };
+
+  const withSavedChanges = (nextRows, index=rsu.current.manifest?.active, from=1)=>
+    savedChanges.current.get(index)?.apply(nextRows, from) ?? nextRows;
+
+  const selectResult = async index=>{
+    const utils = rsu.current;
+    if (executing.current || saving.current) return;
+    const request = ++utils.requestId;
+    const item = manifest.sets.find(entry=>entry.index === index);
+    if (item.kind === 'command' || index === manifest.active) {
+      // No request, remount or edit reset for a local command summary.
+      utils.manifest = {...manifest, command: item.kind === 'command' ? item : null};
+      setManifest(utils.manifest);
+      setLoaderText('');
+      return;
+    }
+    const saved = drafts.current.get(index) ?? windows.current.get(index);
+    // The shown result set is put aside once the other one is there.
+    const showNext = (previous, ...args)=>{
+      drafts.current.delete(index);
+      windows.current.delete(index);
+      if (previous) keepWindow({...previous, index: manifest.active});
+      utils.manifest = next;
+      if (saved) {
+        utils.clientPK = saved.clientPK;
+        utils.clientPKLastIndex = saved.clientPKLastIndex;
+      }
+      displayGrid(...args);
+    };
+    const next = {...manifest, active: index, command: null};
+    try {
+      if (saved) {
+        showNext(queryData && currentWindow(), saved.queryData, saved.columns, saved.rows, saved);
+      } else {
+        setLoaderText(gettext('Fetching rows...'));
+        const data = await utils.getResultSet(index);
+        if (request !== utils.requestId) return;
+        const previous = queryData && currentWindow();
+        const [nextData, nextColumns, nextRows] = utils.prepareGrid({...data});
+        showNext(previous, nextData, nextColumns, withSavedChanges(nextRows, index));
+      }
+    } catch (error) {
+      if (request !== utils.requestId) return;
+      utils.manifest = manifest;
+      if (error.response?.status === 410) {
+        const updated = {...manifest, sets: manifest.sets.map(item =>
+          item.index === index ? {...item, available: false} : item)};
+        utils.manifest = updated;
+        setManifest(updated);
+        pgAdmin.Browser.notifier.errorText(gettext('Result expired. Run the script again.'));
+      } else {
+        eventBus.fireEvent(QUERY_TOOL_EVENTS.HANDLE_API_ERROR, error);
+      }
+    } finally {
+      if (request === utils.requestId) setLoaderText('');
+    }
   };
 
   const executionStartCallback = async (query, {
@@ -969,16 +1217,9 @@ export function ResultSet() {
     const yesCallback = async ()=>{
       /* Reset */
       eventBus.fireEvent(QUERY_TOOL_EVENTS.HIGHLIGHT_ERROR, null);
-      resetSelectionAndChanges();
-      rsu.current.resetClientPKIndex();
       setLoaderText(gettext('Waiting for the query to complete...'));
-      setDataOutputQuery(query);
       return await rsu.current.startExecution(
-        query, explainObject, macroSQL,
-        ()=>{
-          setColumns([]);
-          setRows([]);
-        },
+        query, explainObject, macroSQL, clearOutput,
         {isQueryTool: queryToolCtx.params.is_query_tool, external: external, reconnect: reconnect, executeCursor: executeCursor, refreshData: refreshData}
       );
     };
@@ -986,23 +1227,25 @@ export function ResultSet() {
     const pollCallback = async ()=>{
       rsu.current.pollForResult(
         (procQueryData, procColumns, procRows)=>{
-          setRowsResetKey((prev)=>prev+1);
-          setQueryData(procQueryData);
-          setRows(procRows);
-          setColumns(procColumns);
+          forgetWindows();
+          setDataOutputQuery(query);
+          displayGrid(procQueryData, procColumns, procRows);
         },
         (planJson)=>{
           /* No need to open if plan is empty */
           if(!layoutDocker.isTabOpen(PANELS.EXPLAIN) && !planJson) {
             return;
           }
+          const statements = planJson?.[0]?.status ? planJson : null;
           layoutDocker.openTab({
             id: PANELS.EXPLAIN,
             title: gettext('Explain'),
             content: <Explain
-              plans={planJson}
+              key={rsu.current.executionCount}
+              explainResults={statements}
+              plans={statements ? undefined : planJson}
               llmEnabled={llmEnabled}
-              sql={dataOutputQuery}
+              sql={query}
               transId={queryToolCtx.params.trans_id}
               onInsertSQL={(sql) => {
                 eventBus.fireEvent(QUERY_TOOL_EVENTS.EDITOR_SET_SQL, sql, true);
@@ -1011,17 +1254,44 @@ export function ResultSet() {
             closable: true,
           }, PANELS.MESSAGES, 'after-tab', true);
         },
-        ()=>{
-          setColumns([]);
-          setRows([]);
-        },
+        clearOutput,
         explainObject,
         {isQueryTool: queryToolCtx.params.is_query_tool, external: external, reconnect: reconnect, executeCursor: executeCursor}
       );
     };
 
+    // Cancellation must cover the confirmation itself, including Save All.
+    const token = {};
+    queuedExecution.current = token;
+    const cancelQueued = ()=>{
+      if (queuedExecution.current !== token) return;
+      queuedExecution.current = null;
+      eventBus.fireEvent(QUERY_TOOL_EVENTS.EXECUTION_END);
+    };
     const executeAndPoll = async ()=>{
-      await yesCallback().then((res)=>{
+      if (queuedExecution.current !== token) return;
+      const generation = rsu.current.executionCount;
+      // Discard cannot cancel a save already sent to the server. Let it
+      // record its history and transaction status before replacing the grid.
+      while (saving.current || pendingLimit.current) {
+        try {
+          await (pendingLimit.current || saving.current);
+        } catch {
+          if (queuedExecution.current !== token) return;
+          // The limit handler reports the error. Never run with a stale limit.
+          if (!pendingLimit.current) return cancelQueued();
+        }
+        // A tab may close or change connections while the request is pending.
+        if (queuedExecution.current !== token) return;
+        if (generation !== rsu.current.executionCount) return cancelQueued();
+      }
+      queuedExecution.current = null;
+      if (!refreshData) pageDataOutOfSync.current = false;
+      executing.current = true;
+      const starting = yesCallback();
+      const execution = rsu.current.executionCount;
+      await starting.then((res)=>{
+        if (execution !== rsu.current.executionCount) return;
         if(res){
           pollCallback();
         } else {
@@ -1032,13 +1302,24 @@ export function ResultSet() {
       });
     };
 
-    if(isDataChangedRef.current && !refreshData) {
+    if (rsu.current.manifest?.multiple && (saving.current || hasUnsaved())) {
+      // EXECUTION_END must come after everyone has handled EXECUTION_START.
+      await Promise.resolve();
+      if (queuedExecution.current !== token) return;
+      if (saving.current || !await confirmUnsaved()) return cancelQueued();
+      await executeAndPoll();
+    } else if(isDataChangedRef.current && !refreshData) {
+      let confirmed = false;
       queryToolCtx.modal.confirm(
         gettext('Unsaved changes'),
         gettext('The data has been modified, but not saved. Are you sure you wish to discard the changes?'),
-        executeAndPoll,
-        function() {
-          eventBus.fireEvent(QUERY_TOOL_EVENTS.EXECUTION_END);
+        ()=>{
+          confirmed = true;
+          return executeAndPoll();
+        },
+        ()=>{
+          // ModalProvider closes the dialog on Yes as well as No.
+          if (!confirmed) cancelQueued();
         }
       );
     } else {
@@ -1047,6 +1328,7 @@ export function ResultSet() {
   };
 
   const triggerFilter = async (include)=>{
+    if (showingCommand()) return;
     if(_.isEmpty(selectedCell.current)) {
       return;
     }
@@ -1085,6 +1367,13 @@ export function ResultSet() {
 
   useEffect(()=>{
     eventBus.registerListener(QUERY_TOOL_EVENTS.TRIGGER_STOP_EXECUTION, async ()=>{
+      if (queuedExecution.current) {
+        // No query has been submitted. Cancelling on the server could
+        // interrupt the save we are waiting for.
+        queuedExecution.current = null;
+        eventBus.fireEvent(QUERY_TOOL_EVENTS.EXECUTION_END);
+        return;
+      }
       try {
         await rsu.current.stopExecution();
         eventBus.fireEvent(QUERY_TOOL_EVENTS.SET_CONNECTION_STATUS, CONNECTION_STATUS.TRANSACTION_STATUS_IDLE);
@@ -1095,10 +1384,12 @@ export function ResultSet() {
     });
 
     eventBus.registerListener(QUERY_TOOL_EVENTS.EXECUTION_END, ()=>{
+      executing.current = false;
       setLoaderText(null);
     });
 
     eventBus.registerListener(QUERY_TOOL_EVENTS.TRIGGER_SAVE_RESULTS, async (dataFormat=DEFAULT_RESULT_DOWNLOAD_FORMAT)=>{
+      if (showingCommand()) return eventBus.fireEvent(QUERY_TOOL_EVENTS.TRIGGER_SAVE_RESULTS_END);
       const csvExtension = queryToolCtx.preferences?.sqleditor?.csv_field_separator === ',' ? '.csv': '.txt';
       let extension = {csv: csvExtension, json: '.json', xml: '.xml'}[dataFormat] ?? csvExtension;
       let fileName = 'data-' + new Date().getTime() + extension;
@@ -1113,6 +1404,7 @@ export function ResultSet() {
     });
 
     eventBus.registerListener(QUERY_TOOL_EVENTS.TRIGGER_SAVE_BINARY_DATA, async (rowPos, colPos)=>{
+      if (showingCommand()) return eventBus.fireEvent(QUERY_TOOL_EVENTS.TRIGGER_SAVE_RESULTS_END);
       let fileName = 'data-' + new Date().getTime();
       setLoaderText(gettext('Downloading results...'));
       await rsu.current.saveBinaryResultsToFile(fileName, rowPos, colPos, (p)=>{
@@ -1122,12 +1414,26 @@ export function ResultSet() {
     });
 
     eventBus.registerListener(QUERY_TOOL_EVENTS.TRIGGER_SET_LIMIT, async (limit)=>{
+      const utils = rsu.current;
+      const viewData = !utils.queryToolCtx.params.is_query_tool;
       setLoaderText(gettext('Setting the limit on the result...'));
+      const transId = utils.transId;
+      const applyLimit = ()=>utils.transId === transId && utils.setLimit(limit);
+      const pending = pendingLimit.current?.then(applyLimit, applyLimit) ?? applyLimit();
+      pendingLimit.current = pending;
       try {
-        await rsu.current.setLimit(limit);
+        await pending;
+        if (pendingLimit.current !== pending) return;
+        pendingLimit.current = null;
         setLoaderText('');
-        eventBus.fireEvent(QUERY_TOOL_EVENTS.TRIGGER_EXECUTION);
+        // Only View Data may refresh. The editor can contain arbitrary SQL,
+        // including after promotion while the limit request was in flight.
+        if (viewData && !utils.queryToolCtx.params.is_query_tool) {
+          eventBus.fireEvent(QUERY_TOOL_EVENTS.TRIGGER_EXECUTION);
+        }
       } catch(err) {
+        if (pendingLimit.current !== pending) return;
+        pendingLimit.current = null;
         eventBus.fireEvent(QUERY_TOOL_EVENTS.HANDLE_API_ERROR, err, {
           checkTransaction: true,
         });
@@ -1136,6 +1442,7 @@ export function ResultSet() {
     });
 
     eventBus.registerListener(QUERY_TOOL_EVENTS.TRIGGER_REMOVE_FILTER, async ()=>{
+      if (showingCommand()) return;
       setLoaderText(gettext('Removing the filter...'));
       try {
         await rsu.current.removeFilter();
@@ -1153,6 +1460,7 @@ export function ResultSet() {
     eventBus.registerListener(QUERY_TOOL_EVENTS.GOTO_LAST_SCROLL, triggerResetScroll);
 
     eventBus.registerListener(QUERY_TOOL_EVENTS.ALL_PAGE_ROWS_SELECTED, (selectAll)=>{
+      if (showingCommand()) return;
       if(selectAll) {
         setAllRowsSelect('PAGE');
       } else {
@@ -1162,10 +1470,12 @@ export function ResultSet() {
     });
 
     eventBus.registerListener(QUERY_TOOL_EVENTS.ALL_ROWS_SELECTED, ()=>{
+      if (showingCommand()) return;
       setAllRowsSelect('ALL');
     });
 
     eventBus.registerListener(QUERY_TOOL_EVENTS.CLEAR_ROWS_SELECTED, ()=>{
+      if (showingCommand()) return;
       setSelectedRows(new Set());
       setAllRowsSelect('NONE');
     });
@@ -1176,7 +1486,7 @@ export function ResultSet() {
     return ()=>{
       deregExec();
     };
-  }, [dataChangeStore, dataOutputQuery]);
+  }, [dataChangeStore, dataOutputQuery, queryToolCtx.params.is_query_tool]);
 
   useEffect(()=>{
     fireRowsColsCellChanged();
@@ -1188,27 +1498,41 @@ export function ResultSet() {
   }, [allRowsSelect]);
 
   useEffect(()=>{
+    if (rsu.current.transId !== queryToolCtx.params.trans_id && rsu.current.manifest) clearOutput();
     rsu.current.transId = queryToolCtx.params.trans_id;
+    const utils = rsu.current;
+    return ()=>{
+      pendingLimit.current = null;
+      queuedExecution.current = null;
+      utils.requestId++;
+      utils.executionCount++;
+    };
   }, [queryToolCtx.params.trans_id]);
 
   useEffect(()=>{
-    eventBus.fireEvent(QUERY_TOOL_EVENTS.RESET_GRAPH_VISUALISER, columns);
-  }, [columns]);
+    eventBus.fireEvent(QUERY_TOOL_EVENTS.RESET_GRAPH_VISUALISER, command ? [] : columns, resultParams(rsu.current.manifest));
+  }, [columns, command]);
 
   const fetchWindow = async (fromRownum, toRownum, callback)=>{
+    if (showingCommand() || saving.current) return;
+    if (executing.current && rsu.current.manifest) return;
     let res = [];
     let newRows;
     let stale = false;
+    const request = ++rsu.current.requestId;
     setLoaderText(gettext('Fetching rows...'));
     try {
-      res = await rsu.current.getWindowRows(fromRownum, toRownum);
+      res = await rsu.current.getWindowRows(fromRownum, toRownum, request);
       if(!res) {
         /* A newer result owns the grid and its loader, so leave both alone */
         stale = true;
         return;
       }
       resetSelectionAndChanges();
-      newRows = rsu.current.processRows(res.data.data.result, columns);
+      selectedCell.current = [];
+      selectedRange.current = null;
+      newRows = withSavedChanges(rsu.current.processRows(res.data.data.result, columns), rsu.current.manifest?.active, fromRownum);
+      savedRows.current = newRows;
       setRows([...newRows]);
       setQueryData((prev)=>({
         ...prev,
@@ -1216,15 +1540,27 @@ export function ResultSet() {
         rows_fetched_to: res.data.data.rows_fetched_to!=0 ? res.data.data.rows_fetched_to : prev.rows_fetched_to,
       }));
     } catch (e) {
-      eventBus.fireEvent(QUERY_TOOL_EVENTS.HANDLE_API_ERROR,
-        e,
-        {
-          connectionLostCallback: ()=>{
-            eventBus.fireEvent(QUERY_TOOL_EVENTS.EXECUTION_START, rsu.current.query, {external: false, reconnect: true});
-          },
-          checkTransaction: true,
-        }
-      );
+      if (request !== rsu.current.requestId) {
+        stale = true;
+        return;
+      }
+      const utils = rsu.current;
+      if (utils.manifest && e.response?.status === 410) {
+        if (hasUnsaved()) markExpired(utils.manifest.active);
+        else clearOutput();
+        pgAdmin.Browser.notifier.errorText(gettext('Result expired. Run the script again.'));
+        return;
+      }
+      const options = {checkTransaction: true};
+      if (utils.canRefreshQuery()) {
+        const execution = utils.executionCount;
+        options.connectionLostCallback = ()=>{
+          if (execution === utils.executionCount && utils.canRefreshQuery()) {
+            eventBus.fireEvent(QUERY_TOOL_EVENTS.EXECUTION_START, utils.query, {external: false, reconnect: true});
+          }
+        };
+      }
+      eventBus.fireEvent(QUERY_TOOL_EVENTS.HANDLE_API_ERROR, e, options);
     } finally {
       if(!stale) {
         setLoaderText('');
@@ -1236,8 +1572,9 @@ export function ResultSet() {
   useEffect(()=>{
     let deregExecEnd;
     const deregFetch = eventBus.registerListener(QUERY_TOOL_EVENTS.FETCH_WINDOW, (...args)=>{
+      if (showingCommand()) return;
       const impl = ()=> {
-        if(pageDataOutOfSync.current) {
+        if (pageDataOutOfSync.current && rsu.current.canRefreshQuery()) {
           deregExecEnd = eventBus.registerListener(QUERY_TOOL_EVENTS.EXECUTION_END, (success)=>{
             if(!success) return;
             pageDataOutOfSync.current = false;
@@ -1271,12 +1608,12 @@ export function ResultSet() {
   }, [columns]);
 
   useEffect(()=>{
-    eventBus.fireEvent(QUERY_TOOL_EVENTS.TOTAL_ROWS_COUNT, queryData?.rows_affected);
-  }, [queryData?.rows_affected]);
+    eventBus.fireEvent(QUERY_TOOL_EVENTS.TOTAL_ROWS_COUNT, command ? command.rows_affected : queryData?.rows_affected);
+  }, [command, queryData?.rows_affected]);
 
   const warnSaveDataClose = ()=>{
     // No changes.
-    if(!isDataChangedRef.current || !queryToolCtx.preferences?.sqleditor.prompt_save_data_changes) {
+    if(!hasUnsaved() || !queryToolCtx.preferences?.sqleditor.prompt_save_data_changes) {
       eventBus.fireEvent(QUERY_TOOL_EVENTS.WARN_SAVE_TEXT_CLOSE);
       return;
     }
@@ -1288,15 +1625,15 @@ export function ResultSet() {
           eventBus.fireEvent(QUERY_TOOL_EVENTS.WARN_SAVE_TEXT_CLOSE);
         }}
         onSave={async ()=>{
-          await triggerSaveData();
+          // A cancelled or failed save must leave even a single grid open.
+          if (!await saveAll()) return queryToolCtx.keepTabInCloseBatch();
           eventBus.fireEvent(QUERY_TOOL_EVENTS.WARN_SAVE_TEXT_CLOSE);
         }}
       />
     ), {id: modalId, onClose: ()=>queryToolCtx.keepTabInCloseBatch()});
   };
   useEffect(()=>{
-    let isDirty = _.size(dataChangeStore.updated) || _.size(dataChangeStore.added) || _.size(dataChangeStore.deleted);
-    eventBus.fireEvent(QUERY_TOOL_EVENTS.DATAGRID_CHANGED, isDirty, dataChangeStore);
+    eventBus.fireEvent(QUERY_TOOL_EVENTS.DATAGRID_CHANGED, isDirty(dataChangeStore), dataChangeStore);
 
     eventBus.registerListener(QUERY_TOOL_EVENTS.WARN_SAVE_DATA_CLOSE, warnSaveDataClose);
     return ()=>{
@@ -1304,41 +1641,58 @@ export function ResultSet() {
     };
   }, [dataChangeStore]);
 
-  const triggerSaveData = useLatestFunc(async ()=>{
-    if(!_.size(dataChangeStore.updated) && !_.size(dataChangeStore.added) && !_.size(dataChangeStore.deleted)) {
-      return;
+  // Saves the changes of one result set, shown or not. Resolves to the rows as
+  // saved, or to null if they were not. title says which one it is, if hidden.
+  const saveWindow = async (win, title)=>{
+    const {changes, clientPK} = win;
+    const utils = rsu.current;
+    const execution = utils.executionCount;
+    const executionId = utils.manifest?.id;
+    const isCurrent = ()=>execution === utils.executionCount && executionId === utils.manifest?.id;
+    // Commands before a single grid also prevent a safe refresh.
+    const scoped = !utils.canRefreshQuery();
+    const showError = (msg)=>{
+      pgAdmin.Browser.notifier.errorText(title ? gettext('%s: %s', title, msg) : msg, 20000);
+    };
+    if (!win.queryData?.can_edit) {
+      showError(gettext('This result can no longer be saved. Copy the values that you need, then run the script again.'));
+      return null;
     }
-    rsu.current.historyQuerySource = QuerySources.SAVE_DATA;
+    utils.historyQuerySource = QuerySources.SAVE_DATA;
     setLoaderText(gettext('Saving data...'));
     try {
       /* Convert the added info to actual rows */
-      let added = {...dataChangeStore.added};
+      let added = {...changes.added};
       /* Strip read-only columns (expression/alias columns in Query Tool)
        * from the new-row payload so the backend doesn't try to INSERT
        * them into the base table. Issue #9939. */
       let nonEditableKeys = new Set(
-        columns.filter((c)=>c.can_edit === false).map((c)=>c.key)
+        win.columns.filter((c)=>c.can_edit === false).map((c)=>c.key)
       );
-      Object.keys(added).forEach((clientPK)=>{
-        let rowData = _.find(rows, (r)=>rowKeyGetter(r)==clientPK);
-        added[clientPK].data = _.omitBy(
+      Object.keys(added).forEach((rowKey)=>{
+        let rowData = _.find(win.rows, (r)=>r[clientPK]==rowKey);
+        added[rowKey].data = _.omitBy(
           rowData, (_v, k)=>nonEditableKeys.has(k)
         );
       });
-      let {data: respData} = await rsu.current.saveData({
-        updated: dataChangeStore.updated,
-        deleted: dataChangeStore.deleted,
-        delete_all: dataChangeStore.delete_all,
-        added_index: dataChangeStore.added_index,
+      const response = await utils.saveData({
+        ...(scoped ? {execution_id: executionId, result_index: win.index} : {}),
+        updated: changes.updated,
+        deleted: changes.deleted,
+        delete_all: changes.delete_all,
+        added_index: changes.added_index,
         added: added,
-        columns: columns,
+        columns: win.columns,
       });
+      // A late save must not modify the replacement result or its overlay.
+      if (!response || !isCurrent()) return null;
+      const respData = response.data;
 
       try {
         respData.data.query_results.forEach((r)=>{
           eventBus.fireEvent(QUERY_TOOL_EVENTS.PUSH_HISTORY, {
             'status': r.status,
-            'start_time': rsu.current.startTime,
+            'start_time': utils.startTime,
             'query': r.sql,
             'row_affected': r.rows_affected,
             'total_time': null,
@@ -1353,71 +1707,134 @@ export function ResultSet() {
       if(!respData.data.status) {
         pageDataOutOfSync.current = false;
         eventBus.fireEvent(QUERY_TOOL_EVENTS.SET_MESSAGE, respData.data.result);
-        pgAdmin.Browser.notifier.errorText(respData.data.result, 20000);
+        showError(respData.data.result);
         // If the transaction is not idle, notify the user that previous queries are not rolled back,
         // only the failed save queries.
         if (respData.data.transaction_status != CONNECTION_STATUS.TRANSACTION_STATUS_IDLE) {
           pgAdmin.Browser.notifier.info(gettext('Saving data changes was rolled back but the current transaction is ' +
                                 'still active; previous queries are unaffected.'));
         }
-        setLoaderText(null);
-        return;
+        return null;
       }
 
-      pageDataOutOfSync.current = true;
-      // Update the rows in a grid after addition/update.
-      // row_added holds the refetched row for an INSERT, and for an UPDATE
-      // the row as saved, with the values that generated columns and
-      // triggers set (it is null when the UPDATE could not return it).
-      if(_.size(dataChangeStore.added) || _.size(dataChangeStore.updated)) {
-        respData.data.query_results.forEach((qr)=>{
-          if(!_.isNull(qr.row_added)) {
-            let rowClientPK = Object.keys(qr.row_added)[0];
-            setRows((prevRows)=>{
-              let rowIdx = prevRows.findIndex((r)=>rowKeyGetter(r)==rowClientPK);
-              if(rowIdx < 0) {
-                return prevRows;
-              }
-              return [
-                ...prevRows.slice(0, rowIdx),
-                {
-                  ...prevRows[rowIdx],
-                  ...qr.row_added[rowClientPK],
-                },
-                ...prevRows.slice(rowIdx+1),
-              ];
-            });
-          }
-        });
+      const savedRows = applySave(win.rows, changes, respData.data.query_results, clientPK);
+      if (!scoped) {
+        pageDataOutOfSync.current = true;
+      } else {
+        // The script must not run again to show the saved values.
+        const saves = savedChanges.current;
+        if (!saves.has(win.index)) saves.set(win.index, new SavedChanges());
+        saves.get(win.index).add(changes, savedRows, Object.keys(win.queryData.primary_keys), clientPK, win.queryData.pagination?.rows_from || 1);
       }
-      let deletedKeys = Object.keys(dataChangeStore.deleted);
-      if(deletedKeys.length == rows.length) {
-        setRows([]);
-      }
-      else if(deletedKeys.length > 0) {
-        setRows((prevRows)=>{
-          return prevRows.filter((row)=>{
-            return deletedKeys.indexOf(row[rsu.current.clientPK]) == -1;
-          });
-        });
-        setColumns((prev)=>prev);
-      }
-      resetSelectionAndChanges();
       eventBus.fireEvent(QUERY_TOOL_EVENTS.SET_CONNECTION_STATUS, respData.data.transaction_status);
       eventBus.fireEvent(QUERY_TOOL_EVENTS.SET_MESSAGE, '');
-      setLoaderText(null);
+      lastSaveStatus.current = respData.data.transaction_status;
+      return savedRows;
+    } catch (error) {
+      if (!isCurrent()) return null;
+      pageDataOutOfSync.current = false;
+      if (scoped && error.response?.status === 410) {
+        markExpired(win.index);
+        showError(gettext('Result expired, so its changes cannot be saved. Copy the values that you need, then run the script again.'));
+      } else {
+        eventBus.fireEvent(QUERY_TOOL_EVENTS.HANDLE_API_ERROR, error, {
+          checkTransaction: true,
+        });
+      }
+      return null;
+    } finally {
+      if (isCurrent()) setLoaderText(null);
+    }
+  };
+
+  // Saves the given result sets in turn. Stops at the first that fails, and
+  // resolves to whether all were saved.
+  const saveWindows = async (windowList)=>{
+    if (saving.current) return false;
+    let releaseSave;
+    saving.current = new Promise(resolve=>{ releaseSave = resolve; });
+    const utils = rsu.current;
+    // A pending tab or page fetch must not replace the grid being saved.
+    if (windowList.length) utils.requestId++;
+    const execution = utils.executionCount;
+    try {
+      for (const win of windowList) {
+        const isShown = win.index === utils.manifest?.active;
+        const position = utils.manifest?.sets.findIndex(item=>item.index === win.index);
+        const saved = await saveWindow(win, isShown ? null : gettext('Result %s', position + 1));
+        if (!saved) return false;
+        // Another query ran in the meantime, so the rows are no longer shown.
+        if (execution !== utils.executionCount) return false;
+        if (isShown) {
+          savedRows.current = saved;
+          setRows(saved);
+          resetSelectionAndChanges();
+        } else {
+          drafts.current.delete(win.index);
+          keepWindow({...win, rows: saved, savedRows: saved, changes: {}, selectedRows: new Set()});
+        }
+      }
+    } finally {
+      saving.current = null;
+      releaseSave();
+    }
+    if (windowList.length) {
       pgAdmin.Browser.notifier.success(gettext('Data saved successfully.'));
-      if(respData.data.transaction_status > CONNECTION_STATUS.TRANSACTION_STATUS_IDLE) {
+      if(lastSaveStatus.current > CONNECTION_STATUS.TRANSACTION_STATUS_IDLE) {
         pgAdmin.Browser.notifier.info(gettext('Auto-commit is off. You still need to commit changes to the database.'));
       }
-    } catch (error) {
-      pageDataOutOfSync.current = false;
-      eventBus.fireEvent(QUERY_TOOL_EVENTS.HANDLE_API_ERROR, error, {
-        checkTransaction: true,
-      });
-      setLoaderText(null);
     }
+    return true;
+  };
+
+  const triggerSaveData = useLatestFunc(async ()=>{
+    if (showingCommand() || !queryData?.can_edit || !isDirty(dataChangeStore)) return;
+    await saveWindows([currentWindow()]);
   });
+
+  const saveAll = useLatestFunc(()=>{
+    const unsaved = [...drafts.current.values()];
+    if (isDirty(dataChangeStore)) unsaved.push(currentWindow());
+    return saveWindows(_.sortBy(unsaved, 'index'));
+  });
+
+  const discardAll = useLatestFunc(()=>{
+    if (isDirty(dataChangeStore)) {
+      setRows(savedRows.current);
+      resetSelectionAndChanges();
+    }
+    const unsaved = [...drafts.current.values()];
+    drafts.current.clear();
+    unsaved.forEach(win=>keepWindow({...win, rows: win.savedRows, changes: {}, selectedRows: new Set()}));
+  });
+
+  // Asks what to do with the unsaved changes of all the result sets of a
+  // script. Resolves to whether to go on.
+  const confirmUnsaved = useLatestFunc(async ()=>{
+    if (!rsu.current.manifest?.multiple || !hasUnsaved()) return true;
+    return new Promise((resolve)=>{
+      queryToolCtx.modal.showModal(gettext('Save data changes?'), (closeModal)=>(
+        <ConfirmSaveContent
+          closeModal={closeModal}
+          text={gettext('The data of one or more results has changed. Do you want to save changes?')}
+          onDontSave={()=>{
+            discardAll();
+            resolve(true);
+          }}
+          onSave={async ()=>resolve(await saveAll())}
+        />
+      ), {onClose: ()=>resolve(false)});
+    });
+  });
+
+  useEffect(()=>{
+    const confirmRef = queryToolCtx.confirmUnsavedRef;
+    if (!confirmRef) return;
+    confirmRef.current = confirmUnsaved;
+    return ()=>{
+      confirmRef.current = null;
+    };
+  }, []);
 
   useEffect(()=>{
     eventBus.registerListener(QUERY_TOOL_EVENTS.TRIGGER_SAVE_DATA, triggerSaveData);
@@ -1433,6 +1850,7 @@ export function ResultSet() {
   };
 
   const copyDataFunc = (withHeaders=false, format='text')=>{
+    if (showingCommand()) return;
     const queryToolPref = queryToolCtx.preferences.sqleditor;
     let copyData = new CopyData({
       quoting: queryToolPref.results_grid_quoting,
@@ -1486,7 +1904,8 @@ export function ResultSet() {
   };
 
   const triggerDeleteRows = ()=>{
-    if(!queryData.can_edit) {
+    if (showingCommand()) return;
+    if(!queryData?.can_edit || saving.current) {
       return;
     }
     let add = {};
@@ -1551,7 +1970,8 @@ export function ResultSet() {
 
   useEffect(()=>{
     const triggerAddRows = (_rows, options)=>{
-      if(!queryData?.can_insert) {
+      if (showingCommand()) return;
+      if(!queryData?.can_insert || saving.current) {
         return;
       }
       let insPosn = 0;
@@ -1608,6 +2028,7 @@ export function ResultSet() {
   // auto-update effect can re-apply the same selection on subsequent query re-runs.
   useEffect(()=>{
     const renderGeometries = (column)=>{
+      if (showingCommand()) return;
       const defaultSel = { geometryColumnKey: column?.key, rowIndices: [], columnIndices: new Set(), rangeStartIdx: null, rangeEndIdx: null, cellIdx: null };
       let selRowsData = rows;
 
@@ -1692,6 +2113,7 @@ export function ResultSet() {
   }, [rows, columns, layoutDocker]);
 
   const triggerResetScroll = () => {
+    if (showingCommand()) return;
     // Reset the scroll position to previously saved location.
     if (lastScrollRef.current) {
       isResettingScroll.current = false;
@@ -1707,6 +2129,8 @@ export function ResultSet() {
 
 
   const onRowsChange = (newRows, otherInfo)=>{
+    if (showingCommand()) return;
+    if (!queryData?.can_edit || saving.current) return;
     let row = newRows[otherInfo.indexes[0]];
     let clientPK = rowKeyGetter(row);
 
@@ -1749,10 +2173,11 @@ export function ResultSet() {
 
   useEffect(()=>{
     const showGraphVisualiser = async ()=>{
+      if (showingCommand()) return;
       layoutDocker.openTab({
         id: PANELS.GRAPH_VISUALISER,
         title: gettext('Graph Visualiser'),
-        content: <GraphVisualiser initColumns={columns}  />,
+        content: <GraphVisualiser initColumns={columns} initParams={resultParams(rsu.current.manifest)} />,
         closable: true,
       }, PANELS.MESSAGES, 'after-tab', true);
     };
@@ -1764,13 +2189,17 @@ export function ResultSet() {
   }, [columns]);
 
   const rowKeyGetter = React.useCallback((row)=>row[rsu.current.clientPK]);
+  const unsavedResults = [...drafts.current.keys()];
+  if (isDirty(dataChangeStore)) unsavedResults.push(manifest?.active);
   return (
     <StyledBox ref={containerRef} tabIndex="0">
       <Loader message={loaderText} />
-      {!queryData && !loaderText &&
+      <ResultSetTabs manifest={manifest} onSelect={selectResult} readOnly={!queryData?.can_edit}
+        rowsTruncated={queryData?.rows_truncated} unsaved={unsavedResults} />
+      {!command && !queryData && !loaderText &&
         <EmptyPanelMessage text={gettext('No data output. Execute a query to get output.')}/>
       }
-      {queryData && <>
+      {queryData && <Box sx={{display: command ? 'none' : 'contents'}}>
         <ResultSetToolbar containerRef={containerRef} query={dataOutputQuery}
           canEdit={queryData.can_edit} canInsert={queryData.can_insert} totalRowCount={queryData?.rows_affected}
           pagination={queryData?.pagination ?? {}} allRowsSelect={allRowsSelect}
@@ -1805,7 +2234,7 @@ export function ResultSet() {
             fontScale={queryToolCtx.preferences?.sqleditor?.results_grid_font_size}
           />
         </Box>
-      </>}
+      </Box>}
     </StyledBox>
   );
 }

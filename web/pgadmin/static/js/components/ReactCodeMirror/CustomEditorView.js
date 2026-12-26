@@ -467,8 +467,14 @@ export default class CustomEditorView extends EditorView {
   }
 
   setErrorMark(fromCursor, toCursor) {
-    const from = this.state.doc.line(fromCursor.line).from + fromCursor.pos;
-    const to = this.state.doc.line(toCursor.line).from + toCursor.pos;
+    const doc = this.state.doc;
+    const valid = cursor=>Number.isInteger(cursor?.line) && cursor.line >= 1 &&
+      cursor.line <= doc.lines && Number.isInteger(cursor.pos);
+    if (!valid(fromCursor) || !valid(toCursor)) return;
+    const offset = cursor=>Math.min(doc.length, Math.max(0, doc.line(cursor.line).from + cursor.pos));
+    const from = offset(fromCursor);
+    const to = offset(toCursor);
+    if (from >= to) return;
     this.dispatch({ effects: errorMarkerEffect.of({ from, to }) });
   }
 

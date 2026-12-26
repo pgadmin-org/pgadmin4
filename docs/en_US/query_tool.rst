@@ -315,6 +315,73 @@ All rowsets from previous queries or commands that are displayed in the *Data
 Output* panel will be discarded when you invoke another query; open another
 Query Tool tab to keep your previous results available.
 
+Multiple Result Sets
+====================
+
+When *Show all result sets?* is enabled in *Preferences > Query Tool > Results
+grid* (disabled by default; not used with a server-side cursor), executing a
+multi-statement script displays every statement's output in nested tabs inside
+the *Data Output* panel:
+
+.. image:: images/query_tool_multi_result_sets.png
+    :alt: Query tool multiple result sets
+    :align: center
+
+* **Row-returning statements** appear as numbered tabs labeled with the
+  statement index, SQL command, and row count (for example,
+  ``1 · SELECT (N rows)``). Zero-row ``SELECT`` statements still open a tab
+  showing their column headers (schema).
+* **Non-row-returning statements** (such as ``UPDATE``, ``INSERT``, ``DELETE``,
+  or DDL commands) appear as clickable command tabs (for example,
+  ``4 · UPDATE 1``) that display a command summary with the server status
+  message and affected row count.
+* **Per-tab pagination and export:** Each row-returning result tab supports
+  independent pagination and export (*Save results to file* as CSV/TXT, JSON,
+  or XML, as well as binary cell downloads) directly from the retained result
+  set without replaying mixed SQL scripts.
+* **Transaction boundary retention:** Retained result sets remain viewable and
+  exportable after ``COMMIT`` or ``ROLLBACK`` (whether executed in the script
+  or via the toolbar).
+* **Memory limit:** Use *Maximum result sets* in *Preferences > Query Tool >
+  Results grid* (default ``0`` for no limit, up to ``1000``) to cap how many
+  row-returning result sets are kept in server memory. When the limit is
+  exceeded, the newest N result sets are kept and older result sets are marked
+  unavailable.
+
+Editable Multiple Result Sets
+=============================
+
+By default, when a script returns multiple result sets, all result tabs are
+read-only. To enable inline editing across multiple result sets, set *Allow
+editing in multiple result sets?* to *True* in *Preferences > Query Tool >
+Results grid* (effective only when *Show all result sets?* is also *True*):
+
+* Each :ref:`updatable <updatable-result-set>` result set (a single-table
+  ``SELECT`` that includes all primary key columns or OIDs) can be edited
+  independently in its own tab.
+* Tabs with staged edits display a per-tab dirty indicator, and *Save Data
+  Changes* saves only the changes belonging to the currently active result set
+  tab.
+* Unsaved changes are tracked per tab, and pgAdmin warns before discarding
+  unsaved edits across any modified tab when closing the Query Tool or running
+  a new query.
+* Result sets truncated by a row limit, non-updatable queries, and snapshots
+  retained after a transaction boundary (``COMMIT`` or ``ROLLBACK``) remain
+  read-only.
+
+Row Limit
+=========
+
+The *Limit Selector* dropdown in the Query Tool toolbar (*No limit*, *100*,
+*500*, or *1000*) controls the maximum number of rows retained per result set:
+
+* Changing the *Limit Selector* value does not automatically execute the query;
+  the chosen limit applies on the next execution.
+* When a result set exceeds the selected limit, it is truncated at that limit,
+  labeled with ``N+ rows`` (for example, ``100+ rows``), and marked read-only.
+* Exporting a truncated result set via *Save results to file* exports only the
+  retained rows.
+
 Explain Panel
 *************
 
@@ -330,7 +397,32 @@ the drop down on the right side of *Explain Analyze* button in the toolbar.
 
 Please note that pgAdmin generates the *Explain [Analyze]* plan in JSON format.
 
-**Note**: If multiple queries are present and none is selected, *Explain [Analyze]* runs the query located at the cursor position.
+**Note**: When *Show all result sets?* is *False* (the default), if multiple
+queries are present and none is selected, *Explain [Analyze]* runs the query
+located at the cursor position.
+
+When *Show all result sets?* is enabled in *Preferences > Query Tool > Results
+grid*, *Explain* and *Explain Analyze* support multi-statement scripts:
+
+* All explainable statements in the SQL editor (or in the currently selected
+  text) are explained, and a statement selector tab bar appears at the top of
+  the *Explain* panel so you can switch between each statement's *Graphical*,
+  *Table*, *Statistics*, and *AI Insights* views.
+* Plain *Explain* skips non-explainable DDL and utility statements (such as
+  ``CREATE``, ``SET``, or transaction control commands) and plans DML
+  statements (``INSERT``, ``UPDATE``, ``DELETE``) safely inside a rolled-back
+  read-only transaction without side effects.
+
+.. warning::
+
+   *Explain Analyze* executes **all statements** in the selection or, if no
+   text is selected, in the entire editor. This includes DDL, DML and
+   transaction commands, even when they produce no plan. Changes can be
+   committed. Select only the statements you intend to run.
+
+.. image:: images/query_tool_multi_explain.png
+    :alt: Query tool explain plans for multiple statements
+    :align: center
 
 On successful generation of *Explain* plan, it will create three tabs/panels
 under the Explain panel.
@@ -441,7 +533,9 @@ query:
 If the server returns an error, the error message will be displayed on the
 *Messages* tab, and the syntax that caused the error will be underlined in the
 SQL editor.  If a query succeeds, the *Messages* tab displays how long the
-query took to complete and how many rows were retrieved:
+query took to complete and how many rows were retrieved. When *Show all result
+sets?* is enabled for a multi-statement script, the *Messages* tab displays a
+per-statement execution summary:
 
 .. image:: images/query_output_messages.png
     :alt: Query tool output information
@@ -681,3 +775,6 @@ If enabled pgAdmin will automatically ensure queries run within a transaction.
 3. Pagination Limitation: In the Result Grid, the First and Last page buttons will be disabled,
 as server-side cursors do not return a total row count. Consequently, the total number of rows
 will not be displayed after execution.
+
+4. Multi-Result Sets Limitation: Server-side cursors are not used with *Show all result sets?*;
+when a server-side cursor is enabled, only the final result set is displayed.

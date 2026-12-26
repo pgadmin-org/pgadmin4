@@ -20,7 +20,6 @@ import secrets
 import datetime
 import asyncio
 import json
-import re
 from collections import deque
 from math import isfinite, isnan
 from weakref import ref
@@ -31,6 +30,7 @@ from flask_babel import gettext
 from flask_security import current_user
 from pgadmin.utils.crypto import decrypt, DECRYPT_ERRORS
 from psycopg._encodings import py_codecs as encodings
+from psycopg.pq import ExecStatus, TransactionStatus
 
 import config
 from pgadmin.model import User
@@ -38,7 +38,8 @@ from pgadmin.utils.exception import ConnectionLost, CryptKeyMissing
 from pgadmin.utils import get_complete_file_path
 from pgadmin.utils.ajax import internal_server_error
 from ..abstract import BaseConnection
-from .cursor import DictCursor, AsyncDictCursor, AsyncDictServerCursor
+from .cursor import DictCursor, AsyncDictCursor, AsyncDictServerCursor, \
+    RetainedResultCursor
 from .typecast import register_binary_data_typecasters,\
     register_global_typecasters, register_string_typecasters,\
     register_binary_typecasters, register_array_to_string_typecasters,\
@@ -296,6 +297,289 @@ def _is_transaction_control(query):
         match.group().lower() in TRANSACTION_CONTROL_KEYWORDS
 
 
+class _Execution:
+    """
+    The results of a script run by the Query Tool, kept so that all of them
+    can be shown.
+
+    * execution_id - identifies the script. A request for a result gives it,
+      so that it never reads the result of a later script instead.
+    * summary - describes every result, see AsyncDictCursor.split_results().
+    * results - the results with rows that were kept, by their index.
+    * explain_results - the plans of the script's statements, if they were
+      asked for and run by execute_explain().
+    * explain_error - which of those statements failed.
+    * editable_results - what is needed to save changes to a result, by its
+      index, for those that can be edited.
+    * saved_keys - the keys that saving changes gave to or took from the rows
+      of a result, by its index. See EditableResultSet.
+    * is_cancelled - True once cancelling the script was asked for.
+    * is_current - False once a COMMIT or ROLLBACK from the toolbar has run,
+      as poll() then reports on that rather than on the script.
+    """
+
+    def __init__(self, execution_id):
+        self.execution_id = execution_id
+        self.summary = []
+        self.results = {}
+        self.bytea_as_hex = False
+        self.explain_results = None
+        self.explain_error = None
+        self.editable_results = {}
+        self.saved_keys = {}
+        self.is_cancelled = False
+        self.is_current = True
+
+
+# The statements that start or end a transaction.
+_TRANSACTION_COMMANDS = ('BEGIN', 'START', 'COMMIT', 'END', 'ROLLBACK',
+                         'ABORT')
+# What the server returns for those that end one, or go back to a savepoint.
+_TRANSACTION_END_TAGS = ('COMMIT', 'ROLLBACK', 'PREPARE TRANSACTION')
+# Those that end one and can start the next with AND CHAIN, with the name that
+# the server's error has for them.
+_CHAIN_COMMANDS = {'COMMIT': 'COMMIT', 'END': 'COMMIT',
+                   'ROLLBACK': 'ROLLBACK', 'ABORT': 'ROLLBACK'}
+_PARAMETER = re.compile(r'\$\d')
+
+
+class _ExplainRun:
+    """
+    Runs the statements of a script to get their plans, see
+    Connection.execute_explain().
+
+    * results - describes each statement that is done.
+    * cursor - the one of the last statement that was run.
+    """
+
+    def __init__(self, connection, execution, statements, options):
+        self.connection = connection
+        self.conn = connection.conn
+        self.execution = execution
+        self.statements = statements
+        self.options = options
+        self.results = []
+        self.cursor = None
+        self._current = None
+        self._event_loop = None
+        # Whether the transaction that is open was started here.
+        self._own_transaction = False
+
+    def execute(self):
+        """
+        Returns:
+            The cursor of the last statement that has a plan, if any, or else
+            of the last one that was run.
+        """
+        # On Windows each event loop takes a TCP port that stays in use for
+        # minutes, so with one for each statement a long script would use up
+        # all of them, and wait forever.
+        self._event_loop = asyncio.new_event_loop()
+        try:
+            if self.options.get('analyze'):
+                cur = self._analyze()
+            else:
+                cur = self._explain()
+        finally:
+            if self.cursor is not None:
+                self.cursor.event_loop = None
+            self._event_loop.close()
+        if cur is None:
+            # poll() needs one, even if nothing was run.
+            return self.conn.cursor()
+        cur.event_loop = None
+        return cur
+
+    def _get_cursor(self):
+        cur = self.conn.cursor()
+        cur.event_loop = self._event_loop
+        return cur
+
+    def get_position(self):
+        """Return where the statement that failed is in the script."""
+        if self._current is None:
+            return {}
+        index, statement = self._current
+        return {
+            'statement_index': index,
+            'statement_start': statement['start'],
+            'statement_start_line': statement['start_line'],
+            'statement_start_col': statement['start_col'],
+            'explain_prefix_length': statement['prefix_length']
+        }
+
+    def _explain(self):
+        """
+        Get the plans in a read-only transaction that is undone. The server
+        may call functions to make a plan, and they could change data if they
+        are wrongly marked as immutable. Undoing that is not enough, as it
+        does not reset a sequence.
+        """
+        in_transaction = self._status() != TransactionStatus.IDLE
+        if in_transaction:
+            self._send('SAVEPOINT pgadmin_explain')
+            undo = ('ROLLBACK TO SAVEPOINT pgadmin_explain',
+                    'RELEASE SAVEPOINT pgadmin_explain')
+        else:
+            self._send('BEGIN')
+            undo = ('ROLLBACK',)
+
+        cur = None
+        try:
+            # Unlike READ WRITE, this is allowed after other queries, and going
+            # back to the savepoint undoes it.
+            self._send('SET TRANSACTION READ ONLY')
+            for index, statement in enumerate(self.statements):
+                if statement['explainable']:
+                    cur = self._run(index, statement)
+                else:
+                    self._add(index, statement, 'skipped', message=gettext(
+                        'Skipped, as EXPLAIN gives no plan for this '
+                        'statement. It was not run.'))
+        except psycopg.Error:
+            self._undo(undo)
+            raise
+        for query in undo:
+            self._send(query)
+        return cur
+
+    def _analyze(self):
+        """
+        Run the statements. A script run as a whole is one transaction if it
+        doesn't start any itself, so one is started here for the same effect.
+        """
+        cur = plan_cur = None
+        try:
+            for index, statement in enumerate(self.statements):
+                command = statement['words'][0] if statement['words'] else ''
+                if len(self.statements) > 1 and \
+                        self._status() == TransactionStatus.IDLE and \
+                        command not in _TRANSACTION_COMMANDS:
+                    self._send('BEGIN')
+                    self._own_transaction = True
+                cur = self._run(index, statement)
+                if self.results[-1]['plan'] is not None:
+                    plan_cur = cur
+                if command in ('BEGIN', 'START'):
+                    # It is up to the script, or the user, to end it.
+                    self._own_transaction = False
+            self._current = None
+            if self._own_transaction and \
+                    self._status() != TransactionStatus.IDLE:
+                self._check_cancelled()
+                self._send('COMMIT')
+        except psycopg.Error:
+            if self._own_transaction:
+                self._undo(('ROLLBACK',))
+            raise
+        return plan_cur or cur
+
+    def _run(self, index, statement):
+        self._current = (index, statement)
+        self._check_cancelled()
+        self._check_chain(statement['words'])
+        cur = self.cursor = self._get_cursor()
+        query = statement['query'].encode(self.connection.python_encoding)
+        current_app.logger.log(
+            25, 'Execute (explain) on #{0} - {1}:\n{2}'.format(
+                self.connection.manager.sid, self.connection.conn_id,
+                statement['query']))
+        if self.options.get('generic_plan') and \
+                _PARAMETER.search(statement['sql']):
+            # Its parameters have no values, which only works this way.
+            cur.execute(query)
+        else:
+            # Should a script not be split as the server would, it must not
+            # run what comes after the EXPLAIN.
+            cur.execute_single(query)
+
+        plan = self._get_plan(cur)
+        result = cur.pgresult
+        has_rows = result is not None and \
+            result.status == ExecStatus.TUPLES_OK
+        # The script may have an EXPLAIN of its own.
+        has_plan = statement['explainable'] or plan is not None
+        self._add(
+            index, statement, 'ok' if has_plan else 'not_explainable',
+            command_tag=cur.statusmessage,
+            rows_affected=None if has_rows or result is None
+            else result.command_tuples,
+            plan=plan,
+            message=None if has_plan else gettext(
+                'EXPLAIN gives no plan for this statement. It was run.'))
+        self._current = None
+        return cur
+
+    def _add(self, index, statement, status, command_tag=None,
+             rows_affected=None, plan=None, message=None):
+        self.results.append({
+            'statement_index': index,
+            'sql': statement['sql'],
+            'statement_start': statement['start'],
+            'statement_start_line': statement['start_line'],
+            'statement_start_col': statement['start_col'],
+            'status': status,
+            'command_tag': command_tag,
+            'rows_affected': rows_affected,
+            'plan': plan,
+            'message': message
+        })
+
+    @staticmethod
+    def _get_plan(cur):
+        """Return the plan if the result is one in JSON format."""
+        columns = cur.description
+        if not columns or len(columns) != 1 or \
+                columns[0].name != 'QUERY PLAN' or cur.rowcount != 1:
+            return None
+        plan = cur.fetchall(_tupples=True)[0][0]
+        # Leave the row for poll() to read.
+        cur.scroll(0)
+        try:
+            return json.loads(plan) if isinstance(plan, str) else plan
+        except ValueError:
+            return None
+
+    def _check_cancelled(self):
+        if self.execution.is_cancelled:
+            raise psycopg.errors.QueryCanceled(
+                gettext('The script was cancelled.'))
+
+    def _check_chain(self, words):
+        """
+        Refuse to chain the transaction started here, as the server does when
+        the script is run. What follows would be committed otherwise.
+        """
+        if self._own_transaction and words[-2:] == ['AND', 'CHAIN'] and \
+                words[0] in _CHAIN_COMMANDS:
+            raise psycopg.errors.NoActiveSqlTransaction(gettext(
+                '%(command)s AND CHAIN can only be used in transaction '
+                'blocks', command=_CHAIN_COMMANDS[words[0]]))
+
+    def _status(self):
+        return self.conn.info.transaction_status
+
+    def _send(self, query):
+        self._get_cursor().execute_single(query)
+
+    def _undo(self, queries):
+        """
+        End what was started after an error, which is the one to report.
+        """
+        for query in queries:
+            # A request to cancel the script may arrive only now.
+            for _ in range(2):
+                if self._status() not in (TransactionStatus.INTRANS,
+                                          TransactionStatus.INERROR):
+                    return
+                try:
+                    self._send(query)
+                    break
+                except psycopg.Error as e:
+                    current_app.logger.warning(
+                        'Failed to undo the script: {0}'.format(e))
+
+
 class Connection(BaseConnection):
     """
     class Connection(object)
@@ -390,6 +674,8 @@ class Connection(BaseConnection):
       - This function will return the encrypted password for database server
       - greater than or equal to 10.
     """
+    # The script whose results are kept, if any (see _Execution).
+    __execution = None
     UNAUTHORIZED_REQUEST = gettext("Unauthorized request.")
     CURSOR_NOT_FOUND = \
         gettext("Cursor could not be found for the async connection.")
@@ -1321,17 +1607,19 @@ WHERE db.datname = current_database()""")
                 'Failed to close the connection after a transport '
                 'error: {0}'.format(str(e)))
 
-    def execute_on_server_as_csv(self, records=2000):
+    def execute_on_server_as_csv(self, records=2000, result_cursor=None):
         """
         To fetch query result and generate CSV output
 
         Args:
             params: Additional parameters
             records: Number of initial records
+            result_cursor: the result to read, from get_result_cursor(),
+            rather than that of the last query
         Returns:
             Generator response
         """
-        cur = self.__async_cursor
+        cur = result_cursor or self.__async_cursor
         if not cur:
             return False, self.CURSOR_NOT_FOUND
 
@@ -1593,8 +1881,210 @@ WHERE db.datname = current_database()""")
             except Exception as e:
                 print("EXception==", str(e))
 
+    def begin_execution(self, execution_id=None):
+        """
+        Free the results kept from the last script, and expect those of the
+        script identified by execution_id, if any.
+        """
+        self.__execution = _Execution(execution_id) if execution_id else None
+
+    def end_current_execution(self):
+        """
+        Keep the results of the last script although poll() is about to
+        report on another statement, i.e. a COMMIT or ROLLBACK.
+        """
+        if self.__execution is not None:
+            self.__execution.is_current = False
+
+    @property
+    def execution_id(self):
+        """The id of the last script run by the Query Tool, or None."""
+        execution = self.__execution
+        return execution.execution_id if execution else None
+
+    def get_result_sets(self):
+        """
+        Describe the results of the last script.
+
+        Returns:
+            A dict with the execution_id, the result_sets, whether any of
+            them was dropped to stay within the limit, and the index of the
+            one poll() reports on (None if it isn't one of them).
+        """
+        execution = self.__execution
+        summary = execution.summary if execution else []
+        return {
+            'execution_id': execution.execution_id if execution else None,
+            'result_sets': summary,
+            'result_sets_truncated': any(
+                res['kind'] == 'rows' and not res['available']
+                for res in summary),
+            'active_result_index':
+                len(summary) - 1 if summary and execution.is_current else None
+        }
+
+    def get_explain_results(self):
+        """
+        Return a list describing each statement run by execute_explain(), or
+        None if the last script wasn't run by it.
+        """
+        execution = self.__execution
+        return execution.explain_results \
+            if execution and execution.is_current else None
+
+    def get_explain_error(self):
+        """
+        Return a dict that tells which statement run by execute_explain()
+        failed, if any.
+        """
+        execution = self.__execution
+        return execution.explain_error or {} \
+            if execution and execution.is_current else {}
+
+    @property
+    def standard_conforming_strings(self):
+        """Whether a backslash has no special meaning in a string."""
+        return not self.conn or self.conn.info.parameter_status(
+            'standard_conforming_strings') != 'off'
+
+    @property
+    def rows_truncated(self):
+        """
+        Whether the last async query returned more rows than were kept, as
+        its row_limit was reached.
+        """
+        cur = self.__async_cursor
+        return cur is not None and cur.rows_truncated
+
+    def is_result_editable(self):
+        """
+        Return False if the last script returned results that must not be
+        edited. Only a single result with rows that came last can be, as it
+        is the one the details needed to save changes are found for, and only
+        if it has all of its rows.
+        """
+        # Rows that were left out would be missed, e.g. when deleting all.
+        if self.rows_truncated:
+            return False
+        execution = self.__execution
+        if execution is None:
+            return True
+        if execution.explain_results is not None:
+            return False
+        if not execution.summary:
+            return True
+        return execution.summary[-1]['kind'] == 'rows' and \
+            not self.has_several_result_sets
+
+    @property
+    def has_several_result_sets(self):
+        """Whether the last script returned more than one result set."""
+        execution = self.__execution
+        return execution is not None and sum(
+            res['kind'] == 'rows' for res in execution.summary) > 1
+
+    def __get_kept_result(self, execution_id, index):
+        """Return the result of the last script, or None if not kept."""
+        execution = self.__execution
+        if execution is None or execution.execution_id != execution_id:
+            return None
+        return execution.results.get(index)
+
+    def is_only_result_set(self, execution_id, index):
+        """
+        Return whether a result of the last script is the only one, and came
+        last, so that is_result_editable() is about it.
+        """
+        return self.is_result_editable() and \
+            self.__get_kept_result(execution_id, index) is not None and \
+            index == len(self.__execution.summary) - 1
+
+    def can_edit_result_set(self, execution_id, index, several=False):
+        """
+        Return whether changes to a result of the last script may be saved,
+        if it is of a table that can be updated.
+
+        Args:
+            execution_id: id of the script
+            index: index of the result
+            several: whether that is allowed if there are several results
+        """
+        execution = self.__execution
+        result = self.__get_kept_result(execution_id, index)
+        # The rows may not be those of the table after a ROLLBACK, whether it
+        # is from the toolbar or in the script. Nor may some be left out, as
+        # they would be missed when deleting all.
+        if result is None or not execution.is_current or \
+                execution.summary[index]['rows_truncated'] or \
+                any(res['command_tag'] in _TRANSACTION_END_TAGS
+                    for res in execution.summary[index + 1:]):
+            return False
+        return several or self.is_only_result_set(execution_id, index)
+
+    def set_editable_result(self, execution_id, index, editable):
+        """
+        Keep what is needed to save changes to a result of the last script,
+        or None if it can't be edited.
+        """
+        execution = self.__execution
+        # Another script may have been started since.
+        if execution is not None and execution.execution_id == execution_id:
+            execution.editable_results[index] = editable
+
+    def get_editable_result(self, execution_id, index):
+        """Return what set_editable_result() was given, or None."""
+        execution = self.__execution
+        if execution is None or execution.execution_id != execution_id:
+            return None
+        return execution.editable_results.get(index)
+
+    def get_saved_keys(self, execution_id, index):
+        """
+        Return the dict in which the keys changed by saving a result of the
+        last script are kept. It stays the same one for as long as the result
+        is kept, even if the result is loaded again.
+        """
+        execution = self.__execution
+        if execution is None or execution.execution_id != execution_id:
+            return {}
+        return execution.saved_keys.setdefault(index, {})
+
+    def get_result_cursor(self, execution_id, index):
+        """
+        Return a new cursor on a result of the last script.
+
+        Args:
+            execution_id: id of the script
+            index: index of the result
+
+        Returns:
+            None if the result is no longer kept, or never had rows.
+        """
+        execution = self.__execution
+        if execution is None or execution.execution_id != execution_id or \
+                index not in execution.results or not self.connected():
+            return None
+
+        cur = RetainedResultCursor(self.conn, execution.results[index])
+        if self.use_binary_placeholder:
+            register_binary_typecasters(cur, execution.bytea_as_hex)
+        return cur
+
+    @staticmethod
+    def get_result_column_info(cur):
+        """
+        Return the columns of a cursor, as get_column_info() does for the
+        last query.
+        """
+        columns = [desc.to_dict() for desc in cur.ordered_description()]
+        for pos, col in enumerate(columns):
+            col['pos'] = pos
+        return columns
+
     def execute_async(self, query, params=None, formatted_exception_msg=True,
-                      server_cursor=False, bytea_as_hex=False):
+                      server_cursor=False, bytea_as_hex=False,
+                      execution_id=None, max_result_sets=None,
+                      row_limit=None):
         """
         This function executes the given query asynchronously and returns
         result.
@@ -1607,6 +2097,11 @@ WHERE db.datname = current_database()""")
             server_cursor: if True then use a server side cursor
             bytea_as_hex: if True, and the connection uses the binary
             placeholder, return bytea values as hex text instead
+            execution_id: the id given to begin_execution() for this query
+            max_result_sets: if not None, keep the results of a query with
+            several statements: up to this many of them, or all if it is 0
+            row_limit: if set, keep only this many rows of each result. Not
+            used with a server cursor
         """
         self.__async_cursor = None
         self.__async_query_error = None
@@ -1652,31 +2147,94 @@ WHERE db.datname = current_database()""")
             self.__notices = []
             self.__notifies = []
             self.execution_aborted = False
-            cur.execute(query, params)
+            if row_limit and not server_cursor:
+                cur.execute_limited(query, params, row_limit)
+            else:
+                cur.execute(query, params)
+            if max_result_sets is not None and not server_cursor:
+                self.__keep_results(cur, execution_id, max_result_sets,
+                                    bytea_as_hex)
         except psycopg.Error as pe:
-            errmsg = self._formatted_exception_msg(pe, formatted_exception_msg)
-            current_app.logger.error(
-                "Failed to execute query (execute_async) for the server "
-                "#{server_id} - {conn_id}(Query-id: {query_id}):\n"
-                "Error Message:{errmsg}".format(
-                    server_id=self.manager.sid,
-                    conn_id=self.conn_id,
-                    errmsg=errmsg,
-                    query_id=query_id
-                )
-            )
-            self.__async_query_error = errmsg
-
-            if self.conn and self.conn.closed or self.is_disconnected(pe):
-                raise ConnectionLost(
-                    self.manager.sid,
-                    self.db,
-                    None if self.conn_id[0:3] == 'DB:' else self.conn_id[5:]
-                )
-
-            return False, errmsg
+            return self.__async_query_failed(
+                pe, 'execute_async', formatted_exception_msg)
 
         return True, None
+
+    def __async_query_failed(self, pe, method, formatted_exception_msg):
+        errmsg = self._formatted_exception_msg(pe, formatted_exception_msg)
+        current_app.logger.error(
+            "Failed to execute query ({method}) for the server "
+            "#{server_id} - {conn_id}(Query-id: {query_id}):\n"
+            "Error Message:{errmsg}".format(
+                method=method,
+                server_id=self.manager.sid,
+                conn_id=self.conn_id,
+                errmsg=errmsg,
+                query_id=self.__async_query_id
+            )
+        )
+        self.__async_query_error = errmsg
+
+        if self.conn and self.conn.closed or self.is_disconnected(pe):
+            raise ConnectionLost(
+                self.manager.sid,
+                self.db,
+                None if self.conn_id[0:3] == 'DB:' else self.conn_id[5:]
+            )
+
+        return False, errmsg
+
+    def execute_explain(self, statements, options, execution_id=None,
+                        bytea_as_hex=False):
+        """
+        Get the plans of the statements of a script, one by one, for poll()
+        and get_explain_results() to return.
+
+        Without the ANALYZE option nothing is run or changed: statements that
+        EXPLAIN gives no plan for are skipped. With it all of them are run.
+        As when the script is run, they are undone if one fails, unless the
+        script itself has ended the transaction before.
+
+        Args:
+            statements: from get_explain_statements()
+            options: the options for EXPLAIN
+            execution_id: the id given to begin_execution() for this script
+            bytea_as_hex: see execute_async()
+        """
+        self.__async_cursor = None
+        self.__async_query_error = None
+        self.__async_query_id = str(secrets.choice(range(1, 9999999)))
+        self.__notices = []
+        self.__notifies = []
+        self.execution_aborted = False
+        execution = self.__execution
+        # Another script may have been started since.
+        if execution is None or execution.execution_id != execution_id:
+            return False, None
+        if self.use_binary_placeholder:
+            register_binary_typecasters(self.conn, bytea_as_hex)
+            self.__async_bytea_as_hex = bytea_as_hex
+
+        run = _ExplainRun(self, execution, statements, options)
+        try:
+            self.__async_cursor = run.execute()
+        except psycopg.Error as pe:
+            self.__async_cursor = run.cursor
+            execution.explain_error = run.get_position()
+            return self.__async_query_failed(pe, 'execute_explain', True)
+
+        execution.explain_results = run.results
+        return True, None
+
+    def __keep_results(self, cur, execution_id, max_result_sets,
+                       bytea_as_hex):
+        summary, results = cur.split_results(max_result_sets)
+        execution = self.__execution
+        # Another script may have been started since.
+        if execution is not None and execution.execution_id == execution_id:
+            execution.bytea_as_hex = bytea_as_hex
+            execution.results = results
+            execution.summary = summary
 
     def execute_void(self, query, params=None, formatted_exception_msg=False):
         """
@@ -2163,6 +2721,7 @@ Failed to reset the connection to the server due to following error:
         def publish():
             self.conn = pg_conn
             self.__backend_pid = pg_conn.info.backend_pid
+            self.__execution = None
 
         superseded = self._publish_unless_superseded(
             pg_conn, checked, publish)
@@ -2235,6 +2794,7 @@ Failed to reset the connection to the server due to following error:
         # memory.
         cur = self.__async_cursor
         self.__async_cursor = None
+        self.__execution = None
 
         try:
             if self.wasConnected:
@@ -2380,6 +2940,11 @@ Failed to reset the connection to the server due to following error:
 
         status = True
         msg = ''
+
+        # Set beforehand, as there may be no statement to cancel right now,
+        # but more of them to run.
+        if cancel_conn.__execution is not None:
+            cancel_conn.__execution.is_cancelled = True
 
         # A token method cancels with libpq's cancel request, which carries
         # only the backend's cancel key: no token is requested or sent to

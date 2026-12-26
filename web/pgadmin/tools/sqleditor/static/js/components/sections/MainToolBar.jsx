@@ -383,7 +383,6 @@ export function MainToolBar({containerRef, onFilterClick, onManageMacros, onAddT
     eventBus.registerListener(QUERY_TOOL_EVENTS.PROMOTE_TO_QUERY_TOOL, ()=>{
       setDisableButton('filter', true);
       setHighlightFilter(false);
-      setDisableButton('limit', true);
 
       setDisableButton('execute', false);
       setDisableButton('execute-options', false);
@@ -716,12 +715,12 @@ export function MainToolBar({containerRef, onFilterClick, onManageMacros, onAddT
             disabled={buttonsDisabled['filter']} name="menu-filter" ref={filterMenuRef} shortcut={queryToolPref.btn_filter_options}
             onClick={toggleMenu} />
         </PgButtonGroup>
-        <InputSelectNonSearch options={[
+        <InputSelectNonSearch inputProps={{'aria-label': gettext('Row limit')}} options={[
           {label: gettext('No limit'), value: '-1'},
           {label: gettext('1000 rows'), value: '1000'},
           {label: gettext('500 rows'), value: '500'},
           {label: gettext('100 rows'), value: '100'},
-        ]} value={limit} onChange={onLimitChange} disabled={buttonsDisabled['limit'] || queryToolCtx.params.is_query_tool} />
+        ]} value={limit} onChange={onLimitChange} disabled={buttonsDisabled['limit']} />
         <PgButtonGroup size="small">
           <PgIconButton title={gettext('Cancel query')} icon={<StopRoundedIcon style={{height: 'unset'}} />}
             onClick={cancelQuery} disabled={buttonsDisabled['cancel']} shortcut={queryToolPref.btn_cancel_query} />

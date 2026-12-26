@@ -9,6 +9,7 @@
 
 """A blueprint module implementing the sqleditor frame."""
 import codecs
+import copy
 import os
 import pickle
 import re
@@ -55,13 +56,16 @@ from pgadmin.utils.master_password import get_crypt_key
 from pgadmin.utils.auth_method import is_token_auth_method
 from pgadmin.utils.token_auth import sign_in_again_response
 from pgadmin.utils.exception import ConnectionLost, SSHTunnelConnectionLost, \
-    CryptKeyMissing, ObjectGone
+    CryptKeyMissing, ExecuteError, ObjectGone
 from pgadmin.browser.utils import underscore_escape
 from pgadmin.utils.menu import MenuItem
 from pgadmin.utils.csrf import pgCSRFProtect
 from pgadmin.utils.sqlautocomplete.autocomplete import SQLAutoComplete
 from pgadmin.tools.sqleditor.utils.query_tool_preferences import \
-    register_query_tool_preferences, get_display_bytea_as_hex
+    register_query_tool_preferences, get_display_bytea_as_hex, \
+    are_multi_result_sets_editable
+from pgadmin.tools.sqleditor.utils.editable_result_set import \
+    EditableResultSet
 from pgadmin.tools.sqleditor.utils.filter_dialog import FilterDialog
 from pgadmin.tools.sqleditor.utils.query_history import QueryHistory
 from pgadmin.tools.sqleditor.utils.macros import get_macros, \
@@ -94,6 +98,8 @@ _NODES_SQL = 'nodes.sql'
 # sockets for a large result; that is the likely cause of downloads stalling
 # part-way through on Windows (#9915).
 DOWNLOAD_BATCH_SIZE = 2000
+# Highest row limit of the Query Tool, as libpq takes it as a C int.
+MAX_ROW_LIMIT = 2 ** 31 - 1
 sqleditor_close_session_lock = Lock()
 # Query Tool connection ids. A prefix keeps a newly chosen id from matching
 # a numeric id that another tool still generates, or a numeric entry left in
@@ -168,6 +174,7 @@ class SqlEditorModule(PgAdminModule):
             'sqleditor.query_tool_start',
             'sqleditor.poll',
             'sqleditor.fetch_window',
+            'sqleditor.result_set',
             'sqleditor.fetch_all_from_start',
             'sqleditor.save',
             'sqleditor.inclusive_filter',
@@ -617,6 +624,20 @@ def _has_custom_credentials(manager, **kwargs):
                 (role and role != manager.role))
 
 
+def _get_row_limit(entry):
+    """
+    Return the row limit of a Query Tool tab, or -1 if there is none.
+
+    :param entry: What the session stores for the tab
+    """
+    try:
+        return pickle.loads(entry['command_obj']).get_limit()
+    except Exception as e:
+        # An older version may have stored something that cannot be read.
+        current_app.logger.exception(e)
+        return -1
+
+
 def _release_old_connections(manager, entry, new_conn_ids):
     """
     Release the connections a Query Tool tab had before it was initialised
@@ -664,6 +685,7 @@ def _init_sqleditor(trans_id, connect, sgid, sid, did, dbname=None, **kwargs):
     else:
         conn_id = new_conn_id(_CONN_ID_PREFIX)
 
+    row_limit = kwargs.pop('row_limit', -1)
     conn_id_ac = new_conn_id(_CONN_ID_AC_PREFIX)
     server = get_server(sid)
     if server is None:
@@ -789,6 +811,11 @@ def _init_sqleditor(trans_id, connect, sgid, sid, did, dbname=None, **kwargs):
     command_obj.set_auto_commit(kwargs['auto_commit'])
     command_obj.set_auto_rollback(kwargs['auto_rollback'])
     command_obj.set_server_cursor(kwargs['server_cursor'])
+    # Keep the row limit if the tab is initialised again, as the toolbar
+    # still shows it.
+    if str(trans_id) in sql_grid_data:
+        row_limit = _get_row_limit(sql_grid_data[str(trans_id)])
+    command_obj.set_limit(row_limit)
 
     # Set the value of database name, that will be used later
     command_obj.dbname = dbname if dbname else None
@@ -859,6 +886,8 @@ def update_sqleditor_connection(trans_id, sgid, sid, did):
         for option in EXECUTE_OPTIONS:
             value = getattr(trans_obj, option, None)
             kwargs[option] = value if isinstance(value, bool) else None
+        if session_obj is not None:
+            kwargs['row_limit'] = _get_row_limit(session_obj)
 
         is_error, errmsg, conn_id, version = _init_sqleditor(
             new_trans_id, connect, sgid, sid, did, data['database_name'],
@@ -1181,6 +1210,7 @@ def start_view_data(trans_id):
 
         update_session_grid_transaction(trans_id, session_obj)
 
+        conn.begin_execution()
         if trans_obj.server_cursor:
             conn.release_async_cursor()
             conn.execute_void("BEGIN;")
@@ -1279,6 +1309,10 @@ def poll(trans_id):
     additional_messages = None
     notifies = None
     data_obj = {}
+    result_sets = {}
+    rows_truncated = False
+    explain_results = None
+    editing = {}
     data_result_rows_per_page = Preferences.module(MODULE_NAME).\
         preference('data_result_rows_per_page').get()
     # Check the transaction and connection status
@@ -1341,7 +1375,8 @@ def poll(trans_id):
                 'explain_query_length':
                 get_explain_query_length(conn._Connection__async_cursor._query)
                 if conn._Connection__async_cursor and
-                conn._Connection__async_cursor._query else 0
+                conn._Connection__async_cursor._query else 0,
+                **conn.get_explain_error()
             }
             # The poll request itself succeeded; it is the query that
             # failed. Return the error with HTTP 200 so that proxies which
@@ -1366,6 +1401,13 @@ def poll(trans_id):
             if messages:
                 additional_messages = ''.join(messages)
             notifies = conn.get_notifies()
+            result_sets = conn.get_result_sets()
+            rows_truncated = conn.rows_truncated
+            explain_results = conn.get_explain_results()
+            is_editable = not isinstance(trans_obj, QueryToolCommand) or \
+                conn.is_result_editable()
+            if not is_editable:
+                _make_results_read_only(trans_id, trans_obj, session_obj)
 
             if st:
                 if 'primary_keys' in session_obj:
@@ -1381,6 +1423,7 @@ def poll(trans_id):
                 # If trans_obj is a QueryToolCommand then check for updatable
                 # resultsets and primary keys
                 if isinstance(trans_obj, QueryToolCommand) and \
+                        is_editable and \
                         trans_obj.check_updatable_results_pkeys_oids():
                     _, primary_keys = trans_obj.get_primary_keys()
                     session_obj['has_oids'] = trans_obj.has_oids()
@@ -1392,6 +1435,25 @@ def poll(trans_id):
                     if primary_keys is not None:
                         session_obj['primary_keys'] = primary_keys
 
+                # The result shown is one of several, or the only one.
+                editable_command = None
+                execution_id = conn.execution_id
+                result_index = result_sets.get('active_result_index')
+                if isinstance(trans_obj, QueryToolCommand):
+                    if is_editable:
+                        editable_command = copy.copy(trans_obj) \
+                            if trans_obj.can_edit() else None
+                    else:
+                        editable_command = _get_editable_command(
+                            conn, trans_obj, columns_info, execution_id,
+                            result_index)
+                        if editable_command:
+                            _, primary_keys = \
+                                editable_command.get_primary_keys()
+                            has_oids = editable_command.has_oids()
+                            oids = {'oid': 'oid'} if has_oids else None
+                    editing = _get_editing_flags(editable_command)
+
                 if 'has_oids' in session_obj:
                     has_oids = session_obj['has_oids']
                     if has_oids:
@@ -1399,17 +1461,14 @@ def poll(trans_id):
 
                 if columns_info is not None:
                     # Only QueryToolCommand or TableCommand can be editable
-                    if hasattr(trans_obj, 'obj_id') and trans_obj.can_edit():
+                    if editable_command:
+                        columns = editable_command.get_columns_types(conn)
+                    elif hasattr(trans_obj, 'obj_id') and \
+                            trans_obj.can_edit():
                         columns = trans_obj.get_columns_types(conn)
 
                     else:
-                        for col in columns_info:
-                            col_type = dict()
-                            col_type['type_code'] = col['type_code']
-                            col_type['type_name'] = None
-                            col_type['internal_size'] = col['internal_size']
-                            col_type['display_size'] = col['display_size']
-                            columns[col['name']] = col_type
+                        columns = _get_column_types(columns_info)
 
                 if columns:
                     st, types = fetch_pg_types(columns, trans_obj)
@@ -1417,19 +1476,13 @@ def poll(trans_id):
                     if not st:
                         return internal_server_error(types)
 
-                    for col_name, col_info in columns.items():
-                        for col_type in types:
-                            if col_type['oid'] == col_info['type_code']:
-                                typname = col_type['typname']
-                                col_info['type_name'] = typname
-
-                        # Using characters %, (, ) in the argument names is not
-                        # supported in psycopg
-                        col_info['pgadmin_alias'] = \
-                            re.sub("[%()]+", "|", col_name).\
-                            encode('unicode_escape').decode('utf-8')
-
+                    _name_columns(columns, types)
                     session_obj['columns_info'] = columns
+
+                if editable_command:
+                    _keep_editable_result(
+                        conn, editable_command, columns, columns_info,
+                        client_primary_key, execution_id, result_index)
 
                 # status of async_fetchmany_2darray is True and result is none
                 # means nothing to fetch
@@ -1515,8 +1568,245 @@ def poll(trans_id):
             'data_obj': data_obj,
             'pagination': pagination,
             'server_cursor': trans_obj.server_cursor,
+            'rows_truncated': rows_truncated,
+            'execution_id': conn.execution_id if conn else None,
+            'active_result_index': result_sets.get('active_result_index'),
+            'result_sets_truncated':
+                result_sets.get('result_sets_truncated', False),
+            'result_sets': result_sets.get('result_sets', []),
+            'explain_results': explain_results,
+            **editing
         }
     )
+
+
+def _get_editing_flags(command):
+    """Return what to tell the client about editing a result."""
+    can_edit = command is not None and command.can_edit()
+    return {
+        'can_edit': can_edit,
+        'can_insert': can_edit and command.can_insert()
+    }
+
+
+def _name_columns(columns, types):
+    """Add the names needed to save changes to the columns of a result."""
+    for col_name, col_info in columns.items():
+        for col_type in types:
+            if col_type['oid'] == col_info['type_code']:
+                col_info['type_name'] = col_type['typname']
+
+        # Using characters %, (, ) in the argument names is not
+        # supported in psycopg
+        col_info['pgadmin_alias'] = re.sub("[%()]+", "|", col_name).\
+            encode('unicode_escape').decode('utf-8')
+
+
+def _get_editable_command(conn, trans_obj, columns_info, execution_id, index):
+    """
+    Return a command object to edit one of the result sets of the last script
+    with, or None if it is read-only.
+
+    Args:
+        conn: the connection of the Query Tool
+        trans_obj: its command object, which is not changed
+        columns_info: the columns of the result set. Changed to tell which of
+        them are editable
+        execution_id: id of the script
+        index: index of the result set
+    """
+    conn.set_editable_result(execution_id, index, None)
+    if not isinstance(trans_obj, QueryToolCommand) or \
+            not conn.can_edit_result_set(
+                execution_id, index, are_multi_result_sets_editable()) or \
+            conn.transaction_status() == TX_STATUS_INERROR:
+        return None
+    try:
+        command = trans_obj.for_result_set(columns_info)
+    except ExecuteError as e:
+        # It can still be shown.
+        current_app.logger.warning(
+            'Could not check if a result set can be edited: {0}'.format(e))
+        return None
+    return command if command.can_edit() else None
+
+
+def _keep_editable_result(conn, command, columns, columns_info,
+                          client_primary_key, execution_id, index):
+    conn.set_editable_result(execution_id, index, EditableResultSet(
+        command, columns, columns_info, client_primary_key,
+        conn.is_only_result_set(execution_id, index),
+        conn.get_saved_keys(execution_id, index)))
+
+
+def _get_column_types(columns_info):
+    """
+    Return the type details of the columns of a result that isn't editable,
+    by column name.
+    """
+    return {
+        col['name']: {
+            'type_code': col['type_code'],
+            'type_name': None,
+            'internal_size': col['internal_size'],
+            'display_size': col['display_size']
+        } for col in columns_info
+    }
+
+
+def _make_results_read_only(trans_id, trans_obj, session_obj):
+    """
+    Forget everything save() needs, so that it refuses to change data even
+    if the results of an earlier query were editable.
+    """
+    trans_obj.is_updatable_resultset = False
+    session_obj.pop('primary_keys', None)
+    session_obj.pop('has_oids', None)
+    session_obj['command_obj'] = pickle.dumps(trans_obj, -1)
+    update_session_grid_transaction(trans_id, session_obj)
+
+
+def _get_requested_result(conn, params):
+    """
+    Find the result set a request is for, when it names one with
+    execution_id and result_index.
+
+    Args:
+        conn: the connection of the Query Tool
+        params: the parameters of the request
+
+    Returns:
+        A cursor on the result set, or None if the request doesn't name one,
+        and the response to send if it can't be used.
+    """
+    execution_id = params.get('execution_id')
+    index = params.get('result_index')
+    if execution_id is None and index is None:
+        return None, None
+
+    try:
+        if not execution_id:
+            raise ValueError
+        index = int(index)
+    except (TypeError, ValueError):
+        return None, bad_request(errormsg=gettext(
+            'Both execution_id and result_index are required to read a '
+            'result set.'))
+
+    # The Query Tool offers to reconnect in this case, whereas it clears the
+    # grid if the result set is gone.
+    if not conn.connected():
+        return None, service_unavailable(
+            gettext("Connection to the server has been lost."),
+            info="CONNECTION_LOST")
+
+    cur = conn.get_result_cursor(execution_id, index)
+    if cur is None:
+        return None, gone(
+            errormsg=gettext('This result set is no longer available. Run '
+                             'the query again to see it.'),
+            info='RESULT_SET_GONE')
+    return cur, None
+
+
+@blueprint.route(
+    '/result_set/<int:trans_id>/<execution_id>/<int:index>',
+    methods=["GET"], endpoint='result_set'
+)
+@permissions_required(AllPermissionTypes.tools_query_tool)
+@pga_login_required
+def result_set(trans_id, execution_id, index):
+    """
+    Return the first page of one of the result sets of the last script, in
+    the form poll() returns that of the last statement.
+
+    Args:
+        trans_id: unique transaction id
+        execution_id: identifies the script, as returned when it was started
+        index: index of the result set in the result_sets poll() returned
+    """
+    status, error_msg, conn, trans_obj, _ = check_transaction_status(trans_id)
+
+    if isinstance(error_msg, Response):
+        return error_msg
+    if not status:
+        return make_json_response(success=0, errormsg=error_msg,
+                                  info='DATAGRID_TRANSACTION_REQUIRED',
+                                  status=404)
+
+    cur, response = _get_requested_result(
+        conn, {'execution_id': execution_id, 'result_index': index})
+    if response is not None:
+        return response
+
+    rows_per_page = Preferences.module(MODULE_NAME).preference(
+        'data_result_rows_per_page').get()
+    total_rows = cur.get_rowcount()
+    columns_info = conn.get_result_column_info(cur)
+    rows = cur.fetchwindow(0, rows_per_page - 1, _tupples=True)
+
+    client_primary_key = generate_client_primary_key_name(columns_info)
+    # A script that has been started since has the results freed, so this
+    # is about the same result set, or about none.
+    command = _get_editable_command(
+        conn, trans_obj, columns_info, execution_id, index)
+    columns = command.get_columns_types() if command else \
+        _get_column_types(columns_info)
+    has_oids = command is not None and command.has_oids()
+
+    # The names of the types are only for display, so do without them if they
+    # can't be looked up, e.g. in a transaction that has failed.
+    st, types = fetch_pg_types(columns, trans_obj)
+    if not st:
+        types = []
+        command = None
+
+    if command:
+        _name_columns(columns, types)
+        _keep_editable_result(
+            conn, command, columns, columns_info, client_primary_key,
+            execution_id, index)
+
+    rows_from = 1 if rows else 0
+    return make_json_response(
+        data={
+            'status': 'Success', 'result': rows,
+            'rows_affected': total_rows,
+            'rows_fetched_from': rows_from,
+            'rows_fetched_to': len(rows),
+            'additional_messages': None,
+            'notifies': None,
+            'colinfo': columns_info,
+            'primary_keys': command.get_primary_keys()[1] if command else None,
+            'types': types,
+            'client_primary_key': client_primary_key,
+            'has_oids': has_oids,
+            'oids': {'oid': 'oid'} if has_oids else None,
+            **_get_editing_flags(command),
+            'transaction_status': conn.transaction_status(),
+            'data_obj': {
+                'db_name': conn.db,
+                'db_id': getattr(trans_obj, 'did', 0)
+            },
+            'pagination': _get_result_pagination(
+                total_rows, len(rows) or 1, rows_from, len(rows)),
+            'server_cursor': False,
+            'rows_truncated': cur.rows_truncated,
+            'execution_id': execution_id,
+            'result_index': index,
+        }
+    )
+
+
+def _get_result_pagination(total_rows, page_size, rows_from, rows_to):
+    return {
+        'page_size': page_size,
+        'page_count': math.ceil(total_rows / page_size),
+        'page_no': math.floor((rows_from - 1) / page_size) + 1,
+        'rows_from': rows_from,
+        'rows_to': rows_to,
+        'next_page': 0
+    }
 
 
 @blueprint.route(
@@ -1538,6 +1828,26 @@ def fetch_window(trans_id, from_rownum=0, to_rownum=0):
         return make_json_response(success=0, errormsg=error_msg,
                                   info='DATAGRID_TRANSACTION_REQUIRED',
                                   status=404)
+
+    if status and conn is not None:
+        cur, response = _get_requested_result(conn, request.args)
+        if response is not None:
+            return response
+        if cur is not None:
+            result = cur.fetchwindow(from_rownum - 1, to_rownum - 1,
+                                     _tupples=True)
+            rows_from = from_rownum if result else 0
+            return make_json_response(
+                data={
+                    'status': 'Success',
+                    'result': result,
+                    'pagination': _get_result_pagination(
+                        cur.get_rowcount(),
+                        max(to_rownum - from_rownum + 1, 1), rows_from,
+                        rows_from + len(result) - 1 if result else 0),
+                    'row_count': cur.get_rowcount(),
+                }
+            )
 
     if status and conn is not None and session_obj is not None:
         # rownums start from 0 but UI will ask from 1
@@ -1608,6 +1918,18 @@ def fetch_all_from_start(trans_id, limit=-1):
         return make_json_response(success=0, errormsg=error_msg,
                                   info='DATAGRID_TRANSACTION_REQUIRED',
                                   status=404)
+
+    if status and conn is not None:
+        cur, response = _get_requested_result(conn, request.args)
+        if response is not None:
+            return response
+        if cur is not None:
+            return make_json_response(
+                data={
+                    'status': 'Success',
+                    'result': cur.fetchmany(limit, _tupples=True)
+                }
+            )
 
     if status and conn is not None and session_obj is not None:
         # Reset the cursor to start to fetch all the records.
@@ -1729,7 +2051,9 @@ def _check_and_connect(trans_obj):
 @pga_login_required
 def save(trans_id):
     """
-    This method is used to save the data changes to the server
+    This method is used to save the data changes to the server. They are to
+    the result set given by execution_id and result_index, which are needed
+    if the last script returned several.
 
     Args:
         trans_id: unique transaction id
@@ -1752,6 +2076,16 @@ def save(trans_id):
 
     if status and conn is not None and \
             trans_obj is not None and session_obj is not None:
+
+        if isinstance(trans_obj, QueryToolCommand) and (
+                changed_data.get('execution_id') is not None or
+                changed_data.get('result_index') is not None):
+            return _save_result_set(trans_id, trans_obj, changed_data, connect)
+        if isinstance(trans_obj, QueryToolCommand) and \
+                conn.has_several_result_sets:
+            return _get_save_response(conn, False, gettext(
+                'The script returned several result sets, so execution_id '
+                'and result_index are required to save changes.'))
 
         # If there is no primary key found then return from the function.
         if ('primary_keys' not in session_obj or
@@ -1800,17 +2134,70 @@ def save(trans_id):
         query_results = None
         _rowid = None
 
-    transaction_status = conn.transaction_status()
+    return _get_save_response(conn, status, res, query_results, _rowid)
 
+
+def _get_save_response(conn, status, res, query_results=None, _rowid=None):
     return make_json_response(
         data={
             'status': status,
             'result': res,
             'query_results': query_results,
             '_rowid': _rowid,
-            'transaction_status': transaction_status
+            'transaction_status': conn.transaction_status()
         }
     )
+
+
+def _save_result_set(trans_id, trans_obj, changed_data, connect):
+    """
+    Save changes to one of the result sets of the last script, using only
+    what is known about that one.
+
+    Args:
+        trans_id: unique transaction id
+        trans_obj: the command object of the Query Tool
+        changed_data: the changes, with execution_id and result_index
+        connect: whether to connect again if the connection was lost
+    """
+    if connect:
+        status, error_msg, _, _, _, response = \
+            query_tool_connection_check(trans_id)
+        if response is not None:
+            return response
+        if not status:
+            return make_json_response(
+                data={'status': False, 'result': error_msg})
+
+    conn = get_driver(PG_DEFAULT_DRIVER).connection_manager(
+        trans_obj.sid).connection(did=trans_obj.did,
+                                  conn_id=trans_obj.conn_id)
+    cur, response = _get_requested_result(conn, changed_data)
+    if response is not None:
+        return response
+
+    execution_id = changed_data['execution_id']
+    index = int(changed_data['result_index'])
+    editable = conn.get_editable_result(execution_id, index)
+    if editable is None or not conn.can_edit_result_set(
+            execution_id, index, are_multi_result_sets_editable()):
+        return _get_save_response(
+            conn, False, gettext('This result set is read-only.'))
+
+    try:
+        is_table_unchanged = editable.command.is_table_unchanged(conn)
+    except ExecuteError as e:
+        return _get_save_response(conn, False, e.error_msg)
+    if not is_table_unchanged:
+        return _get_save_response(conn, False, gettext(
+            'The table of this result set has been changed. Run the query '
+            'again to edit it.'))
+
+    # It may have been changed since the query was run.
+    editable.command.set_auto_commit(trans_obj.auto_commit)
+    return _get_save_response(conn, *editable.command.save(
+        changed_data, editable.columns_info, editable.client_primary_key,
+        conn, editable, cur))
 
 
 @blueprint.route(
@@ -1994,6 +2381,15 @@ def set_limit(trans_id):
             trans_obj is not None and session_obj is not None:
 
         res = None
+
+        # The limit of the Query Tool is given to the driver rather than
+        # added to the SQL.
+        if isinstance(trans_obj, QueryToolCommand) and (
+                type(limit) is not int or
+                not (limit == -1 or 0 < limit <= MAX_ROW_LIMIT)):
+            return bad_request(errormsg=gettext(
+                'The row limit must be a positive number, or -1 for no '
+                'limit.'))
 
         # Call the set_limit method of transaction object
         trans_obj.set_limit(limit)
@@ -2404,6 +2800,10 @@ def start_query_download_tool(trans_id):
             )
         )
 
+    result_cursor, response = _get_requested_result(sync_conn, data)
+    if response is not None:
+        return response
+
     try:
         sql = None
         query_commited = data.get('query_commited', False)
@@ -2416,7 +2816,15 @@ def start_query_download_tool(trans_id):
                     value.lower() in ('true', '1') if isinstance(
                         value, str) else value
                 )
-        if not sql:
+        if result_cursor is not None:
+            # The rows are read from the result set. The script it is from
+            # must not be run again, as it may well change data.
+            sql = None
+            query_commited = False
+        elif sync_conn.rows_truncated:
+            # Running the query again would return the rows left out.
+            query_commited = False
+        elif not sql:
             sql = trans_obj.get_sql(sync_conn)
         if sql and query_commited:
             if trans_obj.server_cursor:
@@ -2430,7 +2838,7 @@ def start_query_download_tool(trans_id):
         # This returns generator of records.
         status, gen, conn_obj = \
             sync_conn.execute_on_server_as_csv(
-                records=DOWNLOAD_BATCH_SIZE)
+                records=DOWNLOAD_BATCH_SIZE, result_cursor=result_cursor)
 
         if trans_obj.server_cursor and query_commited:
             sync_conn.execute_void("COMMIT;")
@@ -2599,12 +3007,6 @@ def download_binary_data(trans_id):
             errormsg=TRANSACTION_STATUS_CHECK_FAILED
         )
 
-    cur = conn._Connection__async_cursor
-    if cur is None:
-        return internal_server_error(
-            errormsg=gettext('No active result cursor.')
-        )
-
     data = request.values if request.values else request.get_json(silent=True)
     if data is None:
         return make_json_response(
@@ -2615,7 +3017,21 @@ def download_binary_data(trans_id):
             )
         )
 
+    cur, response = _get_requested_result(conn, data)
+    if response is not None:
+        return response
+    if cur is None:
+        cur = conn._Connection__async_cursor
+    if cur is None:
+        return internal_server_error(
+            errormsg=gettext('No active result cursor.')
+        )
+
     binary_data = conn.download_binary_data(cur, data)
+
+    # The error, if the cell could not be read.
+    if isinstance(binary_data, Response):
+        return binary_data
 
     if binary_data is None:
         return bad_request(

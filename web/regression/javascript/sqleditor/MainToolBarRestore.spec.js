@@ -128,6 +128,26 @@ describe('MainToolBar toolbar options restore', () => {
     jest.clearAllMocks();
   });
 
+  it('enables the Query Tool row limit and disables it during execution', async ()=>{
+    const {getByRole} = renderToolBar(true);
+    const limit = getByRole('combobox', {name:'Row limit'});
+    expect(limit).toBeEnabled();
+    expect(limit).toHaveValue('-1');
+    const change = jest.fn();
+    const run = jest.fn();
+    eventBus.registerListener(QUERY_TOOL_EVENTS.TRIGGER_SET_LIMIT, change);
+    eventBus.registerListener(QUERY_TOOL_EVENTS.TRIGGER_EXECUTION, run);
+    await act(async ()=>{fireDomEvent.change(limit, {target:{value:'100'}});});
+    expect(change).toHaveBeenCalledWith('100');
+    expect(run).not.toHaveBeenCalled();
+    await act(async ()=>{eventBus.fireEvent(QUERY_TOOL_EVENTS.EXECUTION_START);});
+    expect(limit).toBeDisabled();
+    await act(async ()=>{eventBus.fireEvent(QUERY_TOOL_EVENTS.EXECUTION_END);});
+    expect(limit).toBeEnabled();
+    await act(async ()=>{eventBus.fireEvent(QUERY_TOOL_EVENTS.PROMOTE_TO_QUERY_TOOL);});
+    expect(limit).toBeEnabled();
+  });
+
   it('keeps Save enabled when newer edits remain or the save fails', async () => {
     const {container} = renderToolBar(true);
     const saveButton = () => container.querySelector('button[data-label="Save File"]');

@@ -113,7 +113,8 @@ class StartRunningQueryTest(BaseTestGenerator):
                             'not found.',
                      can_edit=False,
                      can_filter=False,
-                     notifies=None
+                     notifies=None,
+                     execution_id=None
                  )
              ),
              expect_internal_server_error_called_with=None,

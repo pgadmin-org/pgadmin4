@@ -150,12 +150,13 @@ def success_return(message=''):
     )
 
 
-def gone(errormsg=''):
+def gone(errormsg='', info=''):
     """Create a response with HTTP status code 410 - GONE."""
     return make_json_response(
         status=410,
         success=0,
-        errormsg=errormsg
+        errormsg=errormsg,
+        info=info
     )
 
 

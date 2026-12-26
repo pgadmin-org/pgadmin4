@@ -767,9 +767,17 @@ Use the fields on the *Options* panel to manage editor preferences.
     :alt: Preferences sql results grid section
     :align: center
 
-Use the fields on the *Results grid* panel to specify your formatting
-preferences for copied data.
+Use the fields on the *Results grid* panel to specify your display, formatting,
+and multi-result set preferences for the results grid and copied data.
 
+* When the *Allow editing in multiple result sets?* switch is set to *True*,
+  updatable result sets (single-table ``SELECT`` queries that include primary
+  key columns or OIDs) can be edited independently across result tabs when a
+  multi-statement script returns more than one result set. This setting takes
+  effect only when *Show all result sets?* is also set to *True*. Result sets
+  that are truncated by a row limit or retained as snapshots after a
+  transaction boundary (``COMMIT`` or ``ROLLBACK``) remain read-only. Default is
+  set to *False*.
 * When the *Columns sized by* is set to *Column data*, then data columns will
   auto-size to the maximum width of the data in the column as loaded in the
   first batch. If set to *Column name*, the column will be sized to the widest
@@ -787,6 +795,12 @@ preferences for copied data.
 * Use *Maximum column width* to Specify the maximum width of the column in pixels
   when 'Columns sized by' is set to *Column data*. If 'Columns sized by' is set to
   *Column name* then this setting won't have any effect.
+* Use the *Maximum result sets* field to specify the maximum number of
+  row-returning result sets to retain in server memory when *Show all result
+  sets?* is enabled. Accepted values range from ``0`` to ``1000``, where ``0``
+  (the default) means no limit. When a script returns more row-returning result
+  sets than this limit, the newest N result sets are kept and older result sets
+  are marked unavailable.
 * Use the *Result copy field separator* drop-down listbox to select the field
   separator for copied data.
 * Use the *Result copy quote character* drop-down listbox to select the quote
@@ -800,6 +814,13 @@ preferences for copied data.
 * When the *Copy with headers?* switch is set to true, the column headers are
   included by default when copying data from the results grid. This can still
   be toggled per-copy from the results grid copy options menu.
+* When the *Show all result sets?* switch is set to *True*, every result set
+  and command returned by a multi-statement script is displayed in separate
+  tabs inside the *Data Output* panel, and *Explain* / *Explain Analyze*
+  generates plans for all explainable statements in the editor or selection.
+  When set to *False*, only the result of the last statement is shown. This
+  setting is not used when a server-side cursor is active, and takes effect the
+  next time a query is run. Default is set to *False*.
 * When the *Striped rows?* switch is set to true, the result grid will display
   rows with alternating background colors.
 * When the *Show binary data as hex?* switch is set to true, *bytea* values
