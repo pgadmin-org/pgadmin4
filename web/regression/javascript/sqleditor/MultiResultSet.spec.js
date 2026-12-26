@@ -644,6 +644,17 @@ describe('Data Output', ()=>{
       edit(11);
     };
 
+    // ModalProvider calls the OK callback and then closes the dialog,
+    // which also invokes the cancellation callback.
+    const confirmDiscard = async ()=>{
+      const [,,ok,close] = modal.confirm.mock.calls.at(-1);
+      await React.act(async ()=>{
+        ok();
+        close();
+      });
+      expect(bus.fireEvent).not.toHaveBeenCalledWith(events.EXECUTION_END);
+    };
+
     it('keeps the unsaved changes of each result set and marks their tabs', async ()=>{
       await editBoth();
       expect(shown()).toBe('11');
@@ -780,6 +791,40 @@ describe('Data Output', ()=>{
       expect(shown()).toBe('20');
     });
 
+    it.each(['COMMIT;','ROLLBACK;'])('shows the rows without the discarded changes after %s', async sql=>{
+      await start([row(0)]);
+      edit(21);
+      api.get.mockResolvedValueOnce(response({...batch,result_sets:[row(0)],active_result_index:null,status:'Success',result:sql}));
+      await fire(events.EXECUTION_START,sql,{external:true});
+      await confirmDiscard();
+      await waitFor(()=>expect(screen.getByText('Locked')).toBeInTheDocument());
+      expect(shown()).toBe('20');
+    });
+
+    it('drops the changes made to any result set while COMMIT runs', async ()=>{
+      await start();
+      let finish;
+      api.get.mockReturnValueOnce(new Promise(resolve=>{finish=resolve;}));
+      await fire(events.EXECUTION_START,'COMMIT;',{external:true});
+      edit(21);
+      expect(shown()).toBe('21');
+      await React.act(async ()=>finish(response({...batch,active_result_index:null,status:'Success',result:'COMMIT'})));
+      await waitFor(()=>expect(screen.getByText('Locked')).toBeInTheDocument());
+      expect(shown()).toBe('20');
+      expect(screen.queryByText(/ \*$/)).toBeNull();
+    });
+
+    it('keeps saved changes after COMMIT', async ()=>{
+      await start([row(0)]);
+      edit(21);
+      api.post.mockResolvedValueOnce(saved());
+      await fire(events.TRIGGER_SAVE_DATA);
+      api.get.mockResolvedValueOnce(response({...batch,result_sets:[row(0)],active_result_index:null,status:'Success',result:'COMMIT'}));
+      await fire(events.EXECUTION_START,'COMMIT;',{external:true});
+      await waitFor(()=>expect(screen.getByText('Locked')).toBeInTheDocument());
+      expect(shown()).toBe('21');
+    });
+
     it('keeps the values of an expired result set but does not save them again', async ()=>{
       await editBoth();
       api.post.mockRejectedValueOnce({response:{status:410,data:{info:'RESULT_SET_GONE'}}});
@@ -824,17 +869,6 @@ describe('Data Output', ()=>{
       await fire(events.TRIGGER_SAVE_DATA);
       expect(saves()[0]).toMatchObject({execution_id:'run',result_index:2});
     });
-
-    // ModalProvider calls the OK callback and then closes the dialog,
-    // which also invokes the cancellation callback.
-    const confirmDiscard = async ()=>{
-      const [,,ok,close] = modal.confirm.mock.calls.at(-1);
-      await React.act(async ()=>{
-        ok();
-        close();
-      });
-      expect(bus.fireEvent).not.toHaveBeenCalledWith(events.EXECUTION_END);
-    };
 
     it('cancels the query waiting after Discard without cancelling the save', async ()=>{
       await start([row(0)]);

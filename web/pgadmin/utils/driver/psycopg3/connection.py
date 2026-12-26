@@ -20,7 +20,6 @@ import secrets
 import datetime
 import asyncio
 import json
-import re
 from collections import deque
 from math import isfinite, isnan
 from weakref import ref
@@ -409,7 +408,8 @@ class _ExplainRun:
         """
         Get the plans in a read-only transaction that is undone. The server
         may call functions to make a plan, and they could change data if they
-        are wrongly marked as immutable.
+        are wrongly marked as immutable. Undoing that is not enough, as it
+        does not reset a sequence.
         """
         in_transaction = self._status() != TransactionStatus.IDLE
         if in_transaction:
@@ -422,6 +422,8 @@ class _ExplainRun:
 
         cur = None
         try:
+            # Unlike READ WRITE, this is allowed after other queries, and going
+            # back to the savepoint undoes it.
             self._send('SET TRANSACTION READ ONLY')
             for index, statement in enumerate(self.statements):
                 if statement['explainable']:

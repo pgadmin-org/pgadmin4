@@ -516,7 +516,7 @@ function parsePlanData(data, ctx) {
 function statementLabel(entry, index) {
   // EXPLAIN itself may be the command tag even for an UPDATE. Use the
   // leading SQL keyword only as a display hint, never to decide execution.
-  const keyword = entry.sql?.trim().match(/^(?:CREATE\s+TABLE|[a-z]+)/i)?.[0].toUpperCase();
+  const keyword = entry.sql?.trim().match(/^(?:CREATE\s+TABLE|[a-z]+)/i)?.[0].replace(/\s+/g, ' ').toUpperCase();
   const tag = entry.command_tag && entry.command_tag !== 'EXPLAIN' ? entry.command_tag : keyword;
   return gettext('%s · %s', index + 1, tag || gettext('Statement'));
 }

@@ -128,6 +128,8 @@ class MultiResultSetsTest(BaseTestGenerator):
          dict(check='check_explain_wrong_split')),
         ('EXPLAIN skips statements that have no plan',
          dict(check='check_explain_skipped')),
+        ('EXPLAIN of just COMMIT or ROLLBACK is not taken for the toolbar',
+         dict(check='check_explain_end_transaction')),
         ('EXPLAIN allows parameters without values',
          dict(check='check_explain_generic_plan')),
         ('EXPLAIN ANALYZE runs every statement',
@@ -804,10 +806,19 @@ class MultiResultSetsTest(BaseTestGenerator):
             "IMMUTABLE LANGUAGE sql AS $$ SELECT nextval('{0}_s') $$".format(
                 self.table))
         try:
-            self._explain_error('SELECT 1; SELECT {0}_f()')
-            self.assertEqual(self._run('SELECT is_called FROM {0}_s'.format(
-                self.table))['result'], [[False]])
+            # The second time in a transaction that has run a query. Undoing
+            # that to a savepoint would not reset the sequence.
+            for auto_commit in (True, False):
+                self._set_option('auto_commit', auto_commit)
+                self._run('SELECT 1')
+                error = self._explain_error('SELECT 1; SELECT {0}_f()')
+                self.assertIn('read-only transaction', error['errormsg'])
+                self.assertEqual(
+                    self._run('SELECT is_called FROM {0}_s'.format(
+                        self.table))['result'], [[False]])
         finally:
+            self._run('ROLLBACK;')
+            self._set_option('auto_commit', True)
             self._run('DROP FUNCTION {0}_f; DROP SEQUENCE {0}_s'.format(
                 self.table))
 
@@ -843,6 +854,34 @@ class MultiResultSetsTest(BaseTestGenerator):
         self.assertEqual([r['status'] for r in data['explain_results']],
                          ['skipped', 'ok'])
         self._assert_rows(5)
+
+    def check_explain_end_transaction(self):
+        def explain(sql, analyze=False):
+            self._set_option('server_cursor', server_cursor)
+            try:
+                return self._explain(sql, analyze)
+            finally:
+                self._set_option('server_cursor', False)
+
+        self._add_rows()
+        for server_cursor in (False, True):
+            for sql in ('COMMIT;', 'ROLLBACK;'):
+                # The transaction must stay open, with what was done in it.
+                old = self._run('BEGIN; DELETE FROM {0}'.format(self.table))
+                data = explain(sql)
+                self.assertEqual(data['transaction_status'], 2)
+                self._assert_rows(0)
+                self._run('ROLLBACK;')
+                self._assert_rows(5)
+                self._assert_explained(data, ('skipped', None, None))
+                self.assertNotEqual(data['execution_id'], old['execution_id'])
+
+                # It is run with ANALYZE.
+                self._run('BEGIN; SELECT 1')
+                data = explain(sql, True)
+                self.assertEqual(data['transaction_status'], 0)
+                self._assert_explained(
+                    data, ('not_explainable', sql[:-1], None))
 
     def check_explain_generic_plan(self):
         if self._connection().conn.info.server_version < 160000:

@@ -63,6 +63,11 @@ describe('Explain statement selection', ()=>{
     expect(screen.queryByText('Skipped')).toBeNull();
   });
 
+  it('shows a command written over several lines with single spaces', ()=>{
+    render(<ThemedExplain explainResults={[select,{...ddl,command_tag:null,sql:'create \n\t table t AS SELECT 1'}]}/>);
+    expect(screen.getByRole('tab',{name:'2 · CREATE TABLE (skipped)'}).textContent).toBe('2 · CREATE TABLE (skipped)');
+  });
+
   it.each(['skipped','not_explainable'])('renders %s SQL as plain text', status=>{
     const sql = 'CREATE TABLE "<b>table</b>" (id INT)';
     const {container} = render(<ThemedExplain explainResults={[{...ddl,status,sql}]} />);

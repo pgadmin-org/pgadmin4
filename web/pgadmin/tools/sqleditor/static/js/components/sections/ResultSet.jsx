@@ -1064,13 +1064,14 @@ export function ResultSet() {
   const lockWindow = win=>({...win, queryData: lockQueryData(win.queryData), columns: lockColumns(win.columns)});
 
   rsu.current.onRetained = ()=>{
+    // The rows stay, but not the changes that were not saved.
+    discardAll();
     setManifest(rsu.current.manifest);
     setQueryData(lockQueryData);
     setColumns(lockColumns);
     for (const kept of [windows.current, drafts.current]) {
       kept.forEach((win, index)=>kept.set(index, lockWindow(win)));
     }
-    dispatchDataChange({type: 'reset'});
     pageDataOutOfSync.current = false;
   };
 

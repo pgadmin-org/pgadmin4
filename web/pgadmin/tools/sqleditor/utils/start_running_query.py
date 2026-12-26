@@ -171,7 +171,12 @@ class StartRunningQuery:
         StartRunningQuery.save_transaction_in_session(session_obj,
                                                       trans_id, trans_obj)
 
-        if trans_obj.server_cursor and sql != 'COMMIT;' and sql != 'ROLLBACK;':
+        # Explain on just one of these is not from the toolbar, and must not
+        # end the transaction.
+        is_toolbar_transaction = \
+            not explain_plan and sql in TOOLBAR_TRANSACTION_SQL
+
+        if trans_obj.server_cursor and not is_toolbar_transaction:
             conn.release_async_cursor()
 
         if explain_statements:
@@ -206,7 +211,7 @@ class StartRunningQuery:
         # A plan is never cut off.
         if row_limit <= 0 or explain_plan:
             row_limit = None
-        if sql in TOOLBAR_TRANSACTION_SQL and conn.execution_id:
+        if is_toolbar_transaction and conn.execution_id:
             conn.end_current_execution()
             max_result_sets = None
         else:
@@ -221,8 +226,7 @@ class StartRunningQuery:
             # and formatted_error is True.
             with app.app_context():
                 try:
-                    if trans_obj.server_cursor and (sql == 'COMMIT;' or
-                                                    sql == 'ROLLBACK;'):
+                    if trans_obj.server_cursor and is_toolbar_transaction:
                         conn.execute_void(sql)
                     elif explain_statements:
                         conn.execute_explain(
