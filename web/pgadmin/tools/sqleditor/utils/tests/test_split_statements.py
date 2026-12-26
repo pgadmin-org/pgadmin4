@@ -41,6 +41,17 @@ class SplitStatementsTest(BaseTestGenerator):
         ('Escape string', dict(
             sql=r"SELECT E'a\'; b', e'\\'; SELECT 2",
             expected=[r"SELECT E'a\'; b', e'\\'", 'SELECT 2'])),
+        ('Escape string that goes on in the next line', dict(
+            sql="SELECT E'a'\n'b\\'; c'; SELECT E'a' -- d'\r\n -- e\n\t'\\';'"
+                "\n'\\'; f'; SELECT 2",
+            expected=["SELECT E'a'\n'b\\'; c'",
+                      "SELECT E'a' -- d'\r\n -- e\n\t'\\';'\n'\\'; f'",
+                      'SELECT 2'])),
+        ('Strings that do not go on from an escape string', dict(
+            sql="SELECT E'a', '\\'; SELECT E'a',\n'\\'; SELECT 'a'\n'\\'; "
+                "SELECT 2",
+            expected=["SELECT E'a', '\\'", "SELECT E'a',\n'\\'",
+                      "SELECT 'a'\n'\\'", 'SELECT 2'])),
         ('A name that ends in e before a string', dict(
             sql=r"SELECT date'2020-01-01', type'\'; SELECT 2",
             expected=[r"SELECT date'2020-01-01', type'\'", 'SELECT 2'])),
@@ -51,6 +62,18 @@ class SplitStatementsTest(BaseTestGenerator):
             sql='DO $x$ BEGIN PERFORM $$;$$; END $x$; SELECT $$;$$; SELECT 2',
             expected=['DO $x$ BEGIN PERFORM $$;$$; END $x$',
                       'SELECT $$;$$', 'SELECT 2'])),
+        ('Dollar quotes with a tag that is not ASCII', dict(
+            sql='SELECT $a\u0301$ ; a $a\u0301$; SELECT $\u20ac$ ; '
+                '$\u20ac$; SELECT 2',
+            expected=['SELECT $a\u0301$ ; a $a\u0301$',
+                      'SELECT $\u20ac$ ; $\u20ac$', 'SELECT 2'])),
+        ('Names that are not ASCII before a dollar sign', dict(
+            sql='SELECT a\u0301$b$ FROM t; SELECT 1 AS a\xa0$b$; SELECT 2',
+            expected=['SELECT a\u0301$b$ FROM t', 'SELECT 1 AS a\xa0$b$',
+                      'SELECT 2'])),
+        ('A no-break space is part of a name', dict(
+            sql='SELECT 1 AS a\xa0; SELECT 2',
+            expected=['SELECT 1 AS a\xa0', 'SELECT 2'])),
         ('Dollar signs that are not quotes', dict(
             sql='SELECT a$b$ FROM t; SELECT $1; SELECT c$b$',
             expected=['SELECT a$b$ FROM t', 'SELECT $1', 'SELECT c$b$'])),
@@ -99,6 +122,19 @@ class SplitStatementsTest(BaseTestGenerator):
             expected=['CREATE PROCEDURE p() BEGIN ATOMIC SELECT t.end, t.case '
                       'FROM t; SELECT 1 AS end, 2 AS case; SELECT 3; END',
                       'SELECT 4'])),
+        ('Function in the body of another', dict(
+            sql='CREATE FUNCTION f() RETURNS int BEGIN ATOMIC SELECT 0; '
+                'CREATE FUNCTION g() RETURNS int BEGIN ATOMIC SELECT CASE '
+                'WHEN true THEN 1 END; END; SELECT 2; END; SELECT 3; SELECT 4',
+            expected=['CREATE FUNCTION f() RETURNS int BEGIN ATOMIC SELECT 0; '
+                      'CREATE FUNCTION g() RETURNS int BEGIN ATOMIC SELECT '
+                      'CASE WHEN true THEN 1 END; END; SELECT 2; END',
+                      'SELECT 3', 'SELECT 4'])),
+        ('Column and alias like the start of a body, in a body', dict(
+            sql='CREATE FUNCTION f() RETURNS int BEGIN ATOMIC SELECT 0; '
+                'SELECT begin atomic FROM t; END; SELECT 2',
+            expected=['CREATE FUNCTION f() RETURNS int BEGIN ATOMIC SELECT 0; '
+                      'SELECT begin atomic FROM t; END', 'SELECT 2'])),
         ('BEGIN and END elsewhere', dict(
             sql='CREATE TABLE e("end" int, begin int); SELECT CASE WHEN true '
                 'THEN 1 END; SELECT 2',

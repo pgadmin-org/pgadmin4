@@ -15,21 +15,30 @@ in PostgreSQL, such as those with the string 'C:\\' or the operator #>.
 
 import re
 
+# Only these are spaces. Any character that is not ASCII, even a no-break space
+# or a combining accent, can be part of a name or of the tag of a dollar quote.
+_SPACES = ' \t\n\r\f\v'
+_NAME_START = r'A-Za-z_\x80-\U0010ffff'
+_NAME = _NAME_START + '0-9'
 # What a script consists of, as far as finding the end of a statement goes.
-_TOKENS = r"""
-    (?P<space>\s+)
+_TOKENS = rf"""
+    (?P<space>[ \t\n\r\f\v]+)
   | (?P<comment>--[^\r\n]*|/\*)
-  | (?P<dollar>\$(?:[^\W\d]\w*)?\$)
-  | (?P<word>[^\W\d][\w$]*)
-  | (?P<other>"(?:[^"]|"")*(?:"|\Z)|[$]?\d[\w$]*|.)
+  | (?P<dollar>\$(?:[{_NAME_START}][{_NAME}]*)?\$)
+  | (?P<word>[{_NAME_START}][{_NAME}$]*)
+  | (?P<other>"(?:[^"]|"")*(?:"|\Z)|[$]?[0-9][{_NAME}$]*|.)
 """
 _ESCAPED_STRING = r"'(?:[^'\\]|\\.|'')*(?:'|\Z)"
 _STRING = r"'(?:[^']|'')*(?:'|\Z)"
+# A string goes on in the next quotes if there is a new line before them, with
+# nothing else but spaces and comments. It has the E only at the start.
+_CONTINUED = (r'[ \t\f\v]*(?:--[^\r\n]*)?[\r\n]'
+              r'(?:[ \t\n\r\f\v]|--[^\r\n]*[\r\n])*')
 
 _FLAGS = re.VERBOSE | re.DOTALL
 _STANDARD = re.compile(
-    '(?P<string>[eE]' + _ESCAPED_STRING + '|' + _STRING + ')|' + _TOKENS,
-    _FLAGS)
+    '(?P<string>[eE]' + _ESCAPED_STRING + '(?:' + _CONTINUED +
+    _ESCAPED_STRING + ')*|' + _STRING + ')|' + _TOKENS, _FLAGS)
 _NOT_STANDARD = re.compile(
     '(?P<string>[eE]?' + _ESCAPED_STRING + ')|' + _TOKENS, _FLAGS)
 _COMMENT_EDGE = re.compile(r'/\*|\*/')
@@ -59,6 +68,8 @@ def split_statements(sql, standard_strings=True):
     pattern = _STANDARD if standard_strings else _NOT_STANDARD
     statements = []
     start = pos = depth = blocks = 0
+    # Where the words start of the statement in the body of a function.
+    inner = 0
     has_tokens = False
     words = []
     # The last tokens, to tell keywords from names such as begin.atomic.
@@ -67,9 +78,9 @@ def split_statements(sql, standard_strings=True):
     def add(end):
         text = sql[start:end]
         if has_tokens:
-            begin = start + len(text) - len(text.lstrip())
+            begin = start + len(text) - len(text.lstrip(_SPACES))
             statements.append({
-                'sql': text.strip(),
+                'sql': text.strip(_SPACES),
                 'start': begin,
                 'start_line': sql.count('\n', 0, begin) + 1,
                 'start_col': begin - sql.rfind('\n', 0, begin) - 1,
@@ -92,8 +103,11 @@ def split_statements(sql, standard_strings=True):
             start = end
             has_tokens = False
             words = []
+            inner = 0
         else:
             has_tokens = True
+            if token == ';' and depth == 0:
+                inner = len(words)
         last = (*last[-2:], token.upper())
 
         if kind == 'dollar':
@@ -102,7 +116,10 @@ def split_statements(sql, standard_strings=True):
         elif kind == 'word' and (depth == 0 or not words):
             # The first one counts in (SELECT 1) UNION SELECT 2 too.
             words.append(token.upper())
-            blocks = _count_blocks(words, last, blocks)
+            outer = blocks
+            blocks = _count_blocks(words[inner:inner + 4], last, blocks)
+            if blocks > outer and token.upper() == 'ATOMIC':
+                inner = len(words)
         elif token == '(':
             depth += 1
         elif token == ')':
@@ -130,17 +147,17 @@ def _count_blocks(words, last, blocks):
     semicolons in it.
 
     Args:
-        words: those of the statement so far, see split_statements()
+        words: the first four of the statement, see split_statements(), or
+        of the one in the body that the last word is in
         last: the last three tokens, including punctuation, in upper case
         blocks: the number of blocks that were open before the last word
     """
-    if words[0] != 'CREATE' or not {'FUNCTION', 'PROCEDURE'} & set(words[1:4]):
-        return blocks
     # The body comes after the arguments, and a name has a dot before it.
-    if blocks == 0:
-        return int(last[1:] == ('BEGIN', 'ATOMIC') and last[0] != '.')
+    if last[1:] == ('BEGIN', 'ATOMIC') and last[0] != '.' and \
+            words[0] == 'CREATE' and {'FUNCTION', 'PROCEDURE'} & set(words):
+        return blocks + 1
     # They are names in SELECT t.end and SELECT 1 AS end.
-    if last[-2] in ('.', 'AS'):
+    if blocks == 0 or last[-2] in ('.', 'AS'):
         return blocks
     return blocks + {'CASE': 1, 'END': -1}.get(last[-1], 0)
 

@@ -168,6 +168,8 @@ class MultiResultSetsTest(BaseTestGenerator):
          dict(check='check_edit_delete_all_after_reload')),
         ('Deleting all the rows finds those that have another key',
          dict(check='check_edit_delete_all_other_keys')),
+        ('Deleting all the rows finds those that were added',
+         dict(check='check_edit_delete_all_added')),
         ('Deleting all the rows finds one with a key set by a trigger',
          dict(check='check_edit_delete_all_trigger')),
         ('Result sets that have no key or are of no table are read-only',
@@ -1232,6 +1234,33 @@ class MultiResultSetsTest(BaseTestGenerator):
         self._assert_saved(self._save(
             data, 0, deleted=[{'id': 5}], delete_all=True))
         self.assertEqual(self._read('SELECT * FROM {0}'), [(2, 'other')])
+
+    def check_edit_delete_all_added(self):
+        def add(*keys):
+            self._assert_saved(self._save(data, 0, added=[
+                {'err': False, 'data': {'id': key, 'v': 'new'}}
+                for key in keys]))
+
+        data = self._run_two_tables()
+        self._open(data, 0)
+        add(7, 8, 9)
+        self._assert_saved(self._save(data, 0, deleted=[{'id': 1},
+                                                        {'id': 8}]))
+        # One gets the key of a row that was deleted.
+        add(1)
+        self._assert_saved(self._save(
+            data, 0, updated=[self._update(9, id=90)]))
+        # One that fails is not in the table, and this one is of others.
+        self._assert_saved(self._save(data, 0, added=[
+            {'err': False, 'data': {'id': 20, 'v': 'new'}},
+            {'err': False, 'data': {'id': 2, 'v': 'new'}}]), saved=False)
+        self._run_elsewhere("INSERT INTO {0} VALUES (20, 'other')")
+        self._open(data, 0)
+        self._assert_tables(a={1: 'new', 7: 'new', 90: 'new', 20: 'other'})
+        # The client only sends the rows of the page that is shown.
+        self._assert_saved(self._save(
+            data, 0, deleted=[{'id': 5}], delete_all=True))
+        self.assertEqual(self._read('SELECT * FROM {0}'), [(20, 'other')])
 
     def check_edit_delete_all_trigger(self):
         data = self._run_two_tables()

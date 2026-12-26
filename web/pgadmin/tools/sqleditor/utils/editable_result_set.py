@@ -24,9 +24,9 @@ class EditableResultSet:
       edited in the same way as when there is just one statement.
     * saved_keys - what became of the keys of rows since the script was run,
       as the result itself is not changed by a save. It has the current key
-      of each row that was given another one, and None for each key that no
-      row of the result has any more. It outlives this object, which is
-      replaced when the result is loaded again.
+      of each row that was added or given another one, and None for each key
+      that no row of the result has any more. It outlives this object, which
+      is replaced when the result is loaded again.
     """
 
     def __init__(self, command, columns_info, columns, client_primary_key,
@@ -70,7 +70,7 @@ class EditableResultSet:
                     rows.setdefault(identity, row)
         return list(rows.values())
 
-    def add_saved(self, changed_data, deleted, updated):
+    def add_saved(self, changed_data, deleted, updated, added):
         """
         Take note of changes that were saved.
 
@@ -79,6 +79,7 @@ class EditableResultSet:
             deleted: the keys of the rows that were deleted.
             updated: the updated rows as the server returned them, by their
             index in changed_data. Some may be missing.
+            added: the added rows as the server returned them.
         """
         for row in deleted:
             self.saved_keys[self._identify(row)] = None
@@ -90,3 +91,8 @@ class EditableResultSet:
                 current = {key: values[key] for key in self._keys}
                 self.saved_keys[self._identify(row['primary_keys'])] = None
                 self.saved_keys[self._identify(current)] = current
+        # Last, as they can have a key that another row had until now.
+        for row in added:
+            if all(key in row for key in self._keys):
+                self.saved_keys[self._identify(row)] = {
+                    key: row[key] for key in self._keys}

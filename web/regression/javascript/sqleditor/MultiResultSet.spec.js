@@ -278,7 +278,7 @@ describe('Data Output', ()=>{
       },
       deregisterListener: event=>listeners.delete(event),
     };
-    api = {post:jest.fn().mockResolvedValue(response({status:true})),get:jest.fn().mockResolvedValue(response({}))};
+    api = Object.assign(jest.fn(), {post:jest.fn().mockResolvedValue(response({status:true})),get:jest.fn().mockResolvedValue(response({}))});
     getApiInstance.mockReturnValue(api);
     Object.values(mockNotifier).forEach(fn=>fn.mockClear());
     modal = {showModal:jest.fn(),confirm:jest.fn()};
@@ -779,6 +779,60 @@ describe('Data Output', ()=>{
       expect(shown()).toBe('11');
       fireEvent.click(tabs()[2]);
       expect(shown()).toBe('21');
+    });
+
+    it('scopes saves for one grid following a command', async ()=>{
+      await start([command,row(2)]);
+      edit(21);
+      api.post.mockResolvedValueOnce(saved());
+      await fire(events.TRIGGER_SAVE_DATA);
+      expect(saves()[0]).toMatchObject({execution_id:'run',result_index:2});
+    });
+
+    it('does not overlay a late save on a replacement execution', async ()=>{
+      await start([command,row(2)]);
+      edit(21);
+      let finish;
+      api.post.mockReturnValueOnce(new Promise(resolve=>{finish=resolve;}));
+      await fire(events.TRIGGER_SAVE_DATA);
+      api.get.mockResolvedValueOnce(response({...editable(20),...batch,execution_id:'next'}));
+      await fire(events.EXECUTION_START,'SELECT 1; SELECT 20',{});
+      await answer(modal.confirm.mock.calls.at(-1)[2]);
+      await waitFor(()=>expect(bus.fireEvent).toHaveBeenCalledWith(events.EXECUTION_END,true));
+      await React.act(async ()=>finish(saved()));
+      api.get.mockResolvedValueOnce(response(editable(20)));
+      await fire(events.FETCH_WINDOW,1,10);
+      expect(shown()).toBe('20');
+    });
+
+    it('unlocks saving after cancelling a replacement password prompt', async ()=>{
+      await start();
+      edit(21);
+      const challenge = {response:{status:428,data:{result:{}}}};
+      api.post.mockRejectedValueOnce(challenge);
+      api.mockRejectedValueOnce(challenge);
+      await fire(events.TRIGGER_SAVE_DATA);
+      await React.act(async ()=>{dialog().onOK(new FormData());});
+      expect(modal.showModal).toHaveBeenCalledTimes(2);
+      await answer(dialog().cancel);
+      api.post.mockResolvedValueOnce(saved());
+      await fire(events.TRIGGER_SAVE_DATA);
+      expect(saves()).toHaveLength(2);
+    });
+
+    it('unlocks saving when the retry after accepting a password fails', async ()=>{
+      await start();
+      edit(21);
+      const error = {response:{status:500,data:{}}};
+      api.post.mockRejectedValueOnce({response:{status:428,data:{result:{}}}})
+        .mockRejectedValueOnce(error);
+      api.mockResolvedValueOnce(response({}));
+      await fire(events.TRIGGER_SAVE_DATA);
+      await React.act(async ()=>{dialog().onOK(new FormData());});
+      expect(bus.fireEvent).toHaveBeenCalledWith(events.HANDLE_API_ERROR,error,{checkTransaction:true});
+      api.post.mockResolvedValueOnce(saved());
+      await fire(events.TRIGGER_SAVE_DATA);
+      expect(saves()).toHaveLength(3);
     });
 
     it('waits for the retry when Continue also closes the reconnect dialog', async ()=>{

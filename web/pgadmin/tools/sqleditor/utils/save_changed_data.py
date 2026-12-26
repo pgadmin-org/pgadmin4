@@ -115,6 +115,7 @@ def save_changed_data(changed_data, columns_info, conn, command_obj,
         result_set is not None and not result_set.is_only_result)
     rows_to_delete = []
     updated_rows = {}
+    added_rows = []
 
     # Row insertion through a view is not supported. The grid disables
     # "Add row" and "Paste" when the backend reports can_insert as false
@@ -495,6 +496,7 @@ def save_changed_data(changed_data, columns_info, conn, command_obj,
                     if 'rows' in sel_res and len(sel_res['rows']) > 0:
                         row_added = {
                             item['client_row']: sel_res['rows'][0]}
+                        added_rows.append(sel_res['rows'][0])
                 # For UPDATE returning the saved row: use result directly
                 elif item.get('returning_cols', False):
                     if 'rows' in res and len(res['rows']) > 0:
@@ -583,7 +585,8 @@ def save_changed_data(changed_data, columns_info, conn, command_obj,
             return status, res, query_results, None
 
     if result_set is not None:
-        result_set.add_saved(changed_data, rows_to_delete, updated_rows)
+        result_set.add_saved(
+            changed_data, rows_to_delete, updated_rows, added_rows)
     return status, res, query_results, _rowid
 
 

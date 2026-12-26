@@ -488,34 +488,28 @@ export class ResultSetUtils {
         if (error.response?.status === 428) {
           // Handle 428: Show password dialog.
           return new Promise((resolve, reject) => {
+            const cancel = () => {
+              this.setLoaderText(null);
+              resolve(null);
+            };
             connectServerModal(
               this.queryToolCtx.modal,
               error.response?.data?.result,
-              async (formData) => {
-                try {
-                  await connectServer(
-                    this.api,
-                    this.queryToolCtx.modal,
-                    this.queryToolCtx.params.sid,
-                    this.queryToolCtx.params.user,
-                    formData,
-                    async () => {
-                      let retryRespData = await this.saveData(reqData);
-                      // Set the commit flag to true if the save was successful
-                      this.hasQueryCommitted = true;
-                      pgAdmin.Browser.notifier.success(gettext('Server Connected.'));
-                      resolve(retryRespData);
-                    }
-                  );
-
-                } catch (retryError) {
-                  reject(retryError);
-                }
+              (formData) => {
+                connectServer(
+                  this.api,
+                  this.queryToolCtx.modal,
+                  this.queryToolCtx.params.sid,
+                  this.queryToolCtx.params.user,
+                  formData,
+                  () => {
+                    pgAdmin.Browser.notifier.success(gettext('Server Connected.'));
+                    resolve(this.saveData(reqData));
+                  },
+                  cancel
+                ).catch(reject);
               },
-              () => {
-                this.setLoaderText(null);
-                resolve(null);
-              }
+              cancel
             );
           });
         } else if (error.response && ResultSetUtils.wasDatabaseConnectionLost(error)) {
@@ -1628,6 +1622,11 @@ export function ResultSet() {
   const saveWindow = async (win, title)=>{
     const {changes, clientPK} = win;
     const utils = rsu.current;
+    const execution = utils.executionCount;
+    const executionId = utils.manifest?.id;
+    const isCurrent = ()=>execution === utils.executionCount && executionId === utils.manifest?.id;
+    // Commands before a single grid also prevent a safe refresh.
+    const scoped = !utils.canRefreshQuery();
     const showError = (msg)=>{
       pgAdmin.Browser.notifier.errorText(title ? gettext('%s: %s', title, msg) : msg, 20000);
     };
@@ -1653,7 +1652,7 @@ export function ResultSet() {
         );
       });
       const response = await utils.saveData({
-        ...(utils.manifest?.multiple ? {execution_id: utils.manifest.id, result_index: win.index} : {}),
+        ...(scoped ? {execution_id: executionId, result_index: win.index} : {}),
         updated: changes.updated,
         deleted: changes.deleted,
         delete_all: changes.delete_all,
@@ -1661,8 +1660,8 @@ export function ResultSet() {
         added: added,
         columns: win.columns,
       });
-      // The user chose not to reconnect.
-      if (!response) return null;
+      // A late save must not modify the replacement result or its overlay.
+      if (!response || !isCurrent()) return null;
       const respData = response.data;
 
       try {
@@ -1695,7 +1694,7 @@ export function ResultSet() {
       }
 
       const savedRows = applySave(win.rows, changes, respData.data.query_results, clientPK);
-      if (utils.canRefreshQuery()) {
+      if (!scoped) {
         pageDataOutOfSync.current = true;
       } else {
         // The script must not run again to show the saved values.
@@ -1708,8 +1707,9 @@ export function ResultSet() {
       lastSaveStatus.current = respData.data.transaction_status;
       return savedRows;
     } catch (error) {
+      if (!isCurrent()) return null;
       pageDataOutOfSync.current = false;
-      if (utils.manifest?.multiple && error.response?.status === 410) {
+      if (scoped && error.response?.status === 410) {
         markExpired(win.index);
         showError(gettext('Result expired, so its changes cannot be saved. Copy the values that you need, then run the script again.'));
       } else {
@@ -1719,7 +1719,7 @@ export function ResultSet() {
       }
       return null;
     } finally {
-      setLoaderText(null);
+      if (isCurrent()) setLoaderText(null);
     }
   };
 
