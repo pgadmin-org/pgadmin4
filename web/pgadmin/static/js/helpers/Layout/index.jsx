@@ -29,6 +29,7 @@ import ToolView, { getToolTabParams } from '../../ToolView';
 import { ApplicationStateProvider, useApplicationState } from '../../../../settings/static/ApplicationStateProvider';
 import { BROWSER_PANELS, WORKSPACES } from '../../../../browser/static/js/constants';
 import pgWindow from 'sources/window';
+import { registerMainWindowListener } from '../../utils';
 
 export function TabTitle({id, closable, defaultInternal}) {
   const layoutDocker = React.useContext(LayoutDockerContext);
@@ -116,12 +117,14 @@ export function TabTitle({id, closable, defaultInternal}) {
     };
 
     // Listen to the custom server color update event
-    pgWindow.pgAdmin?.Browser?.Events?.on('pgadmin:server:colors:updated', serverColorsUpdatedHandler);
+    const mainEvents = pgWindow.pgAdmin?.Browser?.Events;
+    const deregisterColors = mainEvents &&
+      registerMainWindowListener(mainEvents, 'pgadmin:server:colors:updated', serverColorsUpdatedHandler);
 
     return ()=>{
       deregister?.();
       activeListener?.();
-      pgWindow.pgAdmin?.Browser?.Events?.off('pgadmin:server:colors:updated', serverColorsUpdatedHandler);
+      deregisterColors?.();
     };
   }, []);
 

@@ -22,6 +22,7 @@ import 'pgadmin.browser.keyboard';
 import gettext from 'sources/gettext';
 import { useApplicationState } from '../../../../../settings/static/ApplicationStateProvider';
 import { LAYOUT_EVENTS } from '../../../../../static/js/helpers/Layout';
+import { registerMainWindowListener } from '../../../../../static/js/utils';
 
 const Root = styled('div')(()=>({
   width: '100%',
@@ -203,7 +204,7 @@ export default function  PsqlComponent({ params, pgAdmin, panelId, panelDocker }
       saveToolData('psql', params,  params.trans_id, null);
     }
 
-    const deregFocus = panelDocker.eventBus.registerListener(LAYOUT_EVENTS.ACTIVE, _.debounce((currentTabId)=>{
+    const deregFocus = registerMainWindowListener(panelDocker.eventBus, LAYOUT_EVENTS.ACTIVE, _.debounce((currentTabId)=>{
       if(panelId == currentTabId) {
         setTerminalSize();
       }

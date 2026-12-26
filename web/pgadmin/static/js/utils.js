@@ -753,3 +753,27 @@ export function registerPageHideHandler(callback,
     window.removeEventListener('pageshow', onPageShow);
   };
 }
+
+/*
+ * Register a listener from a tool on an event bus of the main window, and
+ * remove it when the tool goes away.
+ *
+ * Closing a tool's tab or window discards its document without unmounting its
+ * React components, so effect cleanups do not run. A listener left behind on
+ * the main window would keep the closed tool, with all of its data, in memory.
+ *
+ * Returns a function that removes the listener, for when the component is
+ * unmounted.
+ */
+export function registerMainWindowListener(eventBus, event, callback) {
+  const register = ()=>eventBus.registerListener(event, callback);
+  let deregister = register();
+  const deregisterPageHide = registerPageHideHandler(
+    ()=>deregister?.(),
+    ()=>{ deregister = register(); }
+  );
+  return ()=>{
+    deregisterPageHide();
+    deregister?.();
+  };
+}

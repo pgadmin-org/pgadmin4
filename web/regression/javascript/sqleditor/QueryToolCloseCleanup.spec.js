@@ -1,0 +1,101 @@
+/////////////////////////////////////////////////////////////
+//
+// pgAdmin 4 - PostgreSQL Tools
+//
+// Copyright (C) 2013 - 2026, The pgAdmin Development Team
+// This software is released under the PostgreSQL Licence
+//
+//////////////////////////////////////////////////////////////
+
+// Closing a Query Tool tab or window discards its page without unmounting its
+// React components. Anything it registered on the main window has to be removed
+// on 'pagehide', or the main window keeps the closed tool, with all of its
+// rows, in memory until pgAdmin runs out of it. #11187
+
+jest.mock('sources/url_for', () => ({
+  __esModule: true,
+  default: jest.fn((endpoint) => `/mock/${endpoint}`),
+}));
+jest.mock('../../../pgadmin/static/js/api_instance');
+
+// Only the component's own listeners are under test, so leave out the panels,
+// some of which have ESM-only dependencies that Jest cannot load.
+jest.mock('../../../pgadmin/tools/sqleditor/static/js/components/sections/Query', () => ({__esModule: true, default: () => null}));
+jest.mock('../../../pgadmin/tools/sqleditor/static/js/components/sections/ConnectionBar', () => ({ConnectionBar: () => null}));
+jest.mock('../../../pgadmin/tools/sqleditor/static/js/components/sections/ResultSet', () => ({ResultSet: () => null}));
+jest.mock('../../../pgadmin/tools/sqleditor/static/js/components/sections/StatusBar', () => ({StatusBar: () => null}));
+jest.mock('../../../pgadmin/tools/sqleditor/static/js/components/sections/MainToolBar', () => ({MainToolBar: () => null}));
+jest.mock('../../../pgadmin/tools/sqleditor/static/js/components/sections/QueryHistory', () => ({QueryHistory: () => null}));
+jest.mock('../../../pgadmin/tools/sqleditor/static/js/components/sections/NLQChatPanel', () => ({NLQChatPanel: () => null}));
+
+import { render, act } from '@testing-library/react';
+import pgAdmin from '../fake_pgadmin';
+import { withTheme } from '../fake_theme';
+import EventBus from '../../../pgadmin/static/js/helpers/EventBus';
+import ModalProvider from '../../../pgadmin/static/js/helpers/ModalProvider';
+import getApiInstance, { callFetch } from '../../../pgadmin/static/js/api_instance';
+import { ApplicationStateProvider } from '../../../pgadmin/settings/static/ApplicationStateProvider';
+import QueryToolComponent from '../../../pgadmin/tools/sqleditor/static/js/components/QueryToolComponent.jsx';
+
+describe('Query Tool listeners on the main window', () => {
+  const ThemedQueryTool = withTheme(QueryToolComponent);
+  let mainDocker, mainEvents, originalPgAdmin;
+
+  const renderQueryTool = async () => {
+    let ctrl;
+    await act(async () => {
+      ctrl = render(
+        <ApplicationStateProvider>
+          <ModalProvider>
+            <ThemedQueryTool
+              params={{
+                trans_id: 1, sgid: 1, sid: 1, did: 1, is_query_tool: true, title: 'qt',
+                user: 'postgres', role: '', server_name: 'server', database_name: 'db',
+              }}
+              pgWindow={window} pgAdmin={pgAdmin}
+              qtPanelDocker={mainDocker} qtPanelId="id-query-tool_1"
+            />
+          </ModalProvider>
+        </ApplicationStateProvider>
+      );
+    });
+    return ctrl;
+  };
+
+  beforeEach(() => {
+    originalPgAdmin = window.pgAdmin;
+    pgAdmin.qt_default_placeholder = '%DATABASE%/%USERNAME%@%SERVER%';
+    mainEvents = new EventBus();
+    window.pgAdmin = {...pgAdmin, Browser: {...pgAdmin.Browser, Events: mainEvents}};
+    mainDocker = {eventBus: new EventBus(), find: jest.fn()};
+    getApiInstance.mockReturnValue({
+      get: jest.fn().mockResolvedValue({data: {}}),
+      post: jest.fn().mockResolvedValue({data: {}}),
+    });
+    callFetch.mockResolvedValue({});
+  });
+
+  afterEach(() => {
+    window.pgAdmin = originalPgAdmin;
+  });
+
+  it('are removed when the tab or window is closed', async () => {
+    await renderQueryTool();
+    expect(mainDocker.eventBus._eventListeners).toHaveLength(2);
+    expect(mainEvents._eventListeners.length).toBeGreaterThan(0);
+
+    window.dispatchEvent(new Event('pagehide'));
+
+    expect(mainDocker.eventBus._eventListeners).toHaveLength(0);
+    expect(mainEvents._eventListeners).toHaveLength(0);
+    // The database connection must still be released on close.
+    expect(callFetch).toHaveBeenCalledWith('/mock/sqleditor.close', expect.objectContaining({method: 'DELETE'}));
+  });
+
+  it('are removed when the component is unmounted', async () => {
+    const ctrl = await renderQueryTool();
+    ctrl.unmount();
+    expect(mainDocker.eventBus._eventListeners).toHaveLength(0);
+    expect(mainEvents._eventListeners).toHaveLength(0);
+  });
+});
