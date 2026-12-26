@@ -491,6 +491,14 @@ def create_app(app_name=None):
                     getattr(config, 'SQLITE_TIMEOUT', 500)
                     )
 
+    # config.py imports pgadmin.model before it applies the custom settings, so
+    # the pool settings must be read here and not where db is created.
+    app.config['SQLALCHEMY_ENGINE_OPTIONS'] = {
+        'pool_size': config.CONFIG_DATABASE_CONNECTION_POOL_SIZE,
+        'max_overflow': config.CONFIG_DATABASE_CONNECTION_MAX_OVERFLOW,
+        **app.config.get('SQLALCHEMY_ENGINE_OPTIONS', {})
+    }
+
     # Override USER_DOES_NOT_EXIST and INVALID_PASSWORD messages from flask.
     app.config['SECURITY_MSG_USER_DOES_NOT_EXIST'] = \
         app.config['SECURITY_MSG_INVALID_PASSWORD'] = \

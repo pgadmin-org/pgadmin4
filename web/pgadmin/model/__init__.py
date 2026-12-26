@@ -24,7 +24,6 @@ from flask_sqlalchemy import SQLAlchemy
 from sqlalchemy.ext.mutable import MutableDict
 import sqlalchemy.types as types
 import uuid
-import config
 
 ##########################################################################
 #
@@ -42,10 +41,7 @@ SCHEMA_VERSION = 58
 #
 ##########################################################################
 
-db = SQLAlchemy(
-    engine_options={
-        'pool_size': config.CONFIG_DATABASE_CONNECTION_POOL_SIZE,
-        'max_overflow': config.CONFIG_DATABASE_CONNECTION_MAX_OVERFLOW})
+db = SQLAlchemy()
 
 
 USER_ID = 'user.id'
