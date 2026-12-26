@@ -6,7 +6,7 @@
 // This software is released under the PostgreSQL Licence
 //
 //////////////////////////////////////////////////////////////
-import { Box, Tab, Tabs } from '@mui/material';
+import { Box, Chip, Tab, Tabs } from '@mui/material';
 import { styled } from '@mui/material/styles';
 import React, { useState, useEffect } from 'react';
 import _ from 'lodash';
@@ -513,8 +513,24 @@ function parsePlanData(data, ctx) {
   return retPlan;
 }
 
+function statementLabel(entry, index) {
+  // EXPLAIN itself may be the command tag even for an UPDATE. Use the
+  // leading SQL keyword only as a display hint, never to decide execution.
+  const keyword = entry.sql?.trim().match(/^(?:CREATE\s+TABLE|[a-z]+)/i)?.[0].toUpperCase();
+  const tag = entry.command_tag && entry.command_tag !== 'EXPLAIN' ? entry.command_tag : keyword;
+  return gettext('%s · %s', index + 1, tag || gettext('Statement'));
+}
+
+function statementTabLabel(entry, index) {
+  const label = statementLabel(entry, index);
+  if (entry.status === 'skipped') return gettext('%s (skipped)', label);
+  if (entry.status === 'not_explainable') return gettext('%s (no plan)', label);
+  return label;
+}
+
 export default function Explain({
-  plans=[],
+  plans,
+  explainResults,
   emptyMessage=gettext('Use the Explain/Explain Analyze button to generate the plan for a query. Alternatively, you can also execute "EXPLAIN (FORMAT JSON) [QUERY]".'),
   llmEnabled: llmEnabledProp=false,
   sql='',
@@ -522,7 +538,9 @@ export default function Explain({
   onInsertSQL=null,
 }) {
 
-  const [tabValue, setTabValue] = useState(0);
+  const [selected, setSelected] = useState(0);
+  const index = explainResults?.[selected] ? selected : 0;
+  const statement = explainResults?.[index];
   const [llmEnabled, setLlmEnabled] = useState(llmEnabledProp);
 
   // Fetch LLM status independently to handle timing issues
@@ -539,6 +557,46 @@ export default function Explain({
       });
   }, []);
 
+  const activePlans = React.useMemo(()=>{
+    if (!statement) return plans;
+    return statement.plan ? _.castArray(statement.plan) : [];
+  }, [statement, plans]);
+  const planView = <ExplainPlan key={index} plans={activePlans}
+    sql={statement?.sql ?? sql} llmEnabled={llmEnabled} transId={transId}
+    emptyMessage={emptyMessage} onInsertSQL={onInsertSQL} />;
+  if (!statement || (explainResults.length === 1 && statement.status === 'ok')) return planView;
+
+  return (
+    <Box sx={{height: '100%', display: 'flex', flexDirection: 'column'}}>
+      {explainResults.length > 1 &&
+        <Tabs value={index} onChange={(_event, value)=>setSelected(value)}
+          variant="scrollable" scrollButtons="auto" aria-label={gettext('Explain statements')}
+          sx={{borderBottom: 1, borderColor: 'divider', flexShrink: 0}}>
+          {explainResults.map((entry, i)=>
+            <Tab key={entry.statement_index ?? i} label={statementTabLabel(entry, i)} />
+          )}
+        </Tabs>}
+      <Box sx={{flex: 1, minHeight: 0, overflow: 'auto'}}>
+        {statement.status === 'ok' ? planView :
+          <Box role="tabpanel" aria-label={gettext('Statement details')}
+            sx={{p: 2, m: 2, border: 1, borderRadius: 1, borderColor: 'divider'}}>
+            <Box sx={{display: 'flex', gap: 1, alignItems: 'center', flexWrap: 'wrap'}}>
+              <strong>{gettext('Statement %s', statementLabel(statement, index))}</strong>
+              <Chip size="small" label={statement.status === 'skipped' ? gettext('Skipped') : gettext('Not explainable')} />
+            </Box>
+            <Box component="p">{statement.message || gettext('No execution plan is available for this statement.')}</Box>
+            {statement.rows_affected != null && <Box>{gettext('Rows affected: %s', statement.rows_affected)}</Box>}
+            <Box component="pre" sx={{whiteSpace: 'pre-wrap', overflowWrap: 'anywhere', m: 0}}>
+              {statement.sql}
+            </Box>
+          </Box>}
+      </Box>
+    </Box>
+  );
+}
+
+function ExplainPlan({plans, emptyMessage, sql, transId, llmEnabled, onInsertSQL}) {
+  const [tabValue, setTabValue] = useState(0);
   let ctx = React.useRef({});
   let planData = React.useMemo(()=>{
     ctx.current = {
@@ -617,11 +675,24 @@ export default function Explain({
   );
 }
 
-Explain.propTypes = {
-  plans: PropTypes.array.isRequired,
+ExplainPlan.propTypes = {
+  plans: PropTypes.array,
   emptyMessage: PropTypes.string,
   llmEnabled: PropTypes.bool,
   sql: PropTypes.string,
   transId: PropTypes.oneOfType([PropTypes.string, PropTypes.number]),
   onInsertSQL: PropTypes.func,
+};
+
+Explain.propTypes = {
+  ...ExplainPlan.propTypes,
+  explainResults: PropTypes.arrayOf(PropTypes.shape({
+    statement_index: PropTypes.number,
+    sql: PropTypes.string,
+    status: PropTypes.oneOf(['ok', 'skipped', 'not_explainable']),
+    plan: PropTypes.oneOfType([PropTypes.array, PropTypes.object]),
+    command_tag: PropTypes.string,
+    rows_affected: PropTypes.number,
+    message: PropTypes.string,
+  })),
 };

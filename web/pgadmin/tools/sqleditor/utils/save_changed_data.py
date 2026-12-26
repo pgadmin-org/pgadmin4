@@ -85,7 +85,8 @@ def _is_view_command(command_obj):
 
 
 def save_changed_data(changed_data, columns_info, conn, command_obj,
-                      client_primary_key, auto_commit=True):
+                      client_primary_key, auto_commit=True,
+                      result_set=None, result_cursor=None):
     """
     This function is used to save the data into the database.
     Depending on condition it will either update or insert the
@@ -98,6 +99,9 @@ def save_changed_data(changed_data, columns_info, conn, command_obj,
         columns_info: session_obj['columns_info']
         client_primary_key: session_obj['client_primary_key']
         auto_commit: If the changes should be committed automatically.
+        result_set: The EditableResultSet the changes are to, if it is one
+        of the results of a script.
+        result_cursor: A cursor on that result.
     """
     status = False
     res = None
@@ -105,6 +109,12 @@ def save_changed_data(changed_data, columns_info, conn, command_obj,
     operations = ('added', 'updated', 'deleted')
     list_of_sql = {}
     _rowid = None
+    # Whether to refuse a change if it is not to the rows it is meant for.
+    # With a single result this is only done for views.
+    check_rows = _is_view_command(command_obj) or (
+        result_set is not None and not result_set.is_only_result)
+    rows_to_delete = []
+    updated_rows = {}
 
     # Row insertion through a view is not supported. The grid disables
     # "Add row" and "Paste" when the backend reports can_insert as false
@@ -339,7 +349,11 @@ def save_changed_data(changed_data, columns_info, conn, command_obj,
             _, primary_keys = command_obj.get_primary_keys()
             keys = list(primary_keys.keys())
             no_of_keys = len(keys)
-            if delete_all:
+            if result_set is not None:
+                rows_to_delete = result_set.get_rows_to_delete(
+                    changed_data[of_type].values(),
+                    result_cursor if delete_all else None)
+            elif delete_all:
                 # for delete all, we'll need all the row primary key
                 # values.
                 status, result = \
@@ -447,8 +461,7 @@ def save_changed_data(changed_data, columns_info, conn, command_obj,
                 # clause: no columns come back, so no fetchall() is
                 # attempted, only cur.rowcount is captured.
                 needs_rows_affected = (
-                    _is_view_command(command_obj) and
-                    opr in ('updated', 'deleted')
+                    check_rows and opr in ('updated', 'deleted')
                 )
 
                 try:
@@ -487,12 +500,14 @@ def save_changed_data(changed_data, columns_info, conn, command_obj,
                     if 'rows' in res and len(res['rows']) > 0:
                         row_added = {
                             item['client_row']: res['rows'][0]}
+                        updated_rows.update(row_added)
 
                 rows_affected = conn.rows_affected()
 
-                # Safety net for views only (tables are already protected
-                # by a real PRIMARY KEY constraint, so this can never
-                # trigger for them): a view's apparent primary key is
+                # Safety net for views, and for tables if there are several
+                # result sets. A table is protected by a real PRIMARY KEY
+                # constraint, but the row may be gone or have another key
+                # by now. A view's apparent primary key is
                 # only as reliable as its column names, and a renamed/
                 # aliased column that happens to share a name with the
                 # base table's real PK (e.g. `SELECT legacy AS id, id AS
@@ -502,7 +517,15 @@ def save_changed_data(changed_data, columns_info, conn, command_obj,
                 # rewriting more rows than intended.
                 expected_rows = item.get('expected_rows', 1)
                 if needs_rows_affected and rows_affected != expected_rows:
-                    if rows_affected > expected_rows:
+                    if not _is_view_command(command_obj):
+                        msg = gettext(
+                            'This change was not applied: it would have '
+                            'affected %(actual)s row(s) of the table '
+                            'instead of the %(expected)s expected. The '
+                            'row(s) may have been changed or deleted since '
+                            'the query was run; run it again and retry.'
+                        )
+                    elif rows_affected > expected_rows:
                         msg = gettext(
                             'This change was not applied: it would have '
                             'affected %(actual)s row(s) in the '
@@ -559,6 +582,8 @@ def save_changed_data(changed_data, columns_info, conn, command_obj,
         if not status:
             return status, res, query_results, None
 
+    if result_set is not None:
+        result_set.add_saved(changed_data, rows_to_delete, updated_rows)
     return status, res, query_results, _rowid
 
 

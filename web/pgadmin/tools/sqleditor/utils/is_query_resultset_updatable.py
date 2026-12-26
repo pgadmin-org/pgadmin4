@@ -31,7 +31,7 @@ from pgadmin.utils.exception import ExecuteError
 from pgadmin.utils.constants import SERVER_CONNECTION_CLOSED
 
 
-def is_query_resultset_updatable(conn, sql_path):
+def is_query_resultset_updatable(conn, sql_path, columns_info=None):
     """
         This function is used to check whether the last successful query
         produced editable results.
@@ -40,8 +40,12 @@ def is_query_resultset_updatable(conn, sql_path):
             conn: Connection object.
             sql_path: the path to the sql templates
                       primary_keys.sql & columns.sql.
+            columns_info: the columns of the results to check, if they are
+                      not those of the last query. Changed to tell which of
+                      them are editable.
     """
-    columns_info = conn.get_column_info()
+    if columns_info is None:
+        columns_info = conn.get_column_info()
 
     if columns_info is None or len(columns_info) < 1:
         return return_not_updatable()

@@ -19,12 +19,42 @@ from config import DATA_RESULT_ROWS_PER_PAGE
 
 GEOMETRY_VIEWER_CRS_CHOICES = ('EPSG:3857', 'EPSG:4326', 'EPSG:3395')
 
+# Range of the 'Maximum result sets' preference; 0 means that there is no
+# limit.
+MIN_RESULT_SETS = 0
+MAX_RESULT_SETS = 1000
+
 
 def get_display_bytea_as_hex():
     """Return the current user's 'Show binary data as hex?' preference."""
     from pgadmin.utils.preferences import Preferences
     return bool(Preferences.module('sqleditor').preference(
         'display_bytea_as_hex').get())
+
+
+def get_max_result_sets():
+    """
+    Return the number of result sets to keep when a script returns several,
+    0 to keep them all, or None if only the last one is to be shown.
+    """
+    from pgadmin.utils.preferences import Preferences
+    preferences = Preferences.module('sqleditor')
+    if not preferences.preference('multi_result_sets').get():
+        return None
+    return min(max(int(preferences.preference('max_result_sets').get()),
+                   MIN_RESULT_SETS), MAX_RESULT_SETS)
+
+
+def are_multi_result_sets_editable():
+    """
+    Return whether each result set of a script that returns several can be
+    edited.
+    """
+    from pgadmin.utils.preferences import Preferences
+    preferences = Preferences.module('sqleditor')
+    return bool(
+        preferences.preference('multi_result_sets').get() and
+        preferences.preference('multi_result_sets_editable').get())
 
 
 def resolve_geometry_viewer_provider_defaults():
@@ -466,6 +496,41 @@ def register_query_tool_preferences(self):
                          'batch. Changing this value will override the '
                          'DATA_RESULT_ROWS_PER_PAGE setting from the config '
                          'file.')
+    )
+
+    self.multi_result_sets = self.preference.register(
+        'Results_grid', 'multi_result_sets',
+        gettext("Show all result sets?"), 'boolean',
+        False, category_label=PREF_LABEL_RESULTS_GRID,
+        help_str=gettext('If set to True, every result set returned by a '
+                         'script with several statements can be shown. If '
+                         'set to False, only the result of the last '
+                         'statement is shown. Not used with a server cursor. '
+                         'Takes effect the next time a query is run.')
+    )
+
+    self.multi_result_sets_editable = self.preference.register(
+        'Results_grid', 'multi_result_sets_editable',
+        gettext("Allow editing in multiple result sets?"), 'boolean',
+        False, category_label=PREF_LABEL_RESULTS_GRID,
+        help_str=gettext('If set to True, each result set of a script that '
+                         'returns several can be edited, if it could be '
+                         'when its query is run alone. If set to False, '
+                         'they are read-only. Only used if all result sets '
+                         'are shown.')
+    )
+
+    self.max_result_sets = self.preference.register(
+        'Results_grid', 'max_result_sets',
+        gettext("Maximum result sets"), 'integer', 0,
+        min_val=MIN_RESULT_SETS, max_val=MAX_RESULT_SETS,
+        category_label=PREF_LABEL_RESULTS_GRID,
+        help_str=gettext('The number of result sets to keep when a script '
+                         'returns several. The most recent ones are kept. '
+                         'Set to 0 to keep them all. All the rows of the '
+                         'result sets kept stay in the memory of the pgAdmin '
+                         'server until the next query is run or the Query '
+                         'Tool is closed.')
     )
 
     self.results_grid_font_size = self.preference.register(

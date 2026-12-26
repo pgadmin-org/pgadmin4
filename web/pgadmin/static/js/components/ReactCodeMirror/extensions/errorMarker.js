@@ -28,9 +28,12 @@ export const errorMakerField = StateField.define({
       if (e.value.clear) {
         return Decoration.none;
       }
-      underlines = underlines.update({
-        add: [errorMakerDeco.range(e.value.from, e.value.to)]
-      });
+      // A mapped range may collapse when its text is deleted.
+      if (e.value.from < e.value.to) {
+        underlines = underlines.update({
+          add: [errorMakerDeco.range(e.value.from, e.value.to)]
+        });
+      }
     }
     return underlines;
   },

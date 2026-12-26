@@ -84,6 +84,74 @@ export async function registerAutocomplete(editor, api, transId) {
   }, {activateOnTypingDelay: AUTOCOMPLETE_DEBOUNCE_MS});
 }
 
+// PostgreSQL positions are one-based within the submitted SQL. CodeMirror
+// uses one-based lines but zero-based offsets in the entire document.
+export function highlightError(cmObj, error, executeCursor) {
+  cmObj.removeErrorMark();
+  const result = error?.errormsg ?? error;
+  const data = error?.data ?? {};
+  const line = /LINE (\d+)/.exec(result);
+  const char = /Character: (\d+)/.exec(result);
+  if (!line || !char || !Number(line[1]) || !Number(char[1])) return;
+
+  const {doc, selection} = cmObj.state;
+  const selected = cmObj.getSelection();
+  let offset = 0;
+  let origQueryLen = doc.length;
+  if (selected.trim()) {
+    const sel = selection.main;
+    offset = Math.min(sel.from, sel.to);
+    origQueryLen = Math.min(selected.length, sel.to - sel.from);
+  } else if (executeCursor) {
+    const query = cmObj.getQueryAt(selection.main.head);
+    if (!query?.value) return;
+    // getQueryAt trims whitespace from the text, but not its boundaries.
+    const raw = doc.sliceString(query.from, query.to);
+    offset = query.from + raw.length - raw.trimStart().length;
+    origQueryLen = query.value.length;
+  }
+
+  const firstLine = doc.lineAt(offset);
+  const statementLine = firstLine.number + (data.statement_start_line ?? 1) - 1;
+  const errorLineNo = statementLine + Number(line[1]) - 1;
+  if (!Number.isInteger(statementLine) || statementLine < firstLine.number ||
+      errorLineNo > doc.lines) return;
+  const lineStart = statementLine === firstLine.number ? offset : doc.line(statementLine).from;
+  const source = doc.sliceString(offset, offset + origQueryLen);
+  // PostgreSQL and the Python splitter count Unicode code points. CodeMirror
+  // positions count UTF-16 units. Convert only on the error path.
+  const characters = Array.from(source);
+  const statementStart = data.statement_start ??
+    (Array.from(doc.sliceString(offset, lineStart)).length + (data.statement_start_col ?? 0));
+  const prefix = data.explain_prefix_length ?? Math.max(0, (data.explain_query_length || 0) - characters.length);
+  const position = statementStart + Number(char[1]) - 1 - prefix;
+  if (!Number.isInteger(position) || position < 0 || position >= characters.length) return;
+  const errorLine = cmObj.getLine(errorLineNo);
+  // Line starts include one character per newline, including blank lines.
+  const prevLineChars = doc.line(errorLineNo).from - offset;
+  const column = characters.slice(0, position).join('').length - prevLineChars;
+  const startMarker = Math.max(0, Math.min(column, errorLine.length));
+  const remaining = offset + origQueryLen - doc.line(errorLineNo).from;
+  const space = errorLine.indexOf(' ', startMarker);
+  const endMarker = Math.min(remaining, space < 0 ? errorLine.length : space);
+  if (!Number.isInteger(startMarker) || endMarker <= startMarker) return;
+  cmObj.setErrorMark({line: errorLineNo, pos: startMarker}, {line: errorLineNo, pos: endMarker});
+  cmObj.focus();
+  cmObj.setCursor(errorLineNo, endMarker);
+}
+
+export function getExecutionSql(editor, {explainObject, executeCursor, multiResults, macroSQL}) {
+  const selection = editor.getSelection();
+  // Multiple empty cursors can produce whitespace alone.
+  const selected = selection?.trim() ? selection : '';
+  if (macroSQL) return macroSQL.replace(/\$SELECTION\$/gi, selected);
+  if (selected) return selected;
+  if (explainObject ? !multiResults : executeCursor) {
+    return editor.getQueryAt(editor.state.selection.main.head)?.value || '';
+  }
+  return editor.getValue() || '';
+}
+
 export default function Query({onTextSelect, setQtStatePartial}) {
   const editor = React.useRef();
   const eventBus = useContext(QueryToolEventsContext);
@@ -119,102 +187,19 @@ export default function Query({onTextSelect, setQtStatePartial}) {
     return pendingSave;
   };
 
-  const highlightError = (cmObj, {errormsg: result, data}, executeCursor)=>{
-    let errorLineNo = 0,
-      startMarker = 0,
-      endMarker = 0,
-      selectedLineNo = 1,
-      origQueryLen = cmObj.getValue().length;
+  const multiResults = React.useRef(false);
+  multiResults.current = Boolean(queryToolCtx.preferences.sqleditor.multi_result_sets);
 
-    cmObj.removeErrorMark();
-
-    // In case of selection we need to find the actual line no
-    if (cmObj.getSelection().length > 0 || executeCursor) {
-      selectedLineNo = cmObj.getCurrentLineNo();
-      origQueryLen = cmObj.getLine(selectedLineNo).length;
-    }
-
-    // Fetch the LINE string using regex from the result
-    let line = /LINE (\d+)/.exec(result),
-      // Fetch the Character string using regex from the result
-      char = /Character: (\d+)/.exec(result);
-
-    // If line and character is null then no need to mark
-    if (line != null && char != null) {
-      errorLineNo = parseInt(line[1]) + selectedLineNo - 1;
-      let errorCharNo = parseInt(char[1]) - 1;
-
-      /* If explain query has been run we need to
-        calculate the character number.
-      */
-      if(data.explain_query_length) {
-        let explainQueryLen = data.explain_query_length - parseInt(char[1]);
-        errorCharNo = origQueryLen - explainQueryLen - 1;
-      }
-
-      /* We need to loop through each line till the error line and
-        * count the total no of character to figure out the actual
-        * starting/ending marker point for the individual line. We
-        * have also added 1 per line for the "\n" character.
-        */
-      let prevLineChars = 0;
-      for (let i = selectedLineNo; i < errorLineNo; i++)
-        prevLineChars += cmObj.getLine(i).length;
-
-      /* Marker starting point for the individual line is
-        * equal to error character index minus total no of
-        * character till the error line starts.
-        */
-      startMarker = errorCharNo - prevLineChars;
-
-      // Find the next space from the character or end of line
-      let errorLine = cmObj.getLine(errorLineNo);
-
-      if (_.isUndefined(errorLine)) return;
-      endMarker = errorLine.indexOf(' ', startMarker);
-      if (endMarker < 0)
-        endMarker = errorLine.length;
-
-      // Mark the error text
-      cmObj.setErrorMark({
-        line: errorLineNo,
-        pos: startMarker,
-      }, {
-        line: errorLineNo,
-        pos: endMarker,
-      });
-
-      cmObj.focus();
-      cmObj.setCursor(errorLineNo, endMarker);
-    }
-  };
   const triggerExecution = (explainObject, macroSQL, executeCursor=false)=>{
     if(queryToolCtx.params.is_query_tool) {
-      let external = null;
-      let query = editor.current?.getSelection();
-      /* getSelection() flattens all selection ranges joined by the line
-       * separator (to support running non-continuous highlighted blocks).
-       * When nothing is actually highlighted this can still yield a
-       * whitespace-only string (e.g. several empty cursors joined by
-       * newlines), which is truthy and would suppress the cursor /
-       * whole-editor fallbacks below - making ALT+F5 (Execute query) do
-       * nothing. Treat a whitespace-only selection as no selection. #10109 */
-      if(!query?.trim()) {
-        query = '';
-      }
-      if(!_.isEmpty(macroSQL)) {
-        const regex = /\$SELECTION\$/gi;
-        query =  macroSQL.replace(regex, query);
-        external = true;
-      } else if(executeCursor || explainObject) {
-        /* Execute query at cursor position or explain query at cursor position */
-        query = query || editor.current?.getQueryAt(editor.current?.state.selection.main.head).value || '';
-      } else {
-        /* Normal execution */
-        query = query || editor.current?.getValue() || '';
-      }
+      const query = getExecutionSql(editor.current, {
+        explainObject, executeCursor, macroSQL, multiResults: multiResults.current,
+      });
       if(query) {
-        eventBus.fireEvent(QUERY_TOOL_EVENTS.EXECUTION_START, query, {explainObject, macroSQL, external, executeCursor});
+        eventBus.fireEvent(QUERY_TOOL_EVENTS.EXECUTION_START, query, {
+          explainObject, macroSQL, external: Boolean(macroSQL),
+          executeCursor: explainObject ? !multiResults.current : executeCursor,
+        });
       }
     } else {
       eventBus.fireEvent(QUERY_TOOL_EVENTS.EXECUTION_START, null, {});

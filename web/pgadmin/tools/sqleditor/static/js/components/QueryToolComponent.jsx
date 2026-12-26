@@ -810,9 +810,14 @@ export default function QueryToolComponent({params, pgWindow, pgAdmin, selectedN
   }, [qtState.params.title]);
 
 
-  const updateQueryToolConnection = (connectionData, isNew=false)=>{
+  const updateQueryToolConnection = async (connectionData, isNew=false)=>{
     let currSelectedConn = _.find(qtState.connection_list, (c)=>c.is_selected);
     let currConnected = qtState.connected;
+
+    /* Changing the connection drops the results */
+    if(!await (confirmUnsavedRef.current?.() ?? true)) {
+      throw connectionCancelledError();
+    }
 
     const selectConn = (newConnData, connected=false, obtainingConn=true)=>{
       setQtStatePartial((prevQtState)=>{
@@ -1080,6 +1085,9 @@ export default function QueryToolComponent({params, pgWindow, pgAdmin, selectedN
     eventBus.current.fireEvent(QUERY_TOOL_EVENTS.FOCUS_PANEL, PANELS.QUERY);
   }, []);
 
+  /* Set by the Data Output panel, to ask about unsaved changes to results */
+  const confirmUnsavedRef = useRef(null);
+
   const keepTabInCloseBatch = useCallback(()=>{
     qtPanelDocker.retainTabInCloseQueue?.(qtPanelId);
   }, [qtPanelDocker, qtPanelId]);
@@ -1089,6 +1097,7 @@ export default function QueryToolComponent({params, pgWindow, pgAdmin, selectedN
     api: api,
     modal: modal,
     keepTabInCloseBatch: keepTabInCloseBatch,
+    confirmUnsavedRef: confirmUnsavedRef,
     params: qtState.params,
     server_cursor: qtState.server_cursor,
     preferences: qtState.preferences,

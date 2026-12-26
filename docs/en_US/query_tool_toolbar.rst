@@ -64,7 +64,10 @@ Filter/Limit Options
    |                      |                                                                                                   |                |
    |                      |  * Click *Remove Sort/Filter* to remove any previously selected sort or filtering options.        |                |
    +----------------------+---------------------------------------------------------------------------------------------------+----------------+
-   | Limit Selector       | Select a value in the *Limit Selector* to limit the size of the dataset to a number of rows.      | Option/Alt + R |
+   | Limit Selector       | Select a value in the *Limit Selector* (*No limit*, *100*, *500*, or *1000*) to limit the size of | Option/Alt + R |
+   |                      | the dataset to a number of rows. In Query Tool mode, the limit applies per result set on the next |                |
+   |                      | execution (changing the selection does not auto-execute the query), truncated result sets are     |                |
+   |                      | marked read-only (``N+ rows``), and exports are scoped to the retained rows.                      |                |
    +----------------------+---------------------------------------------------------------------------------------------------+----------------+
 
 Query Editing Options
@@ -132,9 +135,11 @@ Query Execution
    +----------------------+---------------------------------------------------------------------------------------------------+----------------+
    | *Explain*            | Click the *Explain* icon to view an explanation plan for the current query. The result of the     | F7             |
    |                      | EXPLAIN is displayed graphically on the *Explain* tab of the output panel, and in text            |                |
-   |                      | form on the *Data Output* tab.                                                                    |                |
+   |                      | form on the *Data Output* tab. When *Show all result sets?* is enabled, explains all explainable  |                |
+   |                      | statements in the editor (or selection) using a statement selector bar in the *Explain* panel.    |                |
    +----------------------+---------------------------------------------------------------------------------------------------+----------------+
-   | *Explain analyze*    | Click the *Explain analyze* icon to invoke an EXPLAIN ANALYZE command on the current query.       | Shift + F7     |
+   | *Explain analyze*    | Click the *Explain analyze* icon to invoke an EXPLAIN ANALYZE command on the current query (or on | Shift + F7     |
+   |                      | all explainable statements in the editor or selection when *Show all result sets?* is enabled).   |                |
    |                      |                                                                                                   |                |
    |                      | Navigate through the *Explain Options* menu to select options for the EXPLAIN command:            |                |
    |                      |                                                                                                   |                |
@@ -217,14 +222,15 @@ Data Editing Options
    |                      | when you click the *Save Data Changes* icon.                                                      |                |
    +----------------------+---------------------------------------------------------------------------------------------------+----------------+
    | *Save Data Changes*  | Click the *Save Data Changes* icon to save data changes (insert, update, or delete) in the Data   | F6             |
-   |                      | Output Panel to the server.                                                                       |                |
+   |                      | Output Panel to the server. When multiple result sets are displayed, saves only the active tab.   |                |
    +----------------------+---------------------------------------------------------------------------------------------------+----------------+
-   | *Save results to*    | Click the Save results to file icon to save the result set of the current query. By               | F8             |
-   | *file*               | default it is saved as a delimited text file (CSV, if the field separator is set to a             |                |
-   |                      | comma). Use the adjacent drop-down list to instead save the results as JSON or XML.               |                |
-   |                      | This button is only enabled when a query has been executed and there are results in               |                |
-   |                      | the data grid. You can specify the CSV/TXT settings (including the output file encoding           |                |
-   |                      | and byte order mark) in the Preferences dialog under Query Tool -> CSV/TXT Output.                |                |
+   | *Save results to*    | Click the Save results to file icon to save the result set of the current query (or the active    | F8             |
+   | *file*               | result set tab when multiple result sets are displayed). By default it is saved as a delimited    |                |
+   |                      | text file (CSV, if the field separator is set to a comma). Use the adjacent drop-down list to     |                |
+   |                      | instead save the results as JSON or XML. This button is only enabled when a query has been        |                |
+   |                      | executed and there are results in the data grid. If a row limit truncated the result set, only    |                |
+   |                      | the retained rows are exported. You can specify the CSV/TXT settings (including the output file   |                |
+   |                      | encoding and byte order mark) in the Preferences dialog under Query Tool -> CSV/TXT Output.       |                |
    +----------------------+---------------------------------------------------------------------------------------------------+----------------+
    | Graph Visualiser     | Use the Graph Visualiser button to generate graphs of the query results.                          |                |
    +----------------------+---------------------------------------------------------------------------------------------------+----------------+

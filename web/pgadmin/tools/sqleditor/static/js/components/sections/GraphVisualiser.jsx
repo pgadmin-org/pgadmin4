@@ -13,6 +13,7 @@ import React, { useContext, useState, useMemo, useEffect } from 'react';
 import gettext from 'sources/gettext';
 import PropTypes from 'prop-types';
 import url_for from 'sources/url_for';
+import { resultUrl } from './resultSets';
 import Loader from 'sources/components/Loader';
 import { Box, useTheme } from '@mui/material';
 import ShowChartRoundedIcon from '@mui/icons-material/ShowChartRounded';
@@ -237,7 +238,9 @@ function getGraphDataSet(graphType, rows, columns, xaxis, yaxis, queryToolCtx, t
   };
 }
 
-export function GraphVisualiser({initColumns}) {
+export function GraphVisualiser({initColumns, initParams}) {
+  const params = React.useRef(initParams);
+  const request = React.useRef(0);
 
   const chartObjRef = React.useRef();
   const contentRef = React.useRef();
@@ -295,7 +298,10 @@ export function GraphVisualiser({initColumns}) {
     });
     contentResizeObserver.observe(contentRef.current);
 
-    const resetGraphVisualiser = (newColumns)=>{
+    const resetGraphVisualiser = (newColumns, nextParams)=>{
+      params.current = nextParams;
+      request.current++;
+      setLoaderText('');
       setGraphData([{'datasets': []}, 0]);
       // Check the previously selected X axis column is exist in the list of
       // new columns. If exists then set that as it is.
@@ -358,7 +364,18 @@ export function GraphVisualiser({initColumns}) {
       'limit': queryToolCtx.preferences.sqleditor.row_limit
     });
 
-    let res = await queryToolCtx.api.get(url);
+    const id = ++request.current;
+    let res;
+    try {
+      res = await queryToolCtx.api.get(resultUrl(url, params.current));
+    } catch (error) {
+      if (id === request.current) {
+        setLoaderText('');
+        eventBus.fireEvent(QUERY_TOOL_EVENTS.HANDLE_API_ERROR, error);
+      }
+      return;
+    }
+    if (id !== request.current) return;
 
     setLoaderText(gettext('Rendering data points...'));
     // Set the Graph Data
@@ -457,5 +474,6 @@ export function GraphVisualiser({initColumns}) {
   );
 }
 GraphVisualiser.propTypes = {
+  initParams: PropTypes.object,
   initColumns: PropTypes.array
 };

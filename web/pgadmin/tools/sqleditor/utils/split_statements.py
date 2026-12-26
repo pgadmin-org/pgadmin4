@@ -1,0 +1,163 @@
+##########################################################################
+#
+# pgAdmin 4 - PostgreSQL Tools
+#
+# Copyright (C) 2013 - 2026, The pgAdmin Development Team
+# This software is released under the PostgreSQL Licence
+#
+##########################################################################
+
+"""Split a script into its statements, by the rules PostgreSQL has for them.
+
+sqlparse is not used for this. It joins or breaks statements that are common
+in PostgreSQL, such as those with the string 'C:\\' or the operator #>.
+"""
+
+import re
+
+# What a script consists of, as far as finding the end of a statement goes.
+_TOKENS = r"""
+    (?P<space>\s+)
+  | (?P<comment>--[^\r\n]*|/\*)
+  | (?P<dollar>\$(?:[^\W\d]\w*)?\$)
+  | (?P<word>[^\W\d][\w$]*)
+  | (?P<other>"(?:[^"]|"")*(?:"|\Z)|[$]?\d[\w$]*|.)
+"""
+_ESCAPED_STRING = r"'(?:[^'\\]|\\.|'')*(?:'|\Z)"
+_STRING = r"'(?:[^']|'')*(?:'|\Z)"
+
+_FLAGS = re.VERBOSE | re.DOTALL
+_STANDARD = re.compile(
+    '(?P<string>[eE]' + _ESCAPED_STRING + '|' + _STRING + ')|' + _TOKENS,
+    _FLAGS)
+_NOT_STANDARD = re.compile(
+    '(?P<string>[eE]?' + _ESCAPED_STRING + ')|' + _TOKENS, _FLAGS)
+_COMMENT_EDGE = re.compile(r'/\*|\*/')
+
+_EXPLAINABLE = {'SELECT', 'INSERT', 'UPDATE', 'DELETE', 'MERGE', 'VALUES',
+                'TABLE', 'WITH', 'EXECUTE', 'DECLARE'}
+
+
+def split_statements(sql, standard_strings=True):
+    """
+    Split a script into its statements.
+
+    Args:
+        sql: the script
+        standard_strings: False if the server's standard_conforming_strings
+        setting is off, so that a backslash escapes in any string.
+
+    Returns:
+        A list with a dict for each statement, leaving out empty ones:
+        * sql - its text, without the semicolon.
+        * start - the position of the text in the script, from 0.
+        * start_line - the line that is on, from 1.
+        * start_col - the position in that line, from 0.
+        * words - its keywords and names in upper case, except for those that
+          are quoted, or that are in parentheses after the first one.
+    """
+    pattern = _STANDARD if standard_strings else _NOT_STANDARD
+    statements = []
+    start = pos = depth = blocks = 0
+    has_tokens = False
+    words = []
+    # The last tokens, to tell keywords from names such as begin.atomic.
+    last = ()
+
+    def add(end):
+        text = sql[start:end]
+        if has_tokens:
+            begin = start + len(text) - len(text.lstrip())
+            statements.append({
+                'sql': text.strip(),
+                'start': begin,
+                'start_line': sql.count('\n', 0, begin) + 1,
+                'start_col': begin - sql.rfind('\n', 0, begin) - 1,
+                'words': words
+            })
+
+    while pos < len(sql):
+        match = pattern.match(sql, pos)
+        kind, token = match.lastgroup, match.group()
+        end = match.end()
+        if kind == 'comment':
+            pos = _end_of_comment(sql, pos) if token == '/*' else end
+            continue
+        if kind == 'space':
+            pos = end
+            continue
+
+        if token == ';' and depth == 0 and blocks == 0:
+            add(pos)
+            start = end
+            has_tokens = False
+            words = []
+        else:
+            has_tokens = True
+        last = (*last[-2:], token.upper())
+
+        if kind == 'dollar':
+            closing = sql.find(token, end)
+            end = closing + len(token) if closing >= 0 else len(sql)
+        elif kind == 'word' and (depth == 0 or not words):
+            # The first one counts in (SELECT 1) UNION SELECT 2 too.
+            words.append(token.upper())
+            blocks = _count_blocks(words, last, blocks)
+        elif token == '(':
+            depth += 1
+        elif token == ')':
+            depth = max(depth - 1, 0)
+        pos = end
+
+    add(len(sql))
+    return statements
+
+
+def _end_of_comment(sql, pos):
+    """Return the end of the comment at pos. They can be nested."""
+    depth = 0
+    for match in _COMMENT_EDGE.finditer(sql, pos):
+        depth += 1 if match.group() == '/*' else -1
+        if depth == 0:
+            return match.end()
+    return len(sql)
+
+
+def _count_blocks(words, last, blocks):
+    """
+    Return the number of blocks that are open after the last word. The body
+    of a function or procedure can be written as BEGIN ATOMIC ... END, with
+    semicolons in it.
+
+    Args:
+        words: those of the statement so far, see split_statements()
+        last: the last three tokens, including punctuation, in upper case
+        blocks: the number of blocks that were open before the last word
+    """
+    if words[0] != 'CREATE' or not {'FUNCTION', 'PROCEDURE'} & set(words[1:4]):
+        return blocks
+    # The body comes after the arguments, and a name has a dot before it.
+    if blocks == 0:
+        return int(last[1:] == ('BEGIN', 'ATOMIC') and last[0] != '.')
+    # They are names in SELECT t.end and SELECT 1 AS end.
+    if last[-2] in ('.', 'AS'):
+        return blocks
+    return blocks + {'CASE': 1, 'END': -1}.get(last[-1], 0)
+
+
+def is_explainable(words):
+    """
+    Return whether EXPLAIN gives the plan of a statement.
+
+    REFRESH MATERIALIZED VIEW is not among them. EXPLAIN accepts it, but
+    returns no plan, and doesn't refresh the view even with ANALYZE.
+
+    Args:
+        words: from split_statements()
+    """
+    if not words:
+        return False
+    if words[0] == 'CREATE':
+        return 'AS' in words and (
+            'TABLE' in words[1:4] or words[1:3] == ['MATERIALIZED', 'VIEW'])
+    return words[0] in _EXPLAINABLE

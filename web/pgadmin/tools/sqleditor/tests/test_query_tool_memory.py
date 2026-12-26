@@ -33,7 +33,7 @@ from regression.python_test_utils import test_utils as utils
 
 class QueryToolMemoryTest(BaseTestGenerator):
     scenarios = [
-        ('Results of earlier statements are freed',
+        ('Results of earlier statements are freed if they are not shown',
          dict(check='check_earlier_results')),
         ('Initialising a tab again releases its idle connection',
          dict(check='check_reinitialise_idle')),
@@ -75,8 +75,10 @@ class QueryToolMemoryTest(BaseTestGenerator):
         getattr(self, self.check)()
 
     def check_earlier_results(self):
-        data = self._execute(
-            "SELECT generate_series(1, 5000); SELECT 1; SELECT 'shown' AS a;")
+        with patch('pgadmin.tools.sqleditor.utils.start_running_query.'
+                   'get_max_result_sets', return_value=None):
+            data = self._execute("SELECT generate_series(1, 5000); SELECT 1; "
+                                 "SELECT 'shown' AS a;")
         self.assertEqual(data['data']['result'], [['shown']])
 
         cursor = self._connection(self._conn_id()). \
