@@ -56,7 +56,9 @@ class EditableResultSet:
             deleted. The client may not have loaded all of them.
         """
         rows = {self._identify(row): row for row in deleted}
-        if cur is not None and cur.get_rowcount() > 0:
+        if cur is None:
+            return list(rows.values())
+        if cur.get_rowcount() > 0:
             position = {col['name']: col['pos'] for col in self.columns
                         if col['name'] in self._keys}
             for values in cur.fetchwindow(
@@ -65,9 +67,10 @@ class EditableResultSet:
                 identity = self._identify(row)
                 if identity not in self.saved_keys:
                     rows.setdefault(identity, row)
-            for identity, row in self.saved_keys.items():
-                if row is not None:
-                    rows.setdefault(identity, row)
+        # Inserts may have been saved even when the snapshot was empty.
+        for identity, row in self.saved_keys.items():
+            if row is not None:
+                rows.setdefault(identity, row)
         return list(rows.values())
 
     def add_saved(self, changed_data, deleted, updated, added):

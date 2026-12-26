@@ -141,6 +141,23 @@ class SplitStatementsTest(BaseTestGenerator):
             expected=['CREATE FUNCTION f() RETURNS int BEGIN ATOMIC SELECT '
                       'CASE WHEN true THEN t.as END AS end FROM t; END',
                       'SELECT 2'])),
+        ('Bare case alias on a column named as', dict(
+            sql='CREATE FUNCTION f() RETURNS int BEGIN ATOMIC SELECT t.as '
+                'case FROM t; END; SELECT 2',
+            expected=['CREATE FUNCTION f() RETURNS int BEGIN ATOMIC SELECT '
+                      't.as case FROM t; END', 'SELECT 2'])),
+        ('Bare end alias on a column named as', dict(
+            sql='CREATE FUNCTION f() RETURNS int BEGIN ATOMIC SELECT t.as '
+                '/* alias */ end FROM t; END; SELECT 2',
+            expected=['CREATE FUNCTION f() RETURNS int BEGIN ATOMIC SELECT '
+                      't.as /* alias */ end FROM t; END', 'SELECT 2'])),
+        ('Qualified as in a CASE condition and nested result', dict(
+            sql='CREATE FUNCTION f() RETURNS int BEGIN ATOMIC SELECT CASE '
+                'WHEN t.as = 1 THEN CASE WHEN true THEN t.as END END FROM '
+                't; END; SELECT 2',
+            expected=['CREATE FUNCTION f() RETURNS int BEGIN ATOMIC SELECT '
+                      'CASE WHEN t.as = 1 THEN CASE WHEN true THEN t.as END '
+                      'END FROM t; END', 'SELECT 2'])),
         ('BEGIN and END elsewhere', dict(
             sql='CREATE TABLE e("end" int, begin int); SELECT CASE WHEN true '
                 'THEN 1 END; SELECT 2',

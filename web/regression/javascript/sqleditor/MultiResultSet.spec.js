@@ -344,6 +344,19 @@ describe('Data Output', ()=>{
     expect(api.post.mock.calls[2][0]).toMatch(/query_tool_start/);
   });
 
+  it('cancels a query waiting on a limit change', async ()=>{
+    let finish;
+    api.post.mockReturnValueOnce(new Promise(resolve=>{finish=resolve;}));
+    await React.act(async ()=>{
+      bus.fireEvent(events.TRIGGER_SET_LIMIT,'100');
+      bus.fireEvent(events.EXECUTION_START,'SELECT 1',{});
+      await bus.fireEvent(events.TRIGGER_STOP_EXECUTION);
+      finish(response({status:true}));
+    });
+    expect(api.post).toHaveBeenCalledTimes(1);
+    expect(bus.fireEvent).toHaveBeenCalledWith(events.EXECUTION_END);
+  });
+
   it('does not run with the previous limit when the final request fails', async ()=>{
     api.post.mockRejectedValueOnce(new Error('failed'));
     await React.act(async ()=>{
@@ -787,6 +800,24 @@ describe('Data Output', ()=>{
       api.post.mockResolvedValueOnce(saved());
       await fire(events.TRIGGER_SAVE_DATA);
       expect(saves()[0]).toMatchObject({execution_id:'run',result_index:2});
+    });
+
+    it('cancels the query waiting after Discard without cancelling the save', async ()=>{
+      await start([row(0)]);
+      edit(21);
+      let finish;
+      api.post.mockReturnValueOnce(new Promise(resolve=>{finish=resolve;}));
+      await fire(events.TRIGGER_SAVE_DATA);
+      await fire(events.EXECUTION_START,'SELECT 30',{});
+      await React.act(async ()=>{modal.confirm.mock.calls.at(-1)[2]();});
+      await fire(events.TRIGGER_STOP_EXECUTION);
+      expect(bus.fireEvent).toHaveBeenCalledWith(events.EXECUTION_END);
+      await React.act(async ()=>finish(saved({query_results:[{status:true,sql:'UPDATE t'}]})));
+      expect(bus.fireEvent).toHaveBeenCalledWith(events.PUSH_HISTORY,expect.objectContaining({query:'UPDATE t'}));
+      expect(api.post).toHaveBeenCalledTimes(1);
+      await execute(editable(40),'SELECT 40');
+      expect(starts()).toHaveLength(1);
+      expect(shown()).toBe('40');
     });
 
     it('records an in-flight save before executing after Discard', async ()=>{

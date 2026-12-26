@@ -67,7 +67,7 @@ def split_statements(sql, standard_strings=True):
     """
     pattern = _STANDARD if standard_strings else _NOT_STANDARD
     statements = []
-    start = pos = depth = blocks = 0
+    start = pos = depth = blocks = body_depth = 0
     # Where the words start of the statement in the body of a function.
     inner = 0
     has_tokens = False
@@ -103,11 +103,11 @@ def split_statements(sql, standard_strings=True):
             start = end
             has_tokens = False
             words = []
-            inner = 0
         else:
             has_tokens = True
-            if token == ';' and depth == 0:
-                inner = len(words)
+        if token == ';' and depth == 0:
+            inner = len(words)
+            body_depth = blocks
         last = (*last[-2:], token.upper())
 
         if kind == 'dollar':
@@ -117,9 +117,11 @@ def split_statements(sql, standard_strings=True):
             # The first one counts in (SELECT 1) UNION SELECT 2 too.
             words.append(token.upper())
             outer = blocks
-            blocks = _count_blocks(words[inner:inner + 4], last, blocks)
+            blocks = _count_blocks(words[inner:inner + 4], last, blocks,
+                                   body_depth)
             if blocks > outer and token.upper() == 'ATOMIC':
                 inner = len(words)
+                body_depth = blocks
         elif token == '(':
             depth += 1
         elif token == ')':
@@ -140,7 +142,7 @@ def _end_of_comment(sql, pos):
     return len(sql)
 
 
-def _count_blocks(words, last, blocks):
+def _count_blocks(words, last, blocks, body_depth):
     """
     Return the number of blocks that are open after the last word. The body
     of a function or procedure can be written as BEGIN ATOMIC ... END, with
@@ -151,15 +153,18 @@ def _count_blocks(words, last, blocks):
         of the one in the body that the last word is in
         last: the last three tokens, including punctuation, in upper case
         blocks: the number of blocks that were open before the last word
+        body_depth: blocks open at the start of this inner statement
     """
     # The body comes after the arguments, and a name has a dot before it.
     if last[1:] == ('BEGIN', 'ATOMIC') and last[0] != '.' and \
             words[0] == 'CREATE' and {'FUNCTION', 'PROCEDURE'} & set(words):
         return blocks + 1
-    # They are names in SELECT t.end and SELECT 1 AS end, but the last one is
-    # not in CASE WHEN true THEN t.as END.
-    if blocks == 0 or last[-2] == '.' or \
-            (last[-2] == 'AS' and last[0] != '.'):
+    # After t.as, CASE and END can be bare aliases. Only an open CASE
+    # needs its END here, as in CASE WHEN true THEN t.as END.
+    if blocks == 0 or last[-2] == '.':
+        return blocks
+    if last[-2] == 'AS' and not (
+            last[0] == '.' and last[-1] == 'END' and blocks > body_depth):
         return blocks
     return blocks + {'CASE': 1, 'END': -1}.get(last[-1], 0)
 

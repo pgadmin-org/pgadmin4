@@ -976,6 +976,7 @@ export function ResultSet() {
   const savedRows = useRef([]);
   const saving = useRef(null);
   const pendingLimit = useRef(null);
+  const queuedExecution = useRef(null);
   const lastSaveStatus = useRef(null);
   const pendingScroll = useRef(null);
   const executing = useRef(false);
@@ -1260,12 +1261,15 @@ export function ResultSet() {
 
     const executeAndPoll = async ()=>{
       const generation = rsu.current.executionCount;
+      const token = {};
+      queuedExecution.current = token;
       // Discard cannot cancel a save already sent to the server. Let it
       // record its history and transaction status before replacing the grid.
       while (saving.current || pendingLimit.current) {
         try {
           await (pendingLimit.current || saving.current);
         } catch {
+          if (queuedExecution.current !== token) return;
           // The limit handler reports the error. Never run with a stale limit.
           if (!pendingLimit.current) {
             eventBus.fireEvent(QUERY_TOOL_EVENTS.EXECUTION_END);
@@ -1273,8 +1277,10 @@ export function ResultSet() {
           }
         }
         // A tab may close or change connections while the request is pending.
-        if (generation !== rsu.current.executionCount) return;
+        if (queuedExecution.current !== token ||
+            generation !== rsu.current.executionCount) return;
       }
+      queuedExecution.current = null;
       if (!refreshData) pageDataOutOfSync.current = false;
       executing.current = true;
       const starting = yesCallback();
@@ -1353,6 +1359,13 @@ export function ResultSet() {
 
   useEffect(()=>{
     eventBus.registerListener(QUERY_TOOL_EVENTS.TRIGGER_STOP_EXECUTION, async ()=>{
+      if (queuedExecution.current) {
+        // No query has been submitted. Cancelling on the server could
+        // interrupt the save we are waiting for.
+        queuedExecution.current = null;
+        eventBus.fireEvent(QUERY_TOOL_EVENTS.EXECUTION_END);
+        return;
+      }
       try {
         await rsu.current.stopExecution();
         eventBus.fireEvent(QUERY_TOOL_EVENTS.SET_CONNECTION_STATUS, CONNECTION_STATUS.TRANSACTION_STATUS_IDLE);
@@ -1363,6 +1376,7 @@ export function ResultSet() {
     });
 
     eventBus.registerListener(QUERY_TOOL_EVENTS.EXECUTION_END, ()=>{
+      queuedExecution.current = null;
       executing.current = false;
       setLoaderText(null);
     });
@@ -1482,6 +1496,7 @@ export function ResultSet() {
     const utils = rsu.current;
     return ()=>{
       pendingLimit.current = null;
+      queuedExecution.current = null;
       utils.requestId++;
       utils.executionCount++;
     };

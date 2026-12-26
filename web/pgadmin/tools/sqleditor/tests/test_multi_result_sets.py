@@ -170,6 +170,8 @@ class MultiResultSetsTest(BaseTestGenerator):
          dict(check='check_edit_delete_all_other_keys')),
         ('Deleting all the rows finds those that were added',
          dict(check='check_edit_delete_all_added')),
+        ('Delete All finds rows inserted into an empty result',
+         dict(check='check_edit_delete_all_empty')),
         ('Deleting all the rows finds one with a key set by a trigger',
          dict(check='check_edit_delete_all_trigger')),
         ('Result sets that have no key or are of no table are read-only',
@@ -1261,6 +1263,20 @@ class MultiResultSetsTest(BaseTestGenerator):
         self._assert_saved(self._save(
             data, 0, deleted=[{'id': 5}], delete_all=True))
         self.assertEqual(self._read('SELECT * FROM {0}'), [(20, 'other')])
+
+    def check_edit_delete_all_empty(self):
+        data = self._run('SELECT * FROM {0}; SELECT 1'.format(self.table))
+        self._open(data, 0)
+        self._assert_saved(self._save(data, 0, added=[
+            {'err': False, 'data': {'id': key, 'v': 'new'}}
+            for key in (1, 2, 3)]))
+        self._assert_saved(self._save(data, 0, deleted=[{'id': 1}]))
+        self.assertEqual(self._read('SELECT id FROM {0} ORDER BY id'),
+                         [(2,), (3,)])
+        self._run_elsewhere("INSERT INTO {0} VALUES (4, 'other')")
+        self._assert_saved(self._save(
+            data, 0, deleted=[{'id': 2}], delete_all=True))
+        self.assertEqual(self._read('SELECT * FROM {0}'), [(4, 'other')])
 
     def check_edit_delete_all_trigger(self):
         data = self._run_two_tables()
