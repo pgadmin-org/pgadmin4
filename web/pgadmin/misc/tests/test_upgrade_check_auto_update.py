@@ -10,9 +10,10 @@
 """Tests for /misc/upgrade_check deciding whether to offer an in-app update.
 
 The desktop runtime passes auto_update_disabled=true on Intel Macs, which
-releases after 9.21 are not built for; the server must then send the plain
-'new version available' response with the download link, whilst Apple
-Silicon Macs and Windows keep getting the auto-update response as before.
+releases after 9.21 are not built for, and on Windows if pgAdmin was not
+installed by its installer; the server must then send the plain 'new version
+available' response with the download link, whilst Apple Silicon Macs and
+other Windows installations get the auto-update response.
 """
 
 import io
@@ -59,12 +60,20 @@ class TestUpgradeCheckAutoUpdate(BaseTestGenerator):
               upgrade_version_int=CURRENT_VERSION_INT,
               expected={'outdated': False, 'check_for_auto_updates': True,
                         'auto_update_url': AUTO_UPDATE_URLS['macos']})),
-        ('Windows, newer release: response unchanged',
+        ('Windows, newer release: auto-update offered, with the download '
+         'link to fall back to',
          dict(sys_platform='win32', disabled=False,
               upgrade_version_int=NEWER_VERSION_INT,
               expected={'outdated': True, 'check_for_auto_updates': True,
                         'platform': 'windows',
-                        'auto_update_url': AUTO_UPDATE_URLS['windows']})),
+                        'auto_update_url': AUTO_UPDATE_URLS['windows'],
+                        'download_url': DOWNLOAD_URL})),
+        ('Windows, not installed by the installer: plain notice with '
+         'download link',
+         dict(sys_platform='win32', disabled=True,
+              upgrade_version_int=NEWER_VERSION_INT,
+              expected={'outdated': True, 'check_for_auto_updates': False,
+                        'download_url': DOWNLOAD_URL})),
     ]
 
     def runTest(self):

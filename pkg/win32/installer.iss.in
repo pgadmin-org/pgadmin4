@@ -57,6 +57,7 @@ InvalidPath={#MyAppInvalidPath}
 [CustomMessages]
 english.NewerVersionExists=A newer version of {#MyAppName}
 english.InvalidPath={#MyAppInvalidPath}
+english.UpdateFailed={#MyAppName} could not be updated, and may not work until it is installed again. Please download and run the installer from https://{#MyAppURL}/download/
 
 [Icons]
 Name: {group}\{#MyAppName}; Filename: {app}\runtime\{#MyAppExeName}; IconFilename: {app}\pgAdmin4.ico; WorkingDir: {app}\runtime;
@@ -66,6 +67,10 @@ Source: "..\..\win-build\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdi
 
 [Run]
 Filename: "{app}\installer\{#MyAppVCDist}"; StatusMsg: "VC runtime redistributable package"; Parameters: "/passive /verysilent /norestart"; Check: InstallVC;
+; Start the new version after an update that the app itself asked for. Other
+; silent installs, such as those made by software deployment tools, must not
+; start it.
+Filename: "{app}\runtime\{#MyAppExeName}"; Parameters: "--update-installed"; WorkingDir: "{app}\runtime"; Flags: nowait runasoriginaluser skipifnotsilent; Check: IsInAppUpdate;
 
 [Registry]
 Root: HKA; Subkey: "Software\{#MyAppName}"; Flags: uninsdeletekeyifempty
@@ -76,6 +81,10 @@ Root: HKA; Subkey: "Software\{#MyAppName}"; ValueType: string; ValueName: "Versi
 [Code]
 var
   UpgradeMode: Boolean;
+  // The progress of an in-app update.
+  UpdateClosedApp: Boolean;
+  UpdateRemovedFiles: Boolean;
+  UpdateCompleted: Boolean;
 
 // Procedure to split a string into an array of integers
 procedure Explode(var Dest: TArrayOfInteger; Text: String; Separator: String);
@@ -242,6 +251,83 @@ begin
   Result := True;
 end;
 
+// Whether pgAdmin itself started the installer, to update to a new version.
+// See runtime/src/js/windows_update.js.
+function IsInAppUpdate: Boolean;
+begin
+  Result := ExpandConstant('{param:INAPPUPDATE|0}') = '1';
+end;
+
+// Start pgAdmin as the user who is running it, who may not be the one whose
+// administrator account was used to allow the installation.
+procedure StartPgAdmin(Params: String);
+var
+  iResultCode: Integer;
+begin
+  try
+    if not ExecAsOriginalUser(ExpandConstant('{app}\runtime\{#MyAppExeName}'), Params,
+        ExpandConstant('{app}\runtime'), SW_SHOWNORMAL, ewNoWait, iResultCode) then
+      Log('Failed to start pgAdmin: ' + SysErrorMessage(iResultCode));
+  except
+    Log('Failed to start pgAdmin: ' + GetExceptionMessage);
+  end;
+end;
+
+// Windows does not allow an executable to be opened for writing while it is
+// running.
+function IsRunning(FileName: String): Boolean;
+var
+  Stream: TFileStream;
+begin
+  Result := False;
+  FileName := ExpandConstant('{app}\') + FileName;
+  if FileExists(FileName) then
+  begin
+    try
+      Stream := TFileStream.Create(FileName, fmOpenReadWrite or fmShareDenyNone);
+      Stream.Free;
+    except
+      Result := True;
+    end;
+  end;
+end;
+
+// Whether anything that the installer has to replace is running: the app, its
+// server, or one of the utilities, which may have been started separately.
+function IsAnyProgramRunning: Boolean;
+begin
+  Result := IsRunning('runtime\{#MyAppExeName}') or
+    IsRunning('python\python.exe') or
+    IsRunning('python\pythonw.exe') or
+    IsRunning('runtime\psql.exe') or
+    IsRunning('runtime\pg_dump.exe') or
+    IsRunning('runtime\pg_dumpall.exe') or
+    IsRunning('runtime\pg_restore.exe') or
+    IsRunning('runtime\kinit.exe') or
+    IsRunning('runtime\ccapiserver.exe');
+end;
+
+// Ask the running pgAdmin to close, by starting another instance of it to pass
+// on the request, and wait for it and its server to do so. Returns False if
+// anything is still running after a minute, such as a backup.
+function ClosePgAdmin: Boolean;
+var
+  I: Integer;
+begin
+  UpdateClosedApp := True;
+  if IsRunning('runtime\{#MyAppExeName}') then
+    StartPgAdmin('--quit-for-update');
+
+  for I := 1 to 120 do
+  begin
+    Result := not IsAnyProgramRunning;
+    if Result then
+      exit;
+    Sleep(500);
+  end;
+  Log('pgAdmin is still running, so it cannot be updated.');
+end;
+
 // This function would be called during upgrade mode
 // In upgrade mode - delete web/* and exclude config_local.py
 procedure DelWebfolder(Path: string);
@@ -316,8 +402,13 @@ begin
   case CurPageID of
     wpReady:
 	begin
-      if (IsUpgradeMode) then
+      // Nothing has been changed yet, so an in-app update that cannot go
+      // ahead leaves the existing installation as it was.
+      if IsInAppUpdate then
+        Ret := ClosePgAdmin;
+      if Ret and IsUpgradeMode then
       begin
+        UpdateRemovedFiles := True;
         DelWebfolder(ExpandConstant('{app}\web'));
         DelFolder(ExpandConstant('{app}\python'));
       end;
@@ -325,6 +416,26 @@ begin
   end;
 
   Result := Ret;
+end;
+
+procedure CurStepChanged(CurStep: TSetupStep);
+begin
+  if CurStep = ssPostInstall then
+    UpdateCompleted := True;
+end;
+
+// An in-app update does not show errors, and has closed pgAdmin, so if it
+// fails either start pgAdmin again to report it, or if that is no longer
+// possible, say what to do.
+procedure DeinitializeSetup;
+begin
+  if (not IsInAppUpdate) or (not UpdateClosedApp) or UpdateCompleted then
+    exit;
+
+  if UpdateRemovedFiles then
+    MsgBox(ExpandConstant('{cm:UpdateFailed}'), mbError, MB_OK)
+  else
+    StartPgAdmin('--update-failed');
 end;
 
 // End of program

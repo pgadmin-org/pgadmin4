@@ -36,6 +36,7 @@ import { PgAdminProvider, usePgAdmin } from './PgAdminProvider';
 import PreferencesComponent from '../../preferences/static/js/components/PreferencesComponent';
 import { ApplicationStateProvider } from '../../settings/static/ApplicationStateProvider';
 import { appAutoUpdateNotifier } from './helpers/appAutoUpdateNotifier';
+import { showManualUpdateNotice } from './helpers/manualUpdateNotice';
 
 const objectExplorerGroup  = {
   tabLocked: true,
@@ -220,6 +221,8 @@ export default function BrowserComponent({pgAdmin}) {
       } else if (data.update_downloaded) {
         const UPDATE_DOWNLOADED_MESSAGE = gettext('An update is ready. Restart the app now to install it, or later to keep using the current version.');
         appAutoUpdateNotifier(UPDATE_DOWNLOADED_MESSAGE, 'warning', installUpdate, null, 'Update downloaded', 'update_downloaded');
+      } else if (data.manual_update) {
+        showManualUpdateNotice(data);
       } else if (data.error) {
         appAutoUpdateNotifier(`${data.errMsg}`, 'error');
       } else if (data.update_installed) {

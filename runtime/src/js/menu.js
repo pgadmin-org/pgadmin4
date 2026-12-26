@@ -12,6 +12,7 @@ import { isAutoUpdateDisabled } from './auto_update_support.js';
 
 const isMac = process.platform == 'darwin';
 const isLinux = process.platform == 'linux';
+const isWindows = process.platform == 'win32';
 let mainMenu;
 let cachedMenus;
 
@@ -67,7 +68,7 @@ function bindMenuClicks(pgadminMenus, pgAdminMainScreen) {
   }));
 }
 
-// Handles auto-update related menu items for macOS.
+// Handles auto-update related menu items for macOS and Windows.
 // Adds or disables update menu items based on config state.
 function handleAutoUpdateMenu(menuFile, configStore, callbacks) {
   // Ignore any update state persisted by an earlier run on an Intel Mac.
@@ -122,9 +123,12 @@ function buildMenu(pgadminMenus, pgAdminMainScreen, configStore, callbacks) {
 
   let menuFile = pgadminMenus.shift();
 
+  if (isMac || isWindows) {
+    handleAutoUpdateMenu(menuFile, configStore, callbacks);
+  }
+
   // macOS-specific menu modifications
   if (isMac) {
-    handleAutoUpdateMenu(menuFile, configStore, callbacks);
     moveAboutMenuToTop(pgadminMenus, menuFile);
   }
 
