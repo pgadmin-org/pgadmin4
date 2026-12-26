@@ -177,4 +177,6 @@ jobs:
         with:
           name: pgadmin4-windows-snapshot
           if-no-files-found: error
-          path: dist/*.exe
+          path: |
+            dist/*.exe
+            dist/*.exe.sha256

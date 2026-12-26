@@ -17,8 +17,8 @@ import { fileURLToPath } from 'url';
 import { setupMenu } from './menu.js';
 import contextMenu from 'electron-context-menu';
 import { setupDownloader } from './downloader.js';
-import { setupAutoUpdater, updateConfigAndMenus } from './autoUpdaterHandler.js';
-import { isAutoUpdateDisabled } from './auto_update_support.js';
+import { installWindowsUpdate, isInAppUpdateUnavailable, setupAutoUpdater, showManualUpdateNotice, updateConfigAndMenus } from './autoUpdaterHandler.js';
+import { QUIT_FOR_UPDATE_ARG, UPDATE_FAILED_ARG, UPDATE_INSTALLED_ARG } from './windows_update.js';
 import { classifyWindowOpen, isAppUrl, isExternalUrl } from './window_policy.js';
 
 const configStore = new Store({
@@ -88,12 +88,21 @@ const menuCallbacks = {
 const gotTheLock = app.requestSingleInstanceLock();
 if (!gotTheLock) {
   app.quit();
+} else if (process.argv.includes(QUIT_FOR_UPDATE_ARG)) {
+  // The Windows installer starts the app with this option to close the running
+  // instance. There isn't one, so there is nothing to do. Unlike quit(), exit()
+  // stops the app from starting up even though it is not ready yet.
+  app.exit(0);
 } else {
   // Remove logs left behind by earlier runs, now that no other instance can
   // be using them.
   misc.pruneOldServerLogs();
 
-  app.on('second-instance', () => {
+  app.on('second-instance', (_e, argv) => {
+    if (argv.includes(QUIT_FOR_UPDATE_ARG)) {
+      quitForWindowsUpdate();
+      return;
+    }
     // Someone tried to run a second instance, we should focus our window.
     if (pgAdminMainScreen) {
       if (pgAdminMainScreen.isMinimized()) pgAdminMainScreen.restore();
@@ -214,8 +223,29 @@ function cleanupAutoUpdateFlag() {
   }
 }
 
+// The Windows installer has asked for the app to be closed so that it can
+// update it. Close the windows as usual, but without letting any of them ask
+// the user whether to stay open.
+function quitForWindowsUpdate() {
+  misc.writeServerLog('[Auto-Updater]: Closing to install the update.');
+  BrowserWindow.getAllWindows().forEach((win) => {
+    win.webContents.on('will-prevent-unload', (event) => event.preventDefault());
+  });
+  app.quit();
+  // The installer is waiting, so don't let a window that has hung hold it up.
+  setTimeout(() => {
+    misc.cleanupAndQuitApp();
+    app.exit(0);
+  }, 10000);
+}
+
 // This function will force quit and install update and restart the app
 function forceQuitAndInstallUpdate() {
+  if (process.platform === 'win32') {
+    installWindowsUpdate({ pgAdminMainScreen, configStore, menuCallbacks });
+    return;
+  }
+
   // Disable beforeunload handlers
   const preventUnload = (event) => {
     event.preventDefault();
@@ -525,11 +555,30 @@ function launchPgAdminWindow() {
     pgAdminMainScreen.close();
   });
 
+  handleWindowsUpdateResult();
+
   // Notify if update was installed (fix: always check after main window is ready)
   notifyUpdateInstalled();
 }
 
 let splashWindow;
+
+// The Windows installer starts the app again after an in-app update, saying
+// whether it was installed.
+function handleWindowsUpdateResult() {
+  const update = configStore.get('pending_update');
+  if (!update) return;
+  configStore.delete('pending_update');
+
+  if (process.argv.includes(UPDATE_INSTALLED_ARG)) {
+    configStore.set('update_installed', true);
+  } else if (process.argv.includes(UPDATE_FAILED_ARG)) {
+    misc.writeServerLog('[Auto-Updater]: The installer did not install the update.');
+    setTimeout(() => {
+      if (!pgAdminMainScreen.isDestroyed()) showManualUpdateNotice(pgAdminMainScreen, update);
+    }, 10000);
+  }
+}
 
 // Helper to notify update installed after restart
 function notifyUpdateInstalled() {
@@ -674,7 +723,7 @@ ipcMain.handle('checkPortAvailable', async (_e, fixedPort)=>{
   }
 });
 ipcMain.handle('openConfigure', openConfigure);
-ipcMain.handle('isAutoUpdateDisabled', () => isAutoUpdateDisabled());
+ipcMain.handle('isAutoUpdateDisabled', () => isInAppUpdateUnavailable());
 
 
 app.whenReady().then(() => {

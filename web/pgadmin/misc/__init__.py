@@ -362,8 +362,9 @@ def upgrade_check():
     trigger_update_check = (request.args.get('trigger_update_check', 'false')
                             .lower() == 'true')
     # The desktop runtime sets this where in-app updates must not be offered
-    # (Intel Macs, which releases after 9.21 are not built for), so the plain
-    # 'new version available' response with its download link is sent.
+    # (Intel Macs, which releases after 9.21 are not built for, and copies on
+    # Windows that its installer did not put there), so the plain 'new version
+    # available' response with its download link is sent.
     auto_update_disabled = (request.args.get('auto_update_disabled', 'false')
                             .lower() == 'true')
 
@@ -429,6 +430,9 @@ def upgrade_check():
                 "current_version_int": config.APP_VERSION_INT,
                 "upgrade_version_int": upgrade_version_int,
                 "product_name": config.APP_NAME,
+                # For the runtime to fall back to if the update fails
+                "download_url": data[config.UPGRADE_CHECK_KEY][
+                    'download_url'],
             }
 
             # Check for updates if the last check was before today(daily check)

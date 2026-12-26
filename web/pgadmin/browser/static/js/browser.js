@@ -16,6 +16,7 @@ import getApiInstance from '../../../static/js/api_instance';
 import usePreferences, { setupPreferenceBroadcast } from '../../../preferences/static/js/store';
 import checkNodeVisibility from '../../../static/js/check_node_visibility';
 import {appAutoUpdateNotifier} from '../../../static/js/helpers/appAutoUpdateNotifier';
+import {showManualUpdateNotice} from '../../../static/js/helpers/manualUpdateNotice';
 import { getUpgradeCheckParams } from '../../../static/js/helpers/upgradeCheckParams';
 
 define('pgadmin.browser', [
@@ -304,14 +305,7 @@ define('pgadmin.browser', [
           }
         } else if(data.outdated) {
           //This is for server mode or auto-update not supported desktop installer or not mentioned auto_update_url
-          // Render as plain text so the server-supplied download URL
-          // cannot inject markup into the notification body.
-          pgAdmin.Browser.notifier.warningText(
-            gettext('You are currently running version %s of %s, however the current version is %s.', data.current_version, data.product_name, data.upgrade_version)
-            + '\n\n'
-            + gettext('For more information, please visit: %s', data.download_url),
-            null
-          );
+          showManualUpdateNotice(data);
         }
         // If the user manually triggered a check for updates (trigger_update_check is true)
         // and no update is available (data.outdated is false), show an info notification.

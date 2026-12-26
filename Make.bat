@@ -35,6 +35,7 @@ CALL :SIGN_COMPONENTS || EXIT /B 1
 CALL :GENERATE_SBOM || EXIT /B 1
 CALL :CREATE_INSTALLER || EXIT /B 1
 CALL :VERIFY_SIGNATURE || EXIT /B 1
+CALL :CREATE_CHECKSUM || EXIT /B 1
 
 EXIT /B %ERRORLEVEL%
 REM Main build sequence Ends
@@ -527,6 +528,16 @@ REM Main build sequence Ends
         ECHO ************************************************************
         EXIT /B 1
     )
+
+    EXIT /B 0
+
+
+REM Write the SHA-256 hash of the installer to a file alongside it, in the format
+REM used by sha256sum. The two are published together, as the desktop app checks
+REM the hash of an update that it downloads.
+:CREATE_CHECKSUM
+    ECHO Creating the installer checksum...
+    powershell -NoProfile -NonInteractive -Command "$ErrorActionPreference = 'Stop'; $file = Join-Path $env:DISTROOT $env:INSTALLERNAME; $hash = (Get-FileHash -Algorithm SHA256 -LiteralPath $file).Hash.ToLower(); [IO.File]::WriteAllText($file + '.sha256', $hash + '  ' + $env:INSTALLERNAME + [char]10)" || EXIT /B 1
 
     EXIT /B 0
 
