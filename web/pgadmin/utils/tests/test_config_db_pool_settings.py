@@ -71,7 +71,8 @@ def _run(code, data_dir, settings):
     for name in ('PGADMIN_TESTING_MODE', 'SQLITE_PATH'):
         env.pop(name, None)
     return subprocess.run([sys.executable, '-c', code], cwd=_WEB_DIR, env=env,
-                          capture_output=True, text=True, timeout=120)
+                          capture_output=True, text=True, timeout=120,
+                          check=False)
 
 
 class ConfigDBPoolSettingsTestCase(BaseTestGenerator):
