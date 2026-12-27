@@ -191,6 +191,29 @@ describe('Connection lost while loading tree nodes', () => {
     });
   });
 
+  it('asks once when two nodes fail at the same time', async () => {
+    const checks = [];
+    api.onGet(ROLES_URL).reply(503, {info: 'CONNECTION_LOST'});
+    api.onGet(STATUS_URL).reply(() => new Promise((resolve) => {
+      checks.push(() => resolve([500, {}]));
+    }));
+    // They finish loading once the server has been checked.
+    await settle(() => { tree.open(databases()); });
+    await settle(() => { tree.open(roles()); });
+    console.error.mockClear();
+
+    await settle(() => checks[0]());
+    await answer('No');
+    await settle(() => checks.slice(1).forEach((finish) => finish()));
+    expect(Browser.notifier.confirm).toHaveBeenCalledTimes(1);
+
+    // It asks again if a node fails later.
+    await settle(() => { tree.refresh(databases()); });
+    console.error.mockClear();
+    await settle(() => checks[checks.length - 1]());
+    expect(Browser.notifier.confirm).toHaveBeenCalledTimes(2);
+  });
+
   describe('when another node was loading and the server is connected again', () => {
     let finish;
     beforeEach(async () => {

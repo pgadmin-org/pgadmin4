@@ -21,6 +21,7 @@ export class ManageTreeNodes {
   constructor() {
     this.tree = {};
     this.tempTree = new TreeNode(undefined, {});
+    this.serverChecks = {};
   }
 
   public init = (_root: string) => new Promise((res) => {
@@ -233,8 +234,16 @@ export class ManageTreeNodes {
     }
   };
 
+  // Nodes which fail at the same time share the check of their server, so that
+  // the user is only asked once.
+  isServerConnected = (item, data) => {
+    this.serverChecks[data._id] ??= this.checkServer(item, data)
+      .finally(() => { delete this.serverChecks[data._id]; });
+    return this.serverChecks[data._id];
+  };
+
   // Returns null if it could not be found out, e.g. the connection is busy.
-  isServerConnected = async (item, data) => {
+  checkServer = async (item, data) => {
     try {
       const res = await getApiInstance().get(
         pgAdmin.Browser.Nodes['server'].generate_url(item, 'connect', data, true),
