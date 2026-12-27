@@ -786,18 +786,22 @@ export class ResultSetUtils {
   /* Until the transaction which changed the objects ends, the changes can't
    * be seen by the connection the Object Explorer uses. */
   refreshObjectExplorer(changes, transactionStatus) {
-    if(changes) {
-      this.objectChanges = {
-        ...changes,
-        commands: _.union(this.objectChanges?.commands, changes.commands),
-      };
+    const {sid, did} = changes ?? this.objectChanges ?? {};
+    let pending = this.objectChanges?.commands ?? [];
+    let commands = [];
+    /* A commit also ends the transaction that earlier queries were part of,
+     * even if another one was started after it. */
+    if(changes?.committed) {
+      commands = _.union(pending, changes.committed);
+      pending = [];
     }
-    if(!this.objectChanges || transactionStatus != CONNECTION_STATUS.TRANSACTION_STATUS_IDLE) {
-      return;
+    pending = _.union(pending, changes?.commands);
+    if(transactionStatus == CONNECTION_STATUS.TRANSACTION_STATUS_IDLE) {
+      commands = _.union(commands, pending);
+      pending = [];
     }
-    const {sid, did, commands} = this.objectChanges;
-    this.objectChanges = null;
-    if(this.qtPref?.refresh_object_explorer) {
+    this.objectChanges = pending.length ? {sid, did, commands: pending} : null;
+    if(commands.length && this.qtPref?.refresh_object_explorer) {
       try {
         pgWindow.pgAdmin?.Browser?.Events?.trigger('pgadmin:browser:tree:sync', sid, did, commands);
       } catch(e) {
@@ -1436,6 +1440,8 @@ export function ResultSet() {
       eventBus.fireEvent(QUERY_TOOL_EVENTS.SET_CONNECTION_STATUS, respData.data.transaction_status);
       eventBus.fireEvent(QUERY_TOOL_EVENTS.SET_MESSAGE, '');
       setLoaderText(null);
+      /* Saving may have committed the transaction of earlier queries */
+      rsu.current.refreshObjectExplorer(null, respData.data.transaction_status);
       pgAdmin.Browser.notifier.success(gettext('Data saved successfully.'));
       if(respData.data.transaction_status > CONNECTION_STATUS.TRANSACTION_STATUS_IDLE) {
         pgAdmin.Browser.notifier.info(gettext('Auto-commit is off. You still need to commit changes to the database.'));

@@ -9,7 +9,8 @@
 
 import _ from 'lodash';
 import { FileType } from 'react-aspen';
-import getApiInstance from '../api_instance';
+import gettext from 'sources/gettext';
+import getApiInstance, { parseApiError } from '../api_instance';
 import usePreferences from '../../../preferences/static/js/store';
 
 // Objects that belong to the server rather than to a database, and the
@@ -29,16 +30,22 @@ const SERVER_COLLECTIONS = {
 export class TreeSync {
   constructor(pgBrowser) {
     this.pgBrowser = pgBrowser;
-    this.queue = Promise.resolve();
+    this.queues = {};
   }
 
   // Commands are the command tags of the statements which were run, such as
-  // CREATE TABLE. One sync runs at a time, as they change the same nodes.
+  // CREATE TABLE. One sync runs at a time for each server, as they change the
+  // same nodes.
   sync(sid, did, commands) {
-    this.queue = this.queue
+    this.queues[sid] = (this.queues[sid] ?? Promise.resolve())
       .then(() => this.syncObjects(sid, did, commands))
-      .catch((error) => console.error('Failed to update the Object Explorer:', error));
-    return this.queue;
+      .catch((error) => {
+        // What is shown may be out of date until the user refreshes it.
+        console.error(error);
+        this.pgBrowser.notifier.error(
+          gettext('Failed to update the Object Explorer: %s', parseApiError(error)));
+      });
+    return this.queues[sid];
   }
 
   async syncObjects(sid, did, commands) {
@@ -126,19 +133,14 @@ export class TreeSync {
     const tree = this.pgBrowser.tree;
     let nodes;
 
-    try {
-      // The node has no children to compare with whilst it is being loaded,
-      // e.g. as the user has refreshed it.
-      do {
-        await item.hardReloadPromise;
-        const res = await getApiInstance().get(
-          tree.manageTree.getChildrenUrl(item.path), {timeout: 30000});
-        nodes = _.keyBy(_.values(res.data.data), 'id');
-      } while (item.hardReloadPromise);
-    } catch (error) {
-      console.error('Failed to fetch the tree nodes:', error);
-      return;
-    }
+    // The node has no children to compare with whilst it is being loaded, e.g.
+    // as the user has refreshed it.
+    do {
+      await item.hardReloadPromise;
+      const res = await getApiInstance().get(
+        tree.manageTree.getChildrenUrl(item.path), {timeout: 30000});
+      nodes = _.keyBy(_.values(res.data.data), 'id');
+    } while (item.hardReloadPromise);
 
     // The node may have been closed or removed in the meantime.
     if (item.disposed) return;
@@ -148,11 +150,17 @@ export class TreeSync {
     }
 
     const children = tree.children(item) ?? [];
-    const [kept, removed] = _.partition(
-      children, (child) => tree.itemData(child).id in nodes);
+    // Whether a node can be expanded is fixed when it is added, so it is added
+    // again if that changed, e.g. as a database now allows connections.
+    const [kept, removed] = _.partition(children, (child) => {
+      const node = nodes[tree.itemData(child).id];
+      return node && !!node.inode === (child.type === FileType.Directory);
+    });
     const added = _.omit(nodes, kept.map((child) => tree.itemData(child).id));
+    let selectedId;
 
     if (removed.some((child) => this.hasSelection(child))) {
+      selectedId = tree.itemData(tree.selected()).id;
       await tree.select(item);
     }
 
@@ -160,17 +168,24 @@ export class TreeSync {
     // loads all of them.
     if (kept.length === 0 && !_.isEmpty(added)) {
       await tree.refresh(item);
-      return;
+    } else {
+      for (const child of removed) {
+        await tree.remove(child);
+      }
+      for (const child of kept) {
+        await this.updateNode(child, nodes[tree.itemData(child).id]);
+      }
+      for (const node of _.values(added)) {
+        await tree.append(item, node);
+      }
     }
 
-    for (const child of removed) {
-      await tree.remove(child);
-    }
-    for (const child of kept) {
-      await this.updateNode(child, nodes[tree.itemData(child).id]);
-    }
-    for (const node of _.values(added)) {
-      await tree.append(item, node);
+    // Keep the selection on a node which was added again, unless the user has
+    // selected another one since.
+    const selected = selectedId in added && tree.selected() === item &&
+      this.findChild(item, (d) => d.id === selectedId);
+    if (selected) {
+      await tree.select(selected);
     }
   }
 

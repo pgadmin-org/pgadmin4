@@ -1257,16 +1257,22 @@ def extract_sql_from_network_parameters(request_data, request_arguments,
 def get_object_changes(conn, trans_obj):
     """
     Return the kinds of objects the last query of the Query Tool changed, so
-    that the client can refresh the Object Explorer, or None.
+    that the client can refresh the Object Explorer, or None. The committed
+    ones are separate, as another transaction may be open by now.
     """
-    if not isinstance(trans_obj, QueryToolCommand) or \
-            not conn.object_commands():
+    if not isinstance(trans_obj, QueryToolCommand):
+        return None
+
+    commands = conn.object_commands()
+    committed = conn.committed_object_commands()
+    if not commands and committed is None:
         return None
 
     return {
         'sid': trans_obj.sid,
         'did': trans_obj.did,
-        'commands': conn.object_commands()
+        'commands': commands,
+        'committed': committed
     }
 
 

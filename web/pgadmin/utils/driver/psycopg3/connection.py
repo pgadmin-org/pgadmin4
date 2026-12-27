@@ -440,6 +440,7 @@ class Connection(BaseConnection):
         self.__async_query_error = None
         self.__async_bytea_as_hex = False
         self.__object_commands = []
+        self.__committed_object_commands = None
         self.__backend_pid = None
         self.execution_aborted = False
         # Weak references to the generators of downloads, which read rows from
@@ -1631,6 +1632,7 @@ WHERE db.datname = current_database()""")
         self.__async_cursor = None
         self.__async_query_error = None
         self.__object_commands = []
+        self.__committed_object_commands = None
 
         status, cur = self.__cursor(scrollable=True,
                                     server_cursor=server_cursor)
@@ -2311,6 +2313,7 @@ Failed to reset the connection to the server due to following error:
         self.row_count = 0
         self.column_info = None
         self.__object_commands = []
+        self.__committed_object_commands = None
 
         current_app.logger.log(
             25,
@@ -2349,6 +2352,14 @@ Failed to reset the connection to the server due to following error:
         return status, result
 
     def __add_object_command(self, tag, returns_rows):
+        if tag == 'COMMIT':
+            committed = self.__committed_object_commands or []
+            self.__committed_object_commands = committed + [
+                command for command in self.__object_commands
+                if command not in committed]
+            self.__object_commands = []
+            return
+
         command = _get_object_command(tag, returns_rows)
         if command and command not in self.__object_commands:
             self.__object_commands.append(command)
@@ -2358,9 +2369,19 @@ Failed to reset the connection to the server due to following error:
         This function will return the distinct command tags, such as CREATE
         TABLE, of the statements in the last polled query that created,
         altered or dropped database objects. If the query failed, these are
-        the statements before the one that failed.
+        the statements before the one that failed. Those followed by a COMMIT
+        are returned by committed_object_commands instead.
         """
         return self.__object_commands
+
+    def committed_object_commands(self):
+        """
+        This function will return the same as object_commands, but for the
+        statements before the last COMMIT in the query. It returns None if
+        the query did not commit a transaction, as opposed to an empty list if
+        it did, which may have changed objects in an earlier query.
+        """
+        return self.__committed_object_commands
 
     def status_message(self):
         """

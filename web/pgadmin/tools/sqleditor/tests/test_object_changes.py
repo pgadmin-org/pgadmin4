@@ -46,6 +46,22 @@ class PollObjectChangesTest(BaseTestGenerator):
         ('Changes in an open transaction', dict(
             sql='BEGIN; CREATE TABLE {0}.t (id int)',
             commands=['CREATE TABLE'], transaction_status=TX_STATUS_INTRANS)),
+        ('Another transaction is open after the changes were committed', dict(
+            sql='BEGIN; CREATE TABLE {0}.t (id int); COMMIT; '
+                'BEGIN; CREATE TABLE {0}.u (id int); DROP TABLE {0}.t',
+            committed=['CREATE TABLE'],
+            commands=['CREATE TABLE', 'DROP TABLE'],
+            transaction_status=TX_STATUS_INTRANS)),
+        ('Several transactions were committed', dict(
+            sql='BEGIN; CREATE TABLE {0}.t (id int); COMMIT; '
+                'BEGIN; CREATE TABLE {0}.u (id int); DROP TABLE {0}.t; '
+                'COMMIT',
+            committed=['CREATE TABLE', 'DROP TABLE'], commands=[])),
+        ('A commit without any changes', dict(
+            sql='BEGIN; SELECT 1; COMMIT', committed=[], commands=[])),
+        ('A rolled back transaction', dict(
+            sql='BEGIN; CREATE TABLE {0}.t (id int); ROLLBACK',
+            commands=['CREATE TABLE'])),
         ('SELECT', dict(sql='SELECT 1 AS a', commands=None)),
         ('SELECT without any columns', dict(sql='SELECT', commands=None)),
         ('Changes to rows', dict(
@@ -53,7 +69,8 @@ class PollObjectChangesTest(BaseTestGenerator):
             commands=None)),
         ('A statement fails after others were committed', dict(
             sql='BEGIN; CREATE TABLE {0}.t (id int); SELECT 1; COMMIT; '
-                'SELECT 1/0', commands=['CREATE TABLE'], fails=True)),
+                'SELECT 1/0', committed=['CREATE TABLE'], commands=[],
+            fails=True)),
         ('The only statement fails', dict(
             sql='CREATE TABLE {0}.existing (id int)', commands=None,
             fails=True)),
@@ -87,11 +104,12 @@ class PollObjectChangesTest(BaseTestGenerator):
     def runTest(self):
         data = self._execute(self.sql, getattr(self, 'fails', False))
         expected = None
-        if self.commands:
+        if self.commands is not None:
             expected = {
                 'sid': self.server_id,
                 'did': self.db_id,
-                'commands': self.commands
+                'commands': self.commands,
+                'committed': getattr(self, 'committed', None)
             }
         self.assertEqual(data['object_changes'], expected)
         self.assertEqual(data['transaction_status'],

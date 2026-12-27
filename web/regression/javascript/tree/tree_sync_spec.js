@@ -10,6 +10,7 @@
 import { act, render } from '@testing-library/react';
 import MockAdapter from 'axios-mock-adapter';
 import axios from 'axios';
+import { FileType } from 'react-aspen';
 import pgAdmin from 'sources/pgadmin';
 import usePreferences from '../../../pgadmin/preferences/static/js/store';
 import { FileTreeX, TreeModelX } from '../../../pgadmin/static/js/components/PgTree';
@@ -73,11 +74,12 @@ describe('TreeSync', () => {
   beforeEach(async () => {
     Object.assign(saved, {
       Nodes: Browser.Nodes, URL: Browser.URL, tree: Browser.tree,
-      menus: Browser.enable_disable_menus, Events: Browser.Events,
+      menus: Browser.enable_disable_menus, Events: Browser.Events, notifier: Browser.notifier,
     });
     const plain = {getNodeInfoLabel: () => null};
     Browser.URL = '/browser/';
     Browser.Events = {trigger: jest.fn()};
+    Browser.notifier = {error: jest.fn()};
     Browser.enable_disable_menus = jest.fn();
     Browser.Nodes = {
       server_group: plain, server: plain, database: plain, schema: plain, table: plain,
@@ -138,6 +140,7 @@ describe('TreeSync', () => {
     Browser.tree = saved.tree;
     Browser.enable_disable_menus = saved.menus;
     Browser.Events = saved.Events;
+    Browser.notifier = saved.notifier;
   });
 
   it('adds, removes and renames nodes and keeps what is expanded and selected', async () => {
@@ -221,6 +224,49 @@ describe('TreeSync', () => {
     expect(tree.children(find('Servers', 'PG', 'Databases')).map((c) => c.fileName))
       .toEqual(['db', 'new', 'other']);
     expect(tree.isOpen(find(...TABLES))).toBe(true);
+  });
+
+  it('makes a database expandable once it allows connections', async () => {
+    databases = [node('database', 5, 1, 'db'), node('database', 6, 1, 'other', false)];
+    await open(...TABLES);
+    await settle(() => tree.select(find('Servers', 'PG', 'Databases', 'other')));
+
+    databases = [node('database', 5, 1, 'db'), node('database', 6, 1, 'other')];
+    await run(['ALTER DATABASE']);
+
+    const other = find('Servers', 'PG', 'Databases', 'other');
+    expect(other.type).toBe(FileType.Directory);
+    expect(tree.selected()).toBe(other);
+    expect(tree.isOpen(find(...TABLES))).toBe(true);
+
+    databases = [node('database', 5, 1, 'db'), node('database', 6, 1, 'other', false)];
+    await run(['ALTER DATABASE']);
+    expect(find('Servers', 'PG', 'Databases', 'other').type).toBe(FileType.File);
+    expect(tree.children(find('Servers', 'PG', 'Databases')).map((c) => c.fileName))
+      .toEqual(['db', 'other']);
+  });
+
+  it('makes the only database expandable once it allows connections', async () => {
+    databases = [node('database', 5, 1, 'db', false)];
+    await open('Servers', 'PG', 'Databases');
+    await settle(() => tree.select(find('Servers', 'PG', 'Databases', 'db')));
+
+    databases = [node('database', 5, 1, 'db')];
+    await run(['ALTER DATABASE']);
+
+    const items = tree.children(find('Servers', 'PG', 'Databases'));
+    expect(items.map((c) => c.type)).toEqual([FileType.Directory]);
+    expect(tree.selected()).toBe(items[0]);
+  });
+
+  it('does not wait for the update of another server', async () => {
+    await open(...TABLES);
+    api.onGet('/browser/table/nodes/1/1/5/2200/').reply(() => new Promise(() => {}));
+    sync.sync(1, 5, ['CREATE TABLE']);
+
+    let done = false;
+    await settle(() => sync.sync(2, 5, ['CREATE TABLE']).then(() => { done = true; }));
+    expect(done).toBe(true);
   });
 
   it('does nothing when the database has not been opened', async () => {
@@ -341,11 +387,16 @@ describe('TreeSync', () => {
     expect(api.history.get.map((r) => r.timeout)).toEqual([30000, 30000]);
   });
 
-  it('keeps the nodes when they can not be fetched', async () => {
-    await open(...TABLES);
-    api.onGet('/browser/table/nodes/1/1/5/2200/').reply(500);
+  it('keeps the nodes and tells the user when they can not be fetched', async () => {
+    await open(...TABLES, 'alpha', 'Columns');
+    api.onGet('/browser/table/nodes/1/1/5/2200/').reply(
+      500, {errormsg: 'permission denied'}, {'content-type': 'application/json'});
     await run();
     expect(tree.children(find(...TABLES))).toHaveLength(2);
+    expect(urls).not.toContain('/browser/column/nodes/1/1/5/2200/16001/');
+    expect(Browser.notifier.error.mock.calls).toEqual([
+      ['Failed to update the Object Explorer: permission denied'],
+    ]);
     expect(console.error).toHaveBeenCalledTimes(1);
     console.error.mockClear();
   });

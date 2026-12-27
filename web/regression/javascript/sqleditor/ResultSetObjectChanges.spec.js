@@ -67,10 +67,10 @@ describe('ResultSetUtils object changes', () => {
     rsu.setStartTime(new Date());
   });
 
-  const poll = async (commands, transactionStatus, onResultsAvailable=jest.fn(), onPollError=jest.fn()) => {
+  const poll = async (commands, transactionStatus, onResultsAvailable=jest.fn(), onPollError=jest.fn(), committed=null) => {
     api.get.mockResolvedValue({data: {success: 1, data: {
       status: 'Success', result: 'DONE', colinfo: null, transaction_status: transactionStatus,
-      object_changes: commands && {sid: 1, did: 5, commands},
+      object_changes: commands && {sid: 1, did: 5, commands, committed},
     }}});
     await rsu.pollForResult(onResultsAvailable, jest.fn(), onPollError, null, {});
   };
@@ -97,6 +97,46 @@ describe('ResultSetUtils object changes', () => {
     ]);
   });
 
+  it('does not wait for a transaction started after a commit', async () => {
+    const pollCommitted = (commands, committed, status) =>
+      poll(commands, status, jest.fn(), jest.fn(), committed);
+
+    // BEGIN; CREATE TABLE ...; COMMIT; BEGIN; DROP VIEW ...;
+    await pollCommitted(['DROP VIEW'], ['CREATE TABLE'], INTRANS);
+    expect(trigger.mock.calls).toEqual([
+      ['pgadmin:browser:tree:sync', 1, 5, ['CREATE TABLE']],
+    ]);
+
+    // COMMIT; BEGIN;
+    trigger.mockClear();
+    await pollCommitted([], [], INTRANS);
+    expect(trigger.mock.calls).toEqual([
+      ['pgadmin:browser:tree:sync', 1, 5, ['DROP VIEW']],
+    ]);
+
+    // Nothing is left to show once that transaction ends.
+    trigger.mockClear();
+    await pollCommitted([], [], IDLE);
+    expect(trigger).not.toHaveBeenCalled();
+
+    // BEGIN; CREATE TABLE ...; COMMIT; CREATE ROLE ...;
+    await pollCommitted(['CREATE ROLE'], ['CREATE TABLE'], IDLE);
+    expect(trigger.mock.calls).toEqual([
+      ['pgadmin:browser:tree:sync', 1, 5, ['CREATE TABLE', 'CREATE ROLE']],
+    ]);
+  });
+
+  it('updates the Object Explorer when saving data commits the transaction', async () => {
+    await poll(['CREATE TABLE'], INTRANS);
+    rsu.refreshObjectExplorer(null, INTRANS);
+    expect(trigger).not.toHaveBeenCalled();
+
+    rsu.refreshObjectExplorer(null, IDLE);
+    expect(trigger.mock.calls).toEqual([
+      ['pgadmin:browser:tree:sync', 1, 5, ['CREATE TABLE']],
+    ]);
+  });
+
   it('updates the Object Explorer when a later statement fails', async () => {
     api.get.mockResolvedValue({headers: {'content-type': 'application/json'}, data: {success: 0, errormsg: 'ERROR: division by zero', data: {
       transaction_status: IDLE, object_changes: {sid: 1, did: 5, commands: ['CREATE TABLE']},
@@ -111,12 +151,12 @@ describe('ResultSetUtils object changes', () => {
     const warn = jest.spyOn(console, 'warn').mockImplementation(() => {});
     const onResultsAvailable = jest.fn();
     const onPollError = jest.fn();
-    trigger.mockImplementationOnce(() => {
-      expect(onResultsAvailable).toHaveBeenCalled();
-      throw new Error('SecurityError');
-    });
+    trigger.mockImplementationOnce(() => { throw new Error('SecurityError'); });
     await poll(['CREATE TABLE'], IDLE, onResultsAvailable, onPollError);
-    expect(trigger).toHaveBeenCalled();
+    expect(onResultsAvailable).toHaveBeenCalledTimes(1);
+    expect(trigger).toHaveBeenCalledTimes(1);
+    expect(onResultsAvailable.mock.invocationCallOrder[0])
+      .toBeLessThan(trigger.mock.invocationCallOrder[0]);
     expect(onPollError).not.toHaveBeenCalled();
     warn.mockRestore();
   });
