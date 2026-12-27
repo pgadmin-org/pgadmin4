@@ -164,8 +164,10 @@ export class TreeSync {
       await tree.select(item);
     }
 
-    if (children.length === 0 && !_.isEmpty(added)) {
-      await tree.refresh(item);
+    // Nodes can't be added one by one to a node without any children, as that
+    // loads all of them.
+    if (kept.length === 0 && !_.isEmpty(added)) {
+      await tree.manageTree.withChildren(item.path, _.values(nodes), () => tree.refresh(item));
     } else {
       for (const child of removed) {
         await tree.remove(child);
@@ -173,12 +175,12 @@ export class TreeSync {
       for (const child of kept) {
         await this.updateNode(child, nodes[tree.itemData(child).id]);
       }
-      // Add the nodes which were fetched, rather than loading them again, as
-      // none would be left if that failed.
-      if (!_.isEmpty(added)) {
-        item._children ??= [];
-      }
       for (const node of _.values(added)) {
+        // Adding a node would open its parent again.
+        if (!tree.isOpen(item)) {
+          await this.unload(item);
+          return;
+        }
         await tree.append(item, node);
       }
     }

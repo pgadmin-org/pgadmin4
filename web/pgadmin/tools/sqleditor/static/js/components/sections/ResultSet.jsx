@@ -60,6 +60,15 @@ export class ResultSetUtils {
     this.objectChanges = null;
   }
 
+  setTransId(transId) {
+    /* It changes along with the connection, and what was not committed on the
+     * previous one is lost. */
+    if(transId != this.transId) {
+      this.objectChanges = null;
+    }
+    this.transId = transId;
+  }
+
   static generateURLReconnectionFlag(baseUrl, transId, shouldReconnect) {
     let url = url_for(baseUrl, {
       'trans_id': transId,
@@ -1222,7 +1231,7 @@ export function ResultSet() {
   }, [allRowsSelect]);
 
   useEffect(()=>{
-    rsu.current.transId = queryToolCtx.params.trans_id;
+    rsu.current.setTransId(queryToolCtx.params.trans_id);
   }, [queryToolCtx.params.trans_id]);
 
   useEffect(()=>{

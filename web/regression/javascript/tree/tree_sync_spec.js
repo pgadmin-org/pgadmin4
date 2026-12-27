@@ -201,6 +201,36 @@ describe('TreeSync', () => {
     expect(tree.children(find(...TABLES)).map((c) => c.fileName)).toEqual(['gamma']);
   });
 
+  it('does not load the first objects of an empty collection again', async () => {
+    let requests = 0;
+    tables = [];
+    await open(...TABLES);
+
+    // Only the first request succeeds.
+    tables = [table(16001, 'beta'), table(16002, 'alpha')];
+    api.onGet('/browser/table/nodes/1/1/5/2200/').reply(
+      () => (++requests === 1 ? [200, {data: _copy(tables)}] : [500]));
+    await run();
+    expect(tree.children(find(...TABLES)).map((c) => c.fileName)).toEqual(['alpha', 'beta']);
+  });
+
+  it('does not open a node again which is closed while others are added', async () => {
+    const item = await open(...TABLES);
+    const append = tree.append.bind(tree);
+    // The user closes it after the first one.
+    tree.append = async (...args) => {
+      tree.append = append;
+      await append(...args);
+      await tree.close(item);
+    };
+    tables = [...tables, table(16003, 'new'), table(16004, 'other')];
+    await run();
+    expect(tree.isOpen(item)).toBe(false);
+
+    await open(...TABLES);
+    expect(tree.children(item).map((c) => c.fileName)).toEqual(['alpha', 'gamma', 'new', 'other']);
+  });
+
   it('loads a collapsed node again only when it is opened', async () => {
     await open(...TABLES);
     await settle(() => tree.close(find(...TABLES)));
@@ -365,7 +395,7 @@ describe('TreeSync', () => {
       expectTables(['alpha', 'gamma']);
     });
 
-    it('refreshes the node after it was loaded by the update', async () => {
+    it('can be refreshed after the update has added the first nodes', async () => {
       tables = [];
       const item = await open(...TABLES);
       holdRequests();
@@ -377,7 +407,6 @@ describe('TreeSync', () => {
       await settle(() => { done = Promise.all([done, tree.refresh(item)]); });
       expect(requests).toHaveLength(2);
       await answer(1);
-      await answer(2);
       await settle(() => done);
       expectTables(['alpha']);
     });

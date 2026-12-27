@@ -137,6 +137,16 @@ describe('ResultSetUtils object changes', () => {
     ]);
   });
 
+  it('forgets the changes of a transaction when the connection is changed', async () => {
+    await poll(['CREATE TABLE'], INTRANS);
+    rsu.setTransId(1234);
+    rsu.setTransId(5678);
+    await poll(['CREATE ROLE'], IDLE);
+    expect(trigger.mock.calls).toEqual([
+      ['pgadmin:browser:tree:sync', 1, 5, ['CREATE ROLE']],
+    ]);
+  });
+
   it('updates the Object Explorer when a later statement fails', async () => {
     api.get.mockResolvedValue({headers: {'content-type': 'application/json'}, data: {success: 0, errormsg: 'ERROR: division by zero', data: {
       transaction_status: IDLE, object_changes: {sid: 1, did: 5, commands: ['CREATE TABLE']},

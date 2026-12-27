@@ -21,7 +21,19 @@ export class ManageTreeNodes {
   constructor() {
     this.tree = {};
     this.tempTree = new TreeNode(undefined, {});
+    this.fetchedChildren = {};
   }
+
+  // Loads the node, by calling load, with children which were already fetched.
+  // Requesting them again could fail, and would leave the node without any.
+  public withChildren = async (_path: string, _children, load) => {
+    this.fetchedChildren[_path] = _children;
+    try {
+      await load();
+    } finally {
+      delete this.fetchedChildren[_path];
+    }
+  };
 
   public init = (_root: string) => new Promise((res) => {
     const node = {parent: null, children: [], data: null};
@@ -108,8 +120,8 @@ export class ManageTreeNodes {
     let treeData = [];
     if (url) {
       try {
-        const res = await api.get(url, {timeout: 30000});
-        treeData = res.data.data;
+        treeData = this.fetchedChildren[_path] ??
+          (await api.get(url, {timeout: 30000})).data.data;
       } catch (error) {
         /* react-aspen does not handle reject case */
         console.error(error);
