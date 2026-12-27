@@ -341,6 +341,25 @@ def _get_preference_value(name):
     return None
 
 
+def _get_user_preference_value(name):
+    """
+    Get a preference value only if it differs from the configured default.
+
+    The API key file and URL preferences are registered with the value of
+    the config setting of the same name as their default, and
+    _get_preference_value() returns that default when the user has not set
+    the preference.
+
+    Returns:
+        The user's value, or None if it is unset or the same as the config.
+    """
+    value = _get_preference_value(name)
+    config_value = getattr(config, name.upper(), None)
+    if value and config_value and value == str(config_value).strip():
+        return None
+    return value
+
+
 def _resolve_pref_url(pref_name, config_default):
     """
     Resolve an API URL preference against the allowlist.
@@ -391,11 +410,13 @@ def _resolve_pref_key_file(pref_name, config_default):
       substitution would make the user's request go through using
       a different key than they expected (the symptom in jbro90's
       comment on issue #9936).
-    - No user preference: read from the admin's trusted config path.
+    - No user preference: read from the admin's trusted config path. In
+      server mode, return None instead if the user has set their own API
+      URL, as the admin's key must not be sent to a server they choose.
 
     Returns the key string, or None.
     """
-    pref_file = _get_preference_value(pref_name)
+    pref_file = _get_user_preference_value(pref_name)
     if pref_file:
         safe_path = validate_api_key_path(pref_file)
         if safe_path is None:
@@ -412,6 +433,9 @@ def _resolve_pref_key_file(pref_name, config_default):
                 pass
             return None
         return _read_api_key_from_file(safe_path)
+    url_pref_name = pref_name.replace('_key_file', '_url')
+    if config.SERVER_MODE and _get_user_preference_value(url_pref_name):
+        return None
     return _read_api_key_from_file(config_default, _trusted=True)
 
 
@@ -423,7 +447,7 @@ def is_pref_api_key_path_rejected(pref_name):
     Used by client.py to distinguish 'no key configured' from 'key
     path is rejected' when surfacing an error to the user.
     """
-    pref_file = _get_preference_value(pref_name)
+    pref_file = _get_user_preference_value(pref_name)
     return bool(pref_file) and validate_api_key_path(pref_file) is None
 
 
