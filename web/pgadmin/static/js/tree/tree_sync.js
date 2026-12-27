@@ -42,7 +42,7 @@ export class TreeSync {
       .catch((error) => {
         // What is shown may be out of date until the user refreshes it.
         console.error(error);
-        this.pgBrowser.notifier.error(
+        this.pgBrowser.notifier.errorText(
           gettext('Failed to update the Object Explorer: %s', parseApiError(error)));
       });
     return this.queues[sid];
@@ -164,9 +164,7 @@ export class TreeSync {
       await tree.select(item);
     }
 
-    // Nodes can't be added one by one to a node without any children, as that
-    // loads all of them.
-    if (kept.length === 0 && !_.isEmpty(added)) {
+    if (children.length === 0 && !_.isEmpty(added)) {
       await tree.refresh(item);
     } else {
       for (const child of removed) {
@@ -174,6 +172,11 @@ export class TreeSync {
       }
       for (const child of kept) {
         await this.updateNode(child, nodes[tree.itemData(child).id]);
+      }
+      // Add the nodes which were fetched, rather than loading them again, as
+      // none would be left if that failed.
+      if (!_.isEmpty(added)) {
+        item._children ??= [];
       }
       for (const node of _.values(added)) {
         await tree.append(item, node);

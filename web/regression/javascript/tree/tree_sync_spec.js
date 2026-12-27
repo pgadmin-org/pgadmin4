@@ -79,7 +79,7 @@ describe('TreeSync', () => {
     const plain = {getNodeInfoLabel: () => null};
     Browser.URL = '/browser/';
     Browser.Events = {trigger: jest.fn()};
-    Browser.notifier = {error: jest.fn()};
+    Browser.notifier = {errorText: jest.fn()};
     Browser.enable_disable_menus = jest.fn();
     Browser.Nodes = {
       server_group: plain, server: plain, database: plain, schema: plain, table: plain,
@@ -259,6 +259,26 @@ describe('TreeSync', () => {
     expect(tree.selected()).toBe(items[0]);
   });
 
+  it('does not load the nodes again when all of them are replaced', async () => {
+    let requests = 0;
+    databases = [node('database', 5, 1, 'db', false)];
+    await open('Servers', 'PG', 'Databases');
+
+    // Only the first request succeeds.
+    databases = [node('database', 5, 1, 'db'), node('database', 7, 1, 'new')];
+    api.onGet('/browser/database/nodes/1/1/').reply(
+      () => (++requests === 1 ? [200, {data: _copy(databases)}] : [500]));
+    await run(['ALTER DATABASE']);
+
+    expect(rows()).toEqual([
+      'Servers', ' PG', '  Databases', '   db', '   new', '  Login/Group Roles',
+    ]);
+    await open('Servers', 'PG', 'Databases', 'db');
+    expect(rows()).toEqual([
+      'Servers', ' PG', '  Databases', '   db', '    Schemas', '   new', '  Login/Group Roles',
+    ]);
+  });
+
   it('does not wait for the update of another server', async () => {
     await open(...TABLES);
     api.onGet('/browser/table/nodes/1/1/5/2200/').reply(() => new Promise(() => {}));
@@ -394,7 +414,7 @@ describe('TreeSync', () => {
     await run();
     expect(tree.children(find(...TABLES))).toHaveLength(2);
     expect(urls).not.toContain('/browser/column/nodes/1/1/5/2200/16001/');
-    expect(Browser.notifier.error.mock.calls).toEqual([
+    expect(Browser.notifier.errorText.mock.calls).toEqual([
       ['Failed to update the Object Explorer: permission denied'],
     ]);
     expect(console.error).toHaveBeenCalledTimes(1);

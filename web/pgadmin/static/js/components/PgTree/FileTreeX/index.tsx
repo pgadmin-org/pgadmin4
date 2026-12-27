@@ -272,10 +272,10 @@ export class FileTreeX extends React.Component<IFileTreeXProps> {
     const isOpen = parentDir.isExpanded;
     let maybeFile = undefined;
 
-    if (isOpen && (parentDir._children == null || parentDir._children.length == 0)) {
+    if (isOpen && parentDir._children == null) {
       await this.fileTreeHandle.closeDirectory(parentDir as Directory);
     }
-    if (!parentDir.isExpanded && (parentDir._children == null || parentDir._children.length == 0)) {
+    if (!parentDir.isExpanded && parentDir._children == null) {
       await this.fileTreeHandle.openDirectory(parentDir as Directory);
     } else {
       await this.fileTreeHandle.openDirectory(parentDir as Directory);
