@@ -27,8 +27,9 @@ describe('Connection lost while loading tree nodes', () => {
   const Browser = pgAdmin.Browser;
   const DATABASES_URL = '/browser/database/nodes/1/1/';
   const ROLES_URL = '/browser/role/nodes/1/1/';
-  const STATUS_URL = '/browser/server/connect/1/1';
-  let saved, api, tree, connect;
+  const SERVER_URL = '/browser/server/children/1/1';
+  const LOST = [503, {info: 'CONNECTION_LOST'}];
+  let saved, api, tree, connect, checkServer;
 
   // Runs the action and waits for the tree, which draws its rows on a timer.
   const settle = (action) => act(async () => {
@@ -66,6 +67,7 @@ describe('Connection lost while loading tree nodes', () => {
     connect = jest.fn((item, data) => {
       if (data.connected) return true;
       data.connected = true;
+      checkServer = null;
       tree.setInode(item);
       setTimeout(() => tree.open(item), 0);
       return false;
@@ -76,17 +78,16 @@ describe('Connection lost while loading tree nodes', () => {
     Browser.Nodes = {
       server_group: plain, database: plain, 'coll-database': {...plain, is_collection: true},
       role: plain, 'coll-role': {...plain, is_collection: true},
-      server: {...plain, callbacks: {beforeopen: connect}, generate_url: () => STATUS_URL},
+      server: {...plain, callbacks: {beforeopen: connect}, generate_url: (_i, type) => `/browser/server/${type}/1/1`},
     };
 
     api = new MockAdapter(axios);
     api.onGet('/browser/server_group/children/1').reply(
       () => [200, {data: [node('server', 1, 1, 'PG', {connected: true})]}]);
-    api.onGet('/browser/server/children/1/1').reply(
-      () => [200, {data: [
-        node('coll-database', 1, 1, 'Databases'), node('coll-role', 1, 1, 'Roles')]}]);
+    checkServer = null;
+    api.onGet(SERVER_URL).reply(() => checkServer?.() ?? [200, {data: [
+      node('coll-database', 1, 1, 'Databases'), node('coll-role', 1, 1, 'Roles')]}]);
     api.onGet(DATABASES_URL).reply(503, {info: 'CONNECTION_LOST'});
-    api.onGet(STATUS_URL).reply(503, {info: 'CONNECTION_LOST'});
 
     const mtree = new ManageTreeNodes();
     mtree.init('/browser');
@@ -109,6 +110,7 @@ describe('Connection lost while loading tree nodes', () => {
     await settle(() => tree.open(find('Servers')));
     await settle(() => tree.open(server()));
     connect.mockClear();
+    checkServer = () => LOST;
   });
 
   afterEach(() => {
@@ -158,7 +160,7 @@ describe('Connection lost while loading tree nodes', () => {
     ['a timeout', (url) => url.timeout()],
   ])('only shows an error for %s if the server is connected', async (_name, fail) => {
     fail(api.onGet(DATABASES_URL));
-    api.onGet(STATUS_URL).reply(200, {data: {connected: true}});
+    checkServer = null;
     await loadDatabases();
 
     expect(Browser.notifier.confirm).not.toHaveBeenCalled();
@@ -171,7 +173,7 @@ describe('Connection lost while loading tree nodes', () => {
   describe('when the server does not respond', () => {
     beforeEach(async () => {
       api.onGet(DATABASES_URL).timeout();
-      api.onGet(STATUS_URL).timeout();
+      checkServer = () => [504, {}];
       await loadDatabases();
     });
 
@@ -194,9 +196,9 @@ describe('Connection lost while loading tree nodes', () => {
   it('asks once when two nodes fail at the same time', async () => {
     const checks = [];
     api.onGet(ROLES_URL).reply(503, {info: 'CONNECTION_LOST'});
-    api.onGet(STATUS_URL).reply(() => new Promise((resolve) => {
+    checkServer = () => new Promise((resolve) => {
       checks.push(() => resolve([500, {}]));
-    }));
+    });
     // They finish loading once the server has been checked.
     await settle(() => { tree.open(databases()); });
     await settle(() => { tree.open(roles()); });

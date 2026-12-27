@@ -21,7 +21,7 @@ export class ManageTreeNodes {
   constructor() {
     this.tree = {};
     this.tempTree = new TreeNode(undefined, {});
-    this.serverChecks = {};
+    this.serverChecks = new Map();
   }
 
   public init = (_root: string) => new Promise((res) => {
@@ -237,18 +237,22 @@ export class ManageTreeNodes {
   // Nodes which fail at the same time share the check of their server, so that
   // the user is only asked once.
   isServerConnected = (item, data) => {
-    this.serverChecks[data._id] ??= this.checkServer(item, data)
-      .finally(() => { delete this.serverChecks[data._id]; });
-    return this.serverChecks[data._id];
+    if (!this.serverChecks.has(item)) {
+      this.serverChecks.set(item, this.checkServer(item, data)
+        .finally(() => this.serverChecks.delete(item)));
+    }
+    return this.serverChecks.get(item);
   };
 
   // Returns null if it could not be found out, e.g. the connection is busy.
+  // Loading the children of the server pings it.  Unlike a request for its
+  // connection status, this never closes the connections of other tools.
   checkServer = async (item, data) => {
     try {
-      const res = await getApiInstance().get(
-        pgAdmin.Browser.Nodes['server'].generate_url(item, 'connect', data, true),
+      await getApiInstance().get(
+        pgAdmin.Browser.Nodes['server'].generate_url(item, 'children', data, true),
         {timeout: 10000});
-      return res.data.data.connected;
+      return true;
     } catch (error) {
       return ['CONNECTION_LOST', 'SSH_TUNNEL_CONNECTION_LOST']
         .includes(error.response?.data?.info) ? false : null;
