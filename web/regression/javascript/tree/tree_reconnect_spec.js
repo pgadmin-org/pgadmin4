@@ -1,0 +1,219 @@
+/////////////////////////////////////////////////////////////
+//
+// pgAdmin 4 - PostgreSQL Tools
+//
+// Copyright (C) 2013 - 2026, The pgAdmin Development Team
+// This software is released under the PostgreSQL Licence
+//
+//////////////////////////////////////////////////////////////
+
+import { act, render } from '@testing-library/react';
+import MockAdapter from 'axios-mock-adapter';
+import axios from 'axios';
+import pgAdmin from 'sources/pgadmin';
+import { FileTreeX, TreeModelX } from '../../../pgadmin/static/js/components/PgTree';
+import { Tree } from '../../../pgadmin/static/js/tree/tree';
+import { ManageTreeNodes } from '../../../pgadmin/static/js/tree/tree_nodes';
+
+jest.mock('react-virtualized-auto-sizer', () => ({
+  AutoSizer: ({renderProp}) => renderProp({width: 400, height: 2000}),
+}));
+
+const node = (_type, _id, _pid, label, extra={}) => ({
+  id: `${_type}_${_id}`, _type, _id, _pid, label, inode: true, icon: `icon-${_type}`, ...extra,
+});
+
+describe('Connection lost while loading tree nodes', () => {
+  const Browser = pgAdmin.Browser;
+  const DATABASES_URL = '/browser/database/nodes/1/1/';
+  const ROLES_URL = '/browser/role/nodes/1/1/';
+  const STATUS_URL = '/browser/server/connect/1/1';
+  let saved, api, tree, connect;
+
+  // Runs the action and waits for the tree, which draws its rows on a timer.
+  const settle = (action) => act(async () => {
+    await action();
+    await new Promise((resolve) => setTimeout(resolve, 20));
+  });
+
+  const find = (...labels) => labels.reduce(
+    (item, label) => tree.children(item).find((c) => tree.itemData(c)._label === label), null);
+
+  const server = () => find('Servers', 'PG');
+  const databases = () => find('Servers', 'PG', 'Databases');
+  const roles = () => find('Servers', 'PG', 'Roles');
+  const disconnectEvents = () => Browser.Events.trigger.mock.calls.filter(
+    ([name]) => name === 'pgadmin:server:disconnect');
+  const serverIcon = () => tree.DOMFrom(server()).querySelector('.file-label i').className;
+
+  // Loads the databases, which fails.
+  const loadDatabases = async () => {
+    await settle(() => tree.open(databases()));
+    // The failed request is logged as well.
+    console.error.mockClear();
+  };
+  const answer = (choice) => settle(() => {
+    const [, , onYes, onClose] = Browser.notifier.confirm.mock.calls[0];
+    // The dialog calls both on Yes.
+    if (choice === 'Yes') onYes();
+    onClose();
+  });
+
+  beforeEach(async () => {
+    saved = {...Browser};
+    const plain = {getNodeInfoLabel: () => null};
+    // Connects the server when it is opened, as server.js does.
+    connect = jest.fn((item, data) => {
+      if (data.connected) return true;
+      data.connected = true;
+      tree.setInode(item);
+      setTimeout(() => tree.open(item), 0);
+      return false;
+    });
+    Browser.URL = '/browser/';
+    Browser.Events = {trigger: jest.fn()};
+    Browser.notifier = {confirm: jest.fn(), error: jest.fn(), info: jest.fn()};
+    Browser.Nodes = {
+      server_group: plain, database: plain, 'coll-database': {...plain, is_collection: true},
+      role: plain, 'coll-role': {...plain, is_collection: true},
+      server: {...plain, callbacks: {beforeopen: connect}, generate_url: () => STATUS_URL},
+    };
+
+    api = new MockAdapter(axios);
+    api.onGet('/browser/server_group/children/1').reply(
+      () => [200, {data: [node('server', 1, 1, 'PG', {connected: true})]}]);
+    api.onGet('/browser/server/children/1/1').reply(
+      () => [200, {data: [
+        node('coll-database', 1, 1, 'Databases'), node('coll-role', 1, 1, 'Roles')]}]);
+    api.onGet(DATABASES_URL).reply(503, {info: 'CONNECTION_LOST'});
+    api.onGet(STATUS_URL).reply(503, {info: 'CONNECTION_LOST'});
+
+    const mtree = new ManageTreeNodes();
+    mtree.init('/browser');
+    const model = new TreeModelX({
+      pathStyle: 'unix',
+      getItems: async (path) => {
+        if (path !== '/browser') return mtree.readNode(path);
+        return [await mtree.addNode('/browser', '/browser/server_group_1', node('server_group', 1, null, 'Servers'))];
+      },
+      sortComparator: () => 0,
+    }, '/browser');
+    await model.root.ensureLoaded();
+    await act(async () => {
+      render(<FileTreeX model={model} height='100%' disableCache={true}
+        onReady={(handle) => { tree = Browser.tree = new Tree(handle, mtree, Browser); }}
+        create={async (parent, d) => mtree.addNode(parent, `${parent}/${d.id}`, d)}
+        remove={mtree.removeNode} update={mtree.updateNode} />);
+    });
+
+    await settle(() => tree.open(find('Servers')));
+    await settle(() => tree.open(server()));
+    connect.mockClear();
+  });
+
+  afterEach(() => {
+    api.restore();
+    Object.assign(Browser, saved);
+  });
+
+  it('shows the server as disconnected', async () => {
+    await loadDatabases();
+    expect(Browser.notifier.confirm).toHaveBeenCalledTimes(1);
+    expect(tree.itemData(server()).connected).toBe(false);
+    expect(serverIcon()).toBe('icon-server-not-connected');
+    // Stops the heartbeat.
+    expect(disconnectEvents()).toEqual([
+      ['pgadmin:server:disconnect', {item: server(), data: tree.itemData(server())}, false]]);
+  });
+
+  it('connects the server and loads its nodes again on Yes', async () => {
+    await loadDatabases();
+    api.onGet(DATABASES_URL).reply(() => [200, {data: [node('database', 5, 1, 'db')]}]);
+    await settle(() => tree.select(databases()));
+    await answer('Yes');
+
+    expect(connect).toHaveBeenCalled();
+    expect(disconnectEvents()).toHaveLength(1);
+    expect(tree.selected()).toBe(server());
+    expect(tree.itemData(server()).connected).toBe(true);
+    expect(tree.isOpen(server())).toBe(true);
+    await settle(() => tree.open(databases()));
+    expect(find('Servers', 'PG', 'Databases', 'db')).toBeDefined();
+  });
+
+  it('can be connected later on No', async () => {
+    await loadDatabases();
+    await answer('No');
+    expect(connect).not.toHaveBeenCalled();
+    expect(tree.isOpen(server())).toBe(false);
+
+    api.onGet(DATABASES_URL).reply(() => [200, {data: [node('database', 5, 1, 'db')]}]);
+    await settle(() => tree.open(server()));
+    await settle(() => tree.open(databases()));
+    expect(find('Servers', 'PG', 'Databases', 'db')).toBeDefined();
+  });
+
+  it.each([
+    ['a lost database connection', (url) => url.reply(503, {info: 'CONNECTION_LOST'})],
+    ['a timeout', (url) => url.timeout()],
+  ])('only shows an error for %s if the server is connected', async (_name, fail) => {
+    fail(api.onGet(DATABASES_URL));
+    api.onGet(STATUS_URL).reply(200, {data: {connected: true}});
+    await loadDatabases();
+
+    expect(Browser.notifier.confirm).not.toHaveBeenCalled();
+    expect(Browser.notifier.error).toHaveBeenCalledTimes(1);
+    expect(tree.itemData(server()).connected).toBe(true);
+    expect(tree.isOpen(server())).toBe(true);
+    expect(disconnectEvents()).toHaveLength(0);
+  });
+
+  describe('when the server does not respond', () => {
+    beforeEach(async () => {
+      api.onGet(DATABASES_URL).timeout();
+      api.onGet(STATUS_URL).timeout();
+      await loadDatabases();
+    });
+
+    it('keeps the nodes on No', async () => {
+      expect(Browser.notifier.confirm).toHaveBeenCalledTimes(1);
+      await answer('No');
+      expect(tree.itemData(server()).connected).toBe(true);
+      expect(databases()).toBeDefined();
+      expect(disconnectEvents()).toHaveLength(0);
+    });
+
+    it('connects the server again on Yes', async () => {
+      await answer('Yes');
+      expect(disconnectEvents()).toHaveLength(1);
+      expect(connect).toHaveBeenCalled();
+      expect(tree.itemData(server()).connected).toBe(true);
+    });
+  });
+
+  describe('when another node was loading and the server is connected again', () => {
+    let finish;
+    beforeEach(async () => {
+      api.onGet(ROLES_URL).replyOnce(() => new Promise((resolve) => { finish = resolve; }));
+      // Its item is removed from the tree before it is loaded.
+      await settle(() => { tree.open(roles()).catch(() => {/* not in the tree */}); });
+      await loadDatabases();
+      await answer('Yes');
+      api.onGet(ROLES_URL).reply(() => [200, {data: [node('role', 7, 1, 'new')]}]);
+    });
+
+    it('ignores its failure', async () => {
+      await settle(() => finish([503, {info: 'CONNECTION_LOST'}]));
+      console.error.mockClear();
+      expect(Browser.notifier.confirm).toHaveBeenCalledTimes(1);
+      expect(tree.itemData(server()).connected).toBe(true);
+      expect(tree.isOpen(server())).toBe(true);
+    });
+
+    it('ignores its nodes', async () => {
+      await settle(() => finish([200, {data: [node('role', 7, 1, 'old')]}]));
+      await settle(() => tree.open(roles()));
+      expect(tree.children(roles()).map((c) => tree.itemData(c)._label)).toEqual(['new']);
+    });
+  });
+});
