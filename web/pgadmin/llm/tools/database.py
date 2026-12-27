@@ -23,6 +23,7 @@ from flask import render_template
 
 from pgadmin.utils.driver import get_driver, new_conn_id
 from pgadmin.utils.compile_template_name import compile_template_path
+from pgadmin.utils.sql_text import strip_trailing_semicolons
 from pgadmin.llm.models import Tool
 import config
 
@@ -432,10 +433,13 @@ def execute_readonly_query(
                 code="CONNECTION_ERROR"
             )
 
-        # Add LIMIT if not already present and query looks like SELECT
-        query_upper = query.strip().upper()
-        if query_upper.startswith('SELECT') and 'LIMIT' not in query_upper:
-            query = f"({query}) AS llm_subquery LIMIT {max_rows + 1}"
+        # Limit the rows of a SELECT, also when it has its own LIMIT, which
+        # can be higher than max_rows
+        if _first_real_keyword(sqlparse.parse(query)[0]) == 'SELECT':
+            # The closing parenthesis goes on its own line so that a
+            # trailing "--" comment can't comment it out.
+            query = strip_trailing_semicolons(query)
+            query = f"({query}\n) AS llm_subquery LIMIT {max_rows + 1}"
             query = f"SELECT * FROM {query}"
 
         # Execute the query
