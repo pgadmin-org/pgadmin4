@@ -11,10 +11,10 @@
 import _ from 'lodash';
 import axios from 'axios';
 import MockAdapter from 'axios-mock-adapter';
-import { screen, waitFor } from '@testing-library/react';
+import { act, screen, waitFor } from '@testing-library/react';
 import pgAdmin from 'sources/pgadmin';
 import current_user from 'pgadmin.user_management.current_user';
-import ServerSchema, { getConnectionParameters, passexecForServerCopy, sharingForServerCopy, starfleetConnectionParams } from '../../../pgadmin/browser/server_groups/servers/static/js/server.ui';
+import ServerSchema, { connectionStringToFields, getAuthMethodOptions, getConnectionParameters, getConnectionParametersForAuthMethod, passexecForServerCopy, sharingForServerCopy, starfleetConnectionParams } from '../../../pgadmin/browser/server_groups/servers/static/js/server.ui';
 import {genericBeforeEach, getCreateView, getEditView, getPropertiesView} from '../genericFunctions';
 
 describe('ServerSchema', ()=>{
@@ -479,6 +479,316 @@ describe('ServerSchema', ()=>{
       let d = {name: 'x', shared: false, shared_username: 'someone'};
       sharingForServerCopy(d, {is_admin: false});
       expect(d).toEqual({name: 'x', shared: false, shared_username: 'someone'});
+    });
+  });
+
+  describe('connection string', ()=>{
+    const row = (name, value)=>({name, value, keyword: name});
+
+    describe('connectionStringToFields', ()=>{
+      it('gives the dialog fields their values', ()=>{
+        expect(connectionStringToFields({
+          host: 'localhost', port: 5433, dbname: 'mydatabase', user: 'scott',
+          password: 'tiger', service: 'svc',
+        }, [], 'password')).toEqual({
+          fields: {
+            host: 'localhost', port: 5433, db: 'mydatabase', username: 'scott',
+            password: 'tiger', service: 'svc',
+          },
+          connectionParams: [], ignored: [],
+        });
+      });
+
+      it('leaves out what the string does not have', ()=>{
+        expect(connectionStringToFields({host: 'h'}, undefined, 'password'))
+          .toEqual({fields: {host: 'h'}, connectionParams: [], ignored: []});
+      });
+
+      it('replaces a parameter that is there and adds the others', ()=>{
+        const current = [row('sslmode', 'prefer'), row('connect_timeout', 10)];
+        const {connectionParams} = connectionStringToFields(
+          {application_name: 'app', sslmode: 'require'}, current, 'password');
+        expect(connectionParams).toEqual([
+          row('sslmode', 'require'), row('connect_timeout', 10),
+          row('application_name', 'app'),
+        ]);
+        expect(current[0].value).toBe('prefer');
+      });
+
+      it('turns a boolean parameter into a switch value', ()=>{
+        expect(connectionStringToFields(
+          {sslsni: '0', sslcompression: '1'}, [], 'password').connectionParams
+        ).toEqual([row('sslsni', false), row('sslcompression', true)]);
+      });
+
+      it('reports the parameters the dialog does not offer', ()=>{
+        const params = {oauth_issuer: 'https://idp', krbsrvname: 'pg', nosuch: 'x'};
+        let res = connectionStringToFields(params, [], 'password');
+        expect(res.connectionParams).toEqual([row('krbsrvname', 'pg')]);
+        expect(res.ignored).toEqual(['oauth_issuer', 'nosuch']);
+
+        res = connectionStringToFields(params, [], 'oauth_direct');
+        expect(res.ignored).toEqual(['nosuch']);
+      });
+    });
+
+    describe('in the dialog', ()=>{
+      const url = '/browser/server/parse_connection_string/1/';
+      const uri = 'postgresql://scott:tiger@db.example.com:5433/mydatabase?sslmode=require';
+      const parsed = {
+        user: 'scott', password: 'tiger', host: 'db.example.com', port: 5433,
+        dbname: 'mydatabase', sslmode: 'require',
+      };
+      const fieldNames = ['host', 'port', 'db', 'username', 'password', 'service'];
+      let networkMock, origNotifier;
+
+      // A string is read after a delay, which can take a while on a busy machine.
+      const waitForRead = (callback)=>waitFor(callback, {timeout: 5000});
+      const input = (ctrl, name)=>ctrl.container.querySelector(`[name="${name}"]`);
+      const save = ()=>screen.getByRole('button', {name: 'Save'});
+      const useFields = (user)=>user.click(screen.getByRole('button', {name: 'Fields'}));
+      const useString = (user)=>user.click(screen.getByRole('button', {name: 'Connection string'}));
+      const paste = async (ctrl, user, text)=>{
+        await user.clear(input(ctrl, 'new_connection_string'));
+        await user.click(input(ctrl, 'new_connection_string'));
+        await user.paste(text);
+      };
+      const param = (schema, name)=>_.find(schema.state.data.connection_params, {name})?.value;
+      const open = async ()=>{
+        const schema = new ServerSchema([{label: 'Servers', value: 1}], 0, {
+          gid: 1, name: 'test', username: 'me',
+        });
+        const {ctrl, user} = await getCreateView(schema);
+        await user.click(screen.getByRole('tab', {name: 'Connection'}));
+        return {schema, ctrl, user};
+      };
+
+      beforeEach(()=>{
+        networkMock = new MockAdapter(axios);
+        origNotifier = pgAdmin.Browser.notifier;
+        pgAdmin.Browser.notifier = {warningText: jest.fn()};
+      });
+
+      afterEach(()=>{
+        networkMock.restore();
+        pgAdmin.Browser.notifier = origNotifier;
+      });
+
+      it('is only offered when creating a server', ()=>{
+        const fields = createSchemaObject().fields;
+        ['connect_using', 'new_connection_string'].forEach((id)=>{
+          expect(_.find(fields, (f)=>f.id==id).mode).toEqual(['create']);
+        });
+        // The fields are there when viewing and editing one.
+        fieldNames.forEach((id)=>{
+          expect(_.find(fields, (f)=>f.id==id).visible({id: 1})).toBe(true);
+        });
+      });
+
+      it('shows either the fields or the connection string', async ()=>{
+        const {ctrl, user} = await open();
+        fieldNames.forEach((name)=>expect(input(ctrl, name)).toBeInTheDocument());
+        expect(input(ctrl, 'new_connection_string')).toBeNull();
+
+        await useString(user);
+        fieldNames.forEach((name)=>expect(input(ctrl, name)).toBeNull());
+        expect(input(ctrl, 'new_connection_string')).toBeInTheDocument();
+        expect(screen.getByText('Connection string must be specified.')).toBeInTheDocument();
+        expect(save()).toBeDisabled();
+      });
+
+      it('saves the values of the connection string', async ()=>{
+        networkMock.onPost(url).reply(200, {success: 1, data: parsed});
+        const {schema, ctrl, user} = await open();
+        await useString(user);
+        await paste(ctrl, user, uri);
+        // Not before the string has been read.
+        expect(save()).toBeDisabled();
+
+        await waitForRead(()=>expect(save()).toBeEnabled());
+        expect(networkMock.history.post.length).toBe(1);
+        expect(JSON.parse(networkMock.history.post[0].data))
+          .toEqual({connection_string: uri});
+
+        const data = schema.state.changes(true);
+        expect(data).toEqual(expect.objectContaining({
+          host: 'db.example.com', port: 5433, db: 'mydatabase',
+          username: 'scott', password: 'tiger',
+        }));
+        expect(data.connection_params).toEqual([
+          expect.objectContaining(row('sslmode', 'require')),
+          expect.objectContaining(row('connect_timeout', 10)),
+        ]);
+        expect(pgAdmin.Browser.notifier.warningText).not.toHaveBeenCalled();
+      });
+
+      it('shows its values when switching to the fields', async ()=>{
+        networkMock.onPost(url).reply(200, {success: 1, data: parsed});
+        const {ctrl, user} = await open();
+        await useString(user);
+        await paste(ctrl, user, uri);
+        await useFields(user);
+
+        await waitForRead(()=>expect(input(ctrl, 'host')).toHaveValue('db.example.com'));
+        expect(input(ctrl, 'port')).toHaveValue('5433');
+        expect(input(ctrl, 'db')).toHaveValue('mydatabase');
+        expect(input(ctrl, 'username')).toHaveValue('scott');
+        expect(input(ctrl, 'password')).toHaveValue('tiger');
+      });
+
+      it('uses the string again after the fields were edited', async ()=>{
+        networkMock.onPost(url).reply(200, {success: 1, data: parsed});
+        const {schema, ctrl, user} = await open();
+        await useString(user);
+        await paste(ctrl, user, uri);
+        await waitForRead(()=>expect(save()).toBeEnabled());
+
+        await useFields(user);
+        await user.clear(input(ctrl, 'host'));
+        await user.type(input(ctrl, 'host'), 'other');
+        await useString(user);
+        expect(save()).toBeDisabled();
+        await waitForRead(()=>expect(save()).toBeEnabled());
+        expect(schema.state.data.host).toBe('db.example.com');
+      });
+
+      it('keeps nothing of the previous string', async ()=>{
+        networkMock.onPost(url).replyOnce(200, {success: 1, data: {
+          ...parsed, application_name: 'app',
+        }}).onPost(url).replyOnce(200, {success: 1, data: {host: 'other'}});
+        const {schema, ctrl, user} = await open();
+        await useString(user);
+        await paste(ctrl, user, uri);
+        await waitForRead(()=>expect(save()).toBeEnabled());
+        expect(param(schema, 'application_name')).toBe('app');
+
+        await paste(ctrl, user, 'host=other');
+        await waitForRead(()=>expect(save()).toBeEnabled());
+        expect(schema.state.data).toEqual(expect.objectContaining({
+          host: 'other', port: 5432, db: 'postgres', username: 'me',
+        }));
+        expect(schema.state.data.password).toBeUndefined();
+        expect(param(schema, 'sslmode')).toBe('prefer');
+        expect(param(schema, 'application_name')).toBeUndefined();
+      });
+
+      it('ignores an answer that comes after a reset', async ()=>{
+        let answer;
+        networkMock.onPost(url).reply(()=>new Promise((resolve)=>{
+          answer = ()=>resolve([200, {success: 1, data: parsed}]);
+        }));
+        const {schema, ctrl, user} = await open();
+        await useString(user);
+        await paste(ctrl, user, uri);
+        await waitForRead(()=>expect(answer).toBeDefined());
+        act(()=>{
+          schema.state.setUnpreparedData(['new_connection_string'], '');
+          schema.state.setUnpreparedData(['connect_using'], 'fields');
+        });
+        await act(async ()=>{ answer(); await new Promise((r)=>setTimeout(r, 50)); });
+        expect(schema.state.data.host).not.toBe('db.example.com');
+        expect(param(schema, 'sslmode')).toBe('prefer');
+      });
+
+      it('does not overwrite what is typed in the fields during a slow read', async ()=>{
+        let answer;
+        networkMock.onPost(url).reply(()=>new Promise((resolve)=>{
+          answer = ()=>resolve([200, {success: 1, data: parsed}]);
+        }));
+        const {ctrl, user} = await open();
+        await useString(user);
+        await paste(ctrl, user, uri);
+        await waitForRead(()=>expect(answer).toBeDefined());
+        await useFields(user);
+        await user.type(input(ctrl, 'host'), 'typed');
+        await act(async ()=>{ answer(); await new Promise((r)=>setTimeout(r, 50)); });
+        expect(input(ctrl, 'host')).toHaveValue('typed');
+        expect(input(ctrl, 'username')).toHaveValue('me');
+      });
+
+      it('keeps a parameter changed by hand when another string is used', async ()=>{
+        networkMock.onPost(url).replyOnce(200, {success: 1, data: parsed})
+          .onPost(url).replyOnce(200, {success: 1, data: {host: 'other'}});
+        const {schema, ctrl, user} = await open();
+        await useString(user);
+        await paste(ctrl, user, uri);
+        await waitForRead(()=>expect(save()).toBeEnabled());
+        act(()=>schema.state.setUnpreparedData(['connection_params'],
+          schema.state.data.connection_params.map((r)=>(
+            r.name == 'sslmode' ? {...r, value: 'verify-full'} : r))));
+
+        await paste(ctrl, user, 'host=other');
+        await waitForRead(()=>expect(schema.state.data.host).toBe('other'));
+        expect(param(schema, 'sslmode')).toBe('verify-full');
+      });
+
+      it('reads the string again for another authentication method', async ()=>{
+        networkMock.onPost(url).reply(200, {success: 1, data: {host: 'h', oauth_scope: 'openid'}});
+        const {schema, ctrl, user} = await open();
+        await useString(user);
+        await paste(ctrl, user, 'host=h oauth_scope=openid');
+        await waitForRead(()=>expect(save()).toBeEnabled());
+        expect(param(schema, 'oauth_scope')).toBeUndefined();
+
+        const method = getAuthMethodOptions().find((o)=>
+          getConnectionParametersForAuthMethod(o.value).some((p)=>p.value == 'oauth_scope'));
+        act(()=>schema.state.setUnpreparedData(['auth_method'], method.value));
+        await waitForRead(()=>expect(param(schema, 'oauth_scope')).toBe('openid'));
+      });
+
+      it('lets a service set the port and user name', async ()=>{
+        networkMock.onPost(url).reply(200, {success: 1, data: {service: 'svc'}});
+        const {schema, ctrl, user} = await open();
+        await useString(user);
+        await paste(ctrl, user, 'service=svc');
+        await waitForRead(()=>expect(save()).toBeEnabled());
+        expect(schema.state.data).toEqual(expect.objectContaining({
+          service: 'svc', port: null, username: null,
+        }));
+      });
+
+      it('accepts a string longer than 255 characters', async ()=>{
+        const {ctrl, user} = await open();
+        const long = `postgresql://u:${'p'.repeat(400)}@h/d`;
+        await useString(user);
+        await paste(ctrl, user, long);
+        expect(input(ctrl, 'new_connection_string')).toHaveValue(long);
+      });
+
+      it('still requires SSL for a pgEdge Starfleet host', async ()=>{
+        networkMock.onPost(url).reply(200, {success: 1, data: {host: 'db-1.use2.pgedge.cloud'}});
+        const {schema, ctrl, user} = await open();
+        await useString(user);
+        await paste(ctrl, user, 'host=db-1.use2.pgedge.cloud');
+        await waitForRead(()=>expect(save()).toBeEnabled());
+        expect(param(schema, 'sslmode')).toBe('require');
+      });
+
+      it('names the parameters it ignored', async ()=>{
+        networkMock.onPost(url).reply(200, {success: 1, data: {host: 'h', oauth_scope: 'openid'}});
+        const {ctrl, user} = await open();
+        await useString(user);
+        await paste(ctrl, user, 'host=h oauth_scope=openid');
+        await waitForRead(()=>{
+          expect(pgAdmin.Browser.notifier.warningText).toHaveBeenCalledWith(
+            expect.stringContaining('oauth_scope'));
+        });
+      });
+
+      it('shows why a string cannot be read, and does not save it', async ()=>{
+        networkMock.onPost(url).reply(400,
+          {success: 0, errormsg: 'The connection string could not be read'},
+          {'content-type': 'application/json'});
+        const {ctrl, user} = await open();
+        await useString(user);
+        await paste(ctrl, user, 'nonsense');
+
+        expect(await screen.findByText('The connection string could not be read', {}, {timeout: 5000}))
+          .toBeInTheDocument();
+        expect(save()).toBeDisabled();
+        await useFields(user);
+        expect(input(ctrl, 'host')).toHaveValue('');
+      });
     });
   });
 

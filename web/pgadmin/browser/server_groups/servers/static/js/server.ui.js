@@ -12,7 +12,7 @@ import _ from 'lodash';
 import BaseUISchema from 'sources/SchemaView/base_schema.ui';
 import pgAdmin from 'sources/pgadmin';
 import url_for from 'sources/url_for';
-import getApiInstance from 'sources/api_instance';
+import getApiInstance, { parseApiError } from 'sources/api_instance';
 import { openSignInAgain } from 'sources/helpers/signInAgain';
 import NetworkCheckIcon from '@mui/icons-material/NetworkCheck';
 import {default as supportedServers} from 'pgadmin.server.supported_servers';
@@ -273,6 +273,53 @@ export function starfleetConnectionParams(host, params) {
     [require, ...params];
 }
 
+// How the connection details of a new server are entered.
+export const CONNECT_USING_FIELDS = 'fields';
+export const CONNECT_USING_STRING = 'connection_string';
+
+// How long to wait after a change before a connection string is read.
+const READ_CONNECTION_STRING_DELAY = 300;
+
+// The libpq keywords that have a field of their own in the server dialog.
+const CONNECTION_STRING_FIELDS = {
+  host: 'host', port: 'port', dbname: 'db', user: 'username',
+  password: 'password', service: 'service',
+};
+
+// Sort the parameters of a parsed connection string into the values of the
+// dialog's own fields and the rows of the Parameters tab, where a parameter
+// replaces the row it already has. A parameter the dialog does not offer for
+// the authentication method is not used, and its name is returned in ignored.
+export function connectionStringToFields(params, connectionParams, authMethod) {
+  const available = _.keyBy(
+    getConnectionParametersForAuthMethod(authMethod), 'value');
+  const fields = {}, rows = [...(connectionParams || [])], ignored = [];
+
+  _.forEach(params, (value, name)=>{
+    if(name in CONNECTION_STRING_FIELDS) {
+      fields[CONNECTION_STRING_FIELDS[name]] = value;
+      return;
+    }
+    if(!available[name]) {
+      ignored.push(name);
+      return;
+    }
+    // libpq takes a boolean as 1 or 0, the dialog has a switch for it.
+    if(available[name].vartype == 'bool') {
+      value = value == '1';
+    }
+    const row = {name, value, keyword: name};
+    const index = _.findIndex(rows, (r)=>r.name == name);
+    if(index == -1) {
+      rows.push(row);
+    } else {
+      rows[index] = row;
+    }
+  });
+
+  return {fields, connectionParams: rows, ignored};
+}
+
 export default class ServerSchema extends BaseUISchema {
   constructor(serverGroupOptions=[], userId=0, initValues={}) {
     super({
@@ -308,6 +355,8 @@ export default class ServerSchema extends BaseUISchema {
       tunnel_keep_alive: 0,
       save_tunnel_password: false,
       connection_string: undefined,
+      connect_using: CONNECT_USING_FIELDS,
+      new_connection_string: '',
       connection_params: [
         {'name': 'sslmode', 'value': 'prefer', 'keyword': 'sslmode'},
         {'name': 'connect_timeout', 'value': 10, 'keyword': 'connect_timeout'}],
@@ -323,8 +372,11 @@ export default class ServerSchema extends BaseUISchema {
     this.authMethod = AUTH_METHOD_PASSWORD;
     this.paramSchema.vnameOptions = ()=>getConnectionParametersForAuthMethod(this.authMethod);
     this.tagsSchema = new TagsSchema();
+    // What the connection string set in the Parameters tab, by name: its value
+    // and the row it replaced, if any.
+    this.replacedParams = {};
     this.userId = userId;
-    _.bindAll(this, 'isShared');
+    _.bindAll(this, 'isShared', 'isUsingConnectionString', 'isUsingFields');
   }
 
   initialise(state) {
@@ -398,6 +450,83 @@ export default class ServerSchema extends BaseUISchema {
         }
       });
     });
+  }
+
+  isUsingConnectionString(state) {
+    return state.connect_using == CONNECT_USING_STRING;
+  }
+
+  isUsingFields(state) {
+    return !this.isUsingConnectionString(state);
+  }
+
+  // Have the server read the connection string, with libpq, and put its
+  // values in the dialog's own fields, which are what is tested and saved.
+  // Only the last of several changes made in quick succession is read.
+  async readConnectionString(state) {
+    const connectionString = state.new_connection_string;
+    const readId = this.lastReadId = _.uniqueId('read');
+    const getFields = (data)=>_.pick(data, _.values(CONNECTION_STRING_FIELDS));
+    const fieldsBefore = getFields(state);
+    // Do not undo a reset of the dialog, or what was typed in the fields.
+    const isOutdated = ()=>{
+      const data = this.state.data;
+      return this.lastReadId != readId ||
+        data.new_connection_string != connectionString ||
+        (this.isUsingFields(data) && !_.isEqual(getFields(data), fieldsBefore));
+    };
+
+    await new Promise((resolve)=>setTimeout(resolve, READ_CONNECTION_STRING_DELAY));
+    if(isOutdated()) return;
+
+    const result = {connectionString};
+    try {
+      const {data: res} = await getApiInstance().post(
+        url_for('NODE-server.parse_connection_string', {gid: this.state.data.gid}),
+        {connection_string: connectionString}
+      );
+      if(isOutdated()) return;
+      this.applyConnectionString(res.data);
+    } catch (err) {
+      if(isOutdated()) return;
+      result.error = parseApiError(err);
+    }
+    this.state.setUnpreparedData(['connection_string_result'], result);
+  }
+
+  applyConnectionString(params) {
+    const data = this.state.data;
+    // Undo what the previous connection string did to the parameters, other
+    // than those changed since.
+    const current = (data.connection_params || []).map((row)=>{
+      const replaced = this.replacedParams[row.name];
+      return replaced?.value === row.value ? replaced.original : row;
+    }).filter(Boolean);
+    const {fields, connectionParams, ignored} = connectionStringToFields(
+      params, current, data.auth_method);
+
+    this.replacedParams = {};
+    _.difference(connectionParams, current).forEach((row)=>{
+      this.replacedParams[row.name] = {
+        value: row.value, original: _.find(current, (r)=>r.name == row.name),
+      };
+    });
+
+    // The parameters first, as a change of host may adjust them.
+    this.state.setUnpreparedData(['connection_params'], connectionParams);
+    _.forEach(CONNECTION_STRING_FIELDS, (id)=>{
+      // What the string leaves out goes back to its default, except that a
+      // service may set the port and user name.
+      const useService = fields.service && ['port', 'username'].includes(id);
+      this.state.setUnpreparedData(
+        [id], fields[id] ?? (useService ? null : this.defaults[id]));
+    });
+
+    if(ignored.length > 0) {
+      pgAdmin.Browser.notifier.warningText(gettext(
+        'These connection string parameters are not available in this dialog and were ignored: %s',
+        ignored.join(', ')));
+    }
   }
 
   // A token method's identity provider needs the user to sign in again
@@ -521,8 +650,36 @@ export default class ServerSchema extends BaseUISchema {
         id: 'connection_string', label: gettext('Connection String'), type: 'multiline',
         group: gettext('Connection'), mode: ['properties'], readonly: true,
       }, {
+        id: 'connect_using', label: gettext('Connect using'), type: 'toggle',
+        group: gettext('Connection'), mode: ['create'],
+        options: [
+          {'label': gettext('Fields'), value: CONNECT_USING_FIELDS},
+          {'label': gettext('Connection string'), value: CONNECT_USING_STRING},
+        ],
+      }, {
+        // Not connection_string: copying a server would fill that in.
+        id: 'new_connection_string', label: gettext('Connection string'),
+        type: 'multiline', group: gettext('Connection'), mode: ['create'],
+        controlProps: {
+          multiline: true,
+          placeholder: 'postgresql://user:password@host:5432/database',
+        },
+        deps: ['connect_using', 'auth_method'],
+        visible: obj.isUsingConnectionString,
+        // Read it again, as the fields may have been edited since, and the
+        // authentication method decides which parameters are available.
+        depChange: ()=>({connection_string_result: undefined}),
+        deferredDepChange: (state)=>{
+          if(obj.isUsingConnectionString(state) &&
+              !isEmptyString(state.new_connection_string?.trim())) {
+            return obj.readConnectionString(state)
+              .then(()=>()=>({}));
+          }
+        },
+      }, {
         id: 'host', label: gettext('Host name/address'), type: 'text', group: gettext('Connection'),
         mode: ['properties', 'edit', 'create'], disabled: obj.isShared,
+        visible: obj.isUsingFields,
         depChange: (state)=>{
           if(obj.origData.host != state.host && !obj.isNew(state) && state.connected){
             obj.informText = gettext(
@@ -543,6 +700,7 @@ export default class ServerSchema extends BaseUISchema {
       {
         id: 'port', label: gettext('Port'), type: 'int', group: gettext('Connection'),
         mode: ['properties', 'edit', 'create'], min: 1, max: 65535, disabled: obj.isShared,
+        visible: obj.isUsingFields,
         depChange: (state)=>{
           if(obj.origData.port != state.port && !obj.isNew(state) && state.connected){
             obj.informText = gettext(
@@ -555,10 +713,10 @@ export default class ServerSchema extends BaseUISchema {
       },{
         id: 'db', label: gettext('Maintenance database'), type: 'text', group: gettext('Connection'),
         mode: ['properties', 'edit', 'create'], readonly: obj.isConnectedOrShared,
-        noEmpty: true,
+        noEmpty: true, visible: obj.isUsingFields,
       },{
         id: 'username', label: gettext('Username'), type: 'text', group: gettext('Connection'),
-        mode: ['properties', 'edit', 'create'],
+        mode: ['properties', 'edit', 'create'], visible: obj.isUsingFields,
         depChange: (state)=>{
           if(obj.origData.username != state.username && !obj.isNew(state) && state.connected){
             obj.informText = gettext(
@@ -616,7 +774,7 @@ export default class ServerSchema extends BaseUISchema {
       },{
         id: 'password', label: gettext('Password'), type: 'password',
         group: gettext('Connection'),
-        mode: ['create', 'edit'],
+        mode: ['create', 'edit'], visible: obj.isUsingFields,
         deps: ['kerberos_conn', 'save_password', 'auth_method'],
         controlProps: {
           maxLength: null,
@@ -648,7 +806,7 @@ export default class ServerSchema extends BaseUISchema {
       },{
         id: 'service', label: gettext('Service'), type: 'text',
         mode: ['properties', 'edit', 'create'], readonly: obj.isConnectedOrShared,
-        group: gettext('Connection'),
+        group: gettext('Connection'), visible: obj.isUsingFields,
       }, {
         id: 'connection_params', label: gettext('Connection Parameters'),
         type: 'collection', group: gettext('Parameters'),
@@ -871,6 +1029,25 @@ export default class ServerSchema extends BaseUISchema {
     } else {
       setError('gid', null);
     }
+
+    if (this.isUsingConnectionString(state)) {
+      const connectionString = state.new_connection_string;
+      const result = state.connection_string_result;
+      errmsg = null;
+      if(isEmptyString(connectionString?.trim())) {
+        errmsg = gettext('Connection string must be specified.');
+      } else if(result?.connectionString != connectionString) {
+        // The fields do not have its values yet.
+        errmsg = gettext('Reading the connection string...');
+      } else {
+        errmsg = result.error;
+      }
+      if(errmsg) {
+        setError('new_connection_string', errmsg);
+        return true;
+      }
+    }
+    setError('new_connection_string', null);
 
     if (isEmptyString(state.service)) {
       errmsg = gettext('Either Host name or Service must be specified.');

@@ -11,6 +11,7 @@ import copy
 import hashlib
 import hmac
 import json
+import re
 from collections import OrderedDict
 import pgadmin.browser.server_groups as sg
 from flask import render_template, request, make_response, jsonify, \
@@ -18,6 +19,7 @@ from flask import render_template, request, make_response, jsonify, \
 from flask_babel import gettext
 from flask_security import current_user, permissions_required
 from pgadmin.user_login_check import pga_login_required
+from psycopg import ProgrammingError
 from psycopg.conninfo import make_conninfo, conninfo_to_dict
 
 from pgadmin.browser.server_groups.servers.types import ServerType
@@ -190,6 +192,19 @@ def prepare_connection_params(data):
     # To check ssl configuration
     _, connection_params = check_ssl_fields(connection_params)
     return connection_params, None
+
+
+def get_connection_string_port(port):
+    """Return the port of a connection string as an int, or None if it is
+    not one a server can be saved with. A string that lists several hosts has
+    a comma separated port for each, blank for the default; they must all be
+    the same, as a server has one port."""
+    ports = {p.strip() or '5432' for p in port.split(',')}
+    port = ports.pop()
+    if ports or not re.fullmatch('[0-9]{1,5}', port) or \
+            not 1 <= int(port) <= 65535:
+        return None
+    return int(port)
 
 
 def prepare_passexec_data(data, is_non_owner):
@@ -627,7 +642,8 @@ class ServerModule(sg.ServerGroupPluginModule):
         ServerType.register_preferences()
 
     def get_exposed_url_endpoints(self):
-        return ['NODE-server.connect_id', 'NODE-server.test_connection']
+        return ['NODE-server.connect_id', 'NODE-server.test_connection',
+                'NODE-server.parse_connection_string']
 
     @staticmethod
     def create_shared_server(data, gid):
@@ -793,6 +809,9 @@ class ServerNode(PGChildNodeView):
         'clear_saved_password': [{'put': 'clear_saved_password'}],
         'clear_sshtunnel_password': [{'put': 'clear_sshtunnel_password'}],
         'test_connection': [{}, {'post': 'test_connection'}],
+        'parse_connection_string': [
+            {}, {'post': 'parse_connection_string'}
+        ],
     })
 
     def update_connection_parameter(self, data, server, sharedserver=None):
@@ -2125,6 +2144,53 @@ class ServerNode(PGChildNodeView):
             info=gettext('Connection successful.'),
             data={'version': manager.ver}
         )
+
+    @permissions_required(AllPermissionTypes.object_register_server)
+    @pga_login_required
+    def parse_connection_string(self, gid):
+        """
+        Return the parameters of a connection string, either a URI or
+        keyword=value pairs, for the server dialog to fill its fields in
+        from. libpq reads the string, so whatever it accepts is accepted
+        here. Nothing is saved, and no connection is made.
+        """
+        data = request.form if request.form else json.loads(
+            request.data
+        )
+        connection_string = str(data.get('connection_string') or '').strip()
+        if not connection_string:
+            return bad_request(gettext('Connection string not specified.'))
+
+        # libpq takes a URI of another kind for keyword=value pairs, and its
+        # error message for that repeats the string, password included.
+        if re.match(r'(?!postgres(ql)?://)[^\s=]+://', connection_string):
+            return bad_request(gettext(
+                'The connection string must start with postgresql:// or '
+                'postgres://, or be a list of keyword=value pairs.'))
+
+        # A URI copied from several lines has line breaks that are not its own.
+        if re.match('postgres(ql)?://', connection_string):
+            connection_string = re.sub(r'\s*[\r\n]\s*', '', connection_string)
+
+        try:
+            params = conninfo_to_dict(connection_string)
+        except (ProgrammingError, ValueError) as e:
+            return bad_request(gettext(
+                'The connection string could not be read: {}'
+            ).format(str(e).strip()))
+
+        # An empty value leaves the parameter at its default.
+        params = {k: v for k, v in params.items() if v != ''}
+
+        if 'port' in params:
+            port = get_connection_string_port(params['port'])
+            if port is None:
+                return bad_request(gettext(
+                    'The connection string must have a single port, between '
+                    '1 and 65535.'))
+            params['port'] = port
+
+        return make_json_response(data=params)
 
     @pga_login_required
     def sql(self, gid, sid):
