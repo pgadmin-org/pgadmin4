@@ -744,6 +744,11 @@ Use the fields on the *Options* panel to manage editor preferences.
   editor will prompt the user to saved unsaved query modifications when exiting
   the Query Tool.
 
+* When the *Refresh Object Explorer after object changes?* switch is set to
+  *True*, the Object Explorer will be updated when a query run in the Query Tool
+  creates, alters or drops objects. Changes made in a transaction are shown once
+  it is committed.
+
 * When the *Show View/Edit Data Promotion Warning?* switch is set to *True*
   View/Edit Data tool will show promote to Query tool confirm dialog on query edit.
 

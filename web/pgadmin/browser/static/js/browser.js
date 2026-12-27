@@ -17,6 +17,7 @@ import usePreferences, { setupPreferenceBroadcast } from '../../../preferences/s
 import checkNodeVisibility from '../../../static/js/check_node_visibility';
 import {appAutoUpdateNotifier} from '../../../static/js/helpers/appAutoUpdateNotifier';
 import { getUpgradeCheckParams } from '../../../static/js/helpers/upgradeCheckParams';
+import { TreeSync } from '../../../static/js/tree/tree_sync';
 
 define('pgadmin.browser', [
   'sources/gettext', 'sources/url_for', 'sources/pgadmin',
@@ -199,6 +200,8 @@ define('pgadmin.browser', [
       obj.Events.on('pgadmin:browser:tree:add', obj.onAddTreeNode.bind(obj));
       obj.Events.on('pgadmin:browser:tree:update', obj.onUpdateTreeNode.bind(obj));
       obj.Events.on('pgadmin:browser:tree:refresh', obj.onRefreshTreeNode.bind(obj));
+      const treeSync = new TreeSync(obj);
+      obj.Events.on('pgadmin:browser:tree:sync', treeSync.sync.bind(treeSync));
       obj.bind_beforeunload();
 
       /* User UI activity */

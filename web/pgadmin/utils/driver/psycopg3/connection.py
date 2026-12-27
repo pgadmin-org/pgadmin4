@@ -74,6 +74,25 @@ def _settings_changed_message():
         'opened; please connect again.')
 
 
+def _get_object_command(tag, returns_rows):
+    """
+    Return the command tag of a statement if it created, altered or dropped a
+    database object, otherwise None.
+    """
+    if not isinstance(tag, str):
+        return None
+
+    if tag.startswith(('CREATE ', 'ALTER ', 'DROP ', 'IMPORT FOREIGN ')):
+        return tag
+
+    # CREATE TABLE AS, CREATE MATERIALIZED VIEW and SELECT INTO report the
+    # number of rows, just as a SELECT does, but they do not return any.
+    if tag.startswith('SELECT ') and not returns_rows:
+        return 'CREATE TABLE AS'
+
+    return None
+
+
 def _json_default(value):
     """Fallback serialiser for values that json cannot encode natively
     (dates, Decimals, intervals, etc.)."""
@@ -420,6 +439,7 @@ class Connection(BaseConnection):
         self.__async_query_id = None
         self.__async_query_error = None
         self.__async_bytea_as_hex = False
+        self.__object_commands = []
         self.__backend_pid = None
         self.execution_aborted = False
         # Weak references to the generators of downloads, which read rows from
@@ -1610,6 +1630,7 @@ WHERE db.datname = current_database()""")
         """
         self.__async_cursor = None
         self.__async_query_error = None
+        self.__object_commands = []
 
         status, cur = self.__cursor(scrollable=True,
                                     server_cursor=server_cursor)
@@ -1666,6 +1687,10 @@ WHERE db.datname = current_database()""")
                 )
             )
             self.__async_query_error = errmsg
+            # Only the cursors of asynchronous connections keep these.
+            for tag, returns_rows in getattr(
+                    cur, 'completed_statements', ()):
+                self.__add_object_command(tag, returns_rows)
 
             if self.conn and self.conn.closed or self.is_disconnected(pe):
                 raise ConnectionLost(
@@ -2285,6 +2310,7 @@ Failed to reset the connection to the server due to following error:
         result = None
         self.row_count = 0
         self.column_info = None
+        self.__object_commands = []
 
         current_app.logger.log(
             25,
@@ -2315,9 +2341,26 @@ Failed to reset the connection to the server due to following error:
                         result = None
                     except psycopg.Error:
                         result = None
+
+                self.__add_object_command(
+                    cur.statusmessage, cur.description is not None)
             more_result = cur.nextset()
 
         return status, result
+
+    def __add_object_command(self, tag, returns_rows):
+        command = _get_object_command(tag, returns_rows)
+        if command and command not in self.__object_commands:
+            self.__object_commands.append(command)
+
+    def object_commands(self):
+        """
+        This function will return the distinct command tags, such as CREATE
+        TABLE, of the statements in the last polled query that created,
+        altered or dropped database objects. If the query failed, these are
+        the statements before the one that failed.
+        """
+        return self.__object_commands
 
     def status_message(self):
         """

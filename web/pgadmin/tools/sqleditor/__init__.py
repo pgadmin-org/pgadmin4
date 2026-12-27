@@ -1254,6 +1254,22 @@ def extract_sql_from_network_parameters(request_data, request_arguments,
         return request_arguments or request_form_data
 
 
+def get_object_changes(conn, trans_obj):
+    """
+    Return the kinds of objects the last query of the Query Tool changed, so
+    that the client can refresh the Object Explorer, or None.
+    """
+    if not isinstance(trans_obj, QueryToolCommand) or \
+            not conn.object_commands():
+        return None
+
+    return {
+        'sid': trans_obj.sid,
+        'did': trans_obj.did,
+        'commands': conn.object_commands()
+    }
+
+
 @blueprint.route('/poll/<int:trans_id>', methods=["GET"], endpoint='poll')
 @permissions_required(AllPermissionTypes.tools_query_tool)
 @pga_login_required
@@ -1278,6 +1294,7 @@ def poll(trans_id):
     oids = None
     additional_messages = None
     notifies = None
+    object_changes = None
     data_obj = {}
     data_result_rows_per_page = Preferences.module(MODULE_NAME).\
         preference('data_result_rows_per_page').get()
@@ -1341,7 +1358,8 @@ def poll(trans_id):
                 'explain_query_length':
                 get_explain_query_length(conn._Connection__async_cursor._query)
                 if conn._Connection__async_cursor and
-                conn._Connection__async_cursor._query else 0
+                conn._Connection__async_cursor._query else 0,
+                'object_changes': get_object_changes(conn, trans_obj)
             }
             # The poll request itself succeeded; it is the query that
             # failed. Return the error with HTTP 200 so that proxies which
@@ -1366,6 +1384,8 @@ def poll(trans_id):
             if messages:
                 additional_messages = ''.join(messages)
             notifies = conn.get_notifies()
+
+            object_changes = get_object_changes(conn, trans_obj)
 
             if st:
                 if 'primary_keys' in session_obj:
@@ -1505,6 +1525,7 @@ def poll(trans_id):
             'rows_fetched_to': rows_fetched_to,
             'additional_messages': additional_messages,
             'notifies': notifies,
+            'object_changes': object_changes,
             'colinfo': columns_info,
             'primary_keys': primary_keys,
             'types': types,

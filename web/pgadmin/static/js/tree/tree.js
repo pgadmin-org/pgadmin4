@@ -82,6 +82,7 @@ export class Tree {
     this.tree.type = type || 'browser';
     this.tree.onTreeEvents(manageTreeEvents);
 
+    this.manageTree = manageTree;
     this.rootNode = manageTree.tempTree;
     this.Nodes = pgBrowser ? pgBrowser.Nodes : pgAdmin.Browser.Nodes;
 

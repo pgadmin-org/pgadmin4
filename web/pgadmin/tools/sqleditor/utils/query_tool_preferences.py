@@ -249,6 +249,18 @@ def register_query_tool_preferences(self):
         )
     )
 
+    self.refresh_object_explorer = self.preference.register(
+        'Options', 'refresh_object_explorer',
+        gettext("Refresh Object Explorer after object changes?"),
+        'boolean', True,
+        category_label=PREF_LABEL_OPTIONS,
+        help_str=gettext(
+            'If set to True, the Object Explorer will be updated when a query '
+            'run in the Query Tool creates, alters or drops objects. Changes '
+            'made in a transaction are shown once it is committed.'
+        )
+    )
+
     self.view_edit_promotion_warning = self.preference.register(
         'Options', 'view_edit_promotion_warning',
         gettext("Show View/Edit Data Promotion Warning?"),

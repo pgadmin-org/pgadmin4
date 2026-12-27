@@ -1,0 +1,134 @@
+/////////////////////////////////////////////////////////////
+//
+// pgAdmin 4 - PostgreSQL Tools
+//
+// Copyright (C) 2013 - 2026, The pgAdmin Development Team
+// This software is released under the PostgreSQL Licence
+//
+//////////////////////////////////////////////////////////////
+
+// The Object Explorer uses its own connection, so it must be updated when the
+// changes a query made to database objects are committed, not before. #8250
+
+jest.mock('sources/url_for', () => ({
+  __esModule: true,
+  default: jest.fn((endpoint) => `/mock/${endpoint}`),
+}));
+
+jest.mock('../../../pgadmin/tools/sqleditor/static/js/components/QueryToolComponent.jsx', () => {
+  const React = require('react');
+  return {
+    QueryToolContext: React.createContext(null),
+    QueryToolConnectionContext: React.createContext(null),
+    QueryToolEventsContext: React.createContext(null),
+  };
+});
+
+jest.mock('../../../pgadmin/static/js/components/ReactCodeMirror', () => ({
+  __esModule: true,
+  default: ({ value }) => value,
+}));
+
+jest.mock('../../../pgadmin/static/js/components/JsonEditor', () => ({
+  __esModule: true,
+  default: () => null,
+}));
+
+// ResultSet.jsx pulls in the map and chart viewers, which this test never
+// renders and whose ESM-only dependencies Jest cannot load.
+jest.mock('../../../pgadmin/tools/sqleditor/static/js/components/sections/GeometryViewer', () => ({
+  GeometryViewer: () => null,
+}));
+jest.mock('../../../pgadmin/tools/sqleditor/static/js/components/sections/GraphVisualiser', () => ({
+  GraphVisualiser: () => null,
+}));
+
+jest.mock('sources/window', () => ({
+  __esModule: true,
+  default: {pgAdmin: {Browser: {Events: {trigger: jest.fn()}}}},
+}));
+
+import pgWindow from 'sources/window';
+import { ResultSetUtils } from '../../../pgadmin/tools/sqleditor/static/js/components/sections/ResultSet';
+
+const IDLE = 0;
+const INTRANS = 2;
+
+describe('ResultSetUtils object changes', () => {
+  const trigger = pgWindow.pgAdmin.Browser.Events.trigger;
+  let api, rsu;
+
+  beforeEach(() => {
+    trigger.mockClear();
+    api = {post: jest.fn(), get: jest.fn()};
+    rsu = new ResultSetUtils(api, {modal: {}, params: {sid: 1, user: 'postgres'}}, 1234, true);
+    rsu.setEventBus({fireEvent: jest.fn()});
+    rsu.setQtPref({refresh_object_explorer: true});
+    rsu.setStartTime(new Date());
+  });
+
+  const poll = async (commands, transactionStatus, onResultsAvailable=jest.fn(), onPollError=jest.fn()) => {
+    api.get.mockResolvedValue({data: {success: 1, data: {
+      status: 'Success', result: 'DONE', colinfo: null, transaction_status: transactionStatus,
+      object_changes: commands && {sid: 1, did: 5, commands},
+    }}});
+    await rsu.pollForResult(onResultsAvailable, jest.fn(), onPollError, null, {});
+  };
+
+  it('updates the Object Explorer once the query completes', async () => {
+    await poll(['CREATE TABLE', 'DROP VIEW'], IDLE);
+    expect(trigger.mock.calls).toEqual([
+      ['pgadmin:browser:tree:sync', 1, 5, ['CREATE TABLE', 'DROP VIEW']],
+    ]);
+
+    await poll(null, IDLE);
+    expect(trigger).toHaveBeenCalledTimes(1);
+  });
+
+  it('waits for the transaction to end', async () => {
+    await poll(['CREATE TABLE'], INTRANS);
+    await poll(['CREATE TABLE', 'CREATE ROLE'], INTRANS);
+    await poll(null, INTRANS);
+    expect(trigger).not.toHaveBeenCalled();
+
+    await poll(null, IDLE);
+    expect(trigger.mock.calls).toEqual([
+      ['pgadmin:browser:tree:sync', 1, 5, ['CREATE TABLE', 'CREATE ROLE']],
+    ]);
+  });
+
+  it('updates the Object Explorer when a later statement fails', async () => {
+    api.get.mockResolvedValue({headers: {'content-type': 'application/json'}, data: {success: 0, errormsg: 'ERROR: division by zero', data: {
+      transaction_status: IDLE, object_changes: {sid: 1, did: 5, commands: ['CREATE TABLE']},
+    }}});
+    await rsu.pollForResult(jest.fn(), jest.fn(), jest.fn(), null, {});
+    expect(trigger.mock.calls).toEqual([
+      ['pgadmin:browser:tree:sync', 1, 5, ['CREATE TABLE']],
+    ]);
+  });
+
+  it('shows the result even if the main window can not be accessed', async () => {
+    const warn = jest.spyOn(console, 'warn').mockImplementation(() => {});
+    const onResultsAvailable = jest.fn();
+    const onPollError = jest.fn();
+    trigger.mockImplementationOnce(() => {
+      expect(onResultsAvailable).toHaveBeenCalled();
+      throw new Error('SecurityError');
+    });
+    await poll(['CREATE TABLE'], IDLE, onResultsAvailable, onPollError);
+    expect(trigger).toHaveBeenCalled();
+    expect(onPollError).not.toHaveBeenCalled();
+    warn.mockRestore();
+  });
+
+  it('does nothing when no objects were changed', async () => {
+    await poll(null, IDLE);
+    expect(trigger).not.toHaveBeenCalled();
+  });
+
+  it('does nothing when the preference is off', async () => {
+    rsu.setQtPref({refresh_object_explorer: false});
+    await poll(['CREATE TABLE'], IDLE);
+    expect(trigger).not.toHaveBeenCalled();
+  });
+});

@@ -1,0 +1,362 @@
+/////////////////////////////////////////////////////////////
+//
+// pgAdmin 4 - PostgreSQL Tools
+//
+// Copyright (C) 2013 - 2026, The pgAdmin Development Team
+// This software is released under the PostgreSQL Licence
+//
+//////////////////////////////////////////////////////////////
+
+import { act, render } from '@testing-library/react';
+import MockAdapter from 'axios-mock-adapter';
+import axios from 'axios';
+import pgAdmin from 'sources/pgadmin';
+import usePreferences from '../../../pgadmin/preferences/static/js/store';
+import { FileTreeX, TreeModelX } from '../../../pgadmin/static/js/components/PgTree';
+import { Tree } from '../../../pgadmin/static/js/tree/tree';
+import { ManageTreeNodes } from '../../../pgadmin/static/js/tree/tree_nodes';
+import { TreeSync } from '../../../pgadmin/static/js/tree/tree_sync';
+
+jest.mock('react-virtualized-auto-sizer', () => ({
+  AutoSizer: ({renderProp}) => renderProp({width: 400, height: 2000}),
+}));
+
+const compare = (a, b) => (a < b ? -1 : (a > b ? 1 : 0));
+
+const node = (_type, _id, _pid, label, inode=true) => ({
+  id: `${_type}_${_id}`, _type, _id, _pid, label, inode, icon: `icon-${_type}`,
+});
+const table = (id, label) => node('table', id, 2200, label);
+const column = (id, label, type) => ({
+  ...node('column', id, 16001, label, false), displaytypname: type,
+});
+
+describe('TreeSync', () => {
+  const Browser = pgAdmin.Browser;
+  const saved = {};
+  let api, urls, tree, sync, tables, columns, databases, collections;
+
+  // Labels of the rows shown, indented by their depth below the server.
+  const rows = () => {
+    const model = tree.tree.getModel();
+    const res = [];
+    for (let i = 0; i < model.root.branchSize; i++) {
+      const item = model.root.getFileEntryAtIndex(i);
+      res.push(' '.repeat(item.depth - 1) + tree.itemData(item)._label);
+    }
+    return res;
+  };
+
+  const find = (...labels) => labels.reduce(
+    (item, label) => tree.children(item).find((c) => tree.itemData(c)._label === label), null);
+
+  // Runs the action and waits for the tree, which draws its rows on a timer.
+  const settle = (action) => act(async () => {
+    await action();
+    await new Promise((resolve) => setTimeout(resolve, 20));
+  });
+
+  const open = async (...labels) => {
+    for (let i = 1; i <= labels.length; i++) {
+      await settle(() => tree.open(find(...labels.slice(0, i))));
+    }
+    return find(...labels);
+  };
+
+  const run = async (commands=['CREATE TABLE'], did=5) => {
+    urls.length = 0;
+    await settle(() => sync.sync(1, did, commands));
+  };
+
+  const TABLES = ['Servers', 'PG', 'Databases', 'db', 'Schemas', 'public', 'Tables'];
+
+  beforeEach(async () => {
+    Object.assign(saved, {
+      Nodes: Browser.Nodes, URL: Browser.URL, tree: Browser.tree,
+      menus: Browser.enable_disable_menus, Events: Browser.Events,
+    });
+    const plain = {getNodeInfoLabel: () => null};
+    Browser.URL = '/browser/';
+    Browser.Events = {trigger: jest.fn()};
+    Browser.enable_disable_menus = jest.fn();
+    Browser.Nodes = {
+      server_group: plain, server: plain, database: plain, schema: plain, table: plain,
+      column: {getNodeInfoLabel: (d) => d.displaytypname},
+      ..._collections(['database', 'role', 'schema', 'table', 'view', 'column']),
+    };
+
+    tables = [table(16001, 'alpha'), table(16002, 'gamma')];
+    columns = [column(1, 'id', 'integer'), column(2, 'name', 'text')];
+    databases = [node('database', 5, 1, 'db'), node('database', 6, 1, 'other')];
+
+    urls = [];
+    api = new MockAdapter(axios);
+    const reply = (url, getNodes) => api.onGet(url).reply(() => {
+      urls.push(url);
+      return [200, {data: _copy(getNodes())}];
+    });
+    reply('/browser/server_group/children/1', () => [{...node('server', 1, 1, 'PG'), connected: true}]);
+    reply('/browser/server/children/1/1', () => [
+      node('coll-database', 1, 1, 'Databases'), node('coll-role', 1, 1, 'Login/Group Roles'),
+    ]);
+    reply('/browser/database/nodes/1/1/', () => databases);
+    reply('/browser/database/children/1/1/5', () => [node('coll-schema', 5, 5, 'Schemas')]);
+    reply('/browser/schema/nodes/1/1/5/', () => [node('schema', 2200, 5, 'public')]);
+    collections = [node('coll-table', 2200, 2200, 'Tables'), node('coll-view', 2200, 2200, 'Views')];
+    reply('/browser/schema/children/1/1/5/2200', () => collections);
+    reply('/browser/table/nodes/1/1/5/2200/', () => tables);
+    reply('/browser/view/nodes/1/1/5/2200/', () => []);
+    reply('/browser/table/children/1/1/5/2200/16001', () => [node('coll-column', 16001, 16001, 'Columns')]);
+    reply('/browser/column/nodes/1/1/5/2200/16001/', () => columns);
+
+    const mtree = new ManageTreeNodes();
+    mtree.init('/browser');
+    const model = new TreeModelX({
+      pathStyle: 'unix',
+      getItems: async (path) => {
+        if (path !== '/browser') return mtree.readNode(path);
+        return [await mtree.addNode('/browser', '/browser/server_group_1', node('server_group', 1, null, 'Servers'))];
+      },
+      sortComparator: (a, b) => (
+        a._metadata?.data._type == 'column' ? 0 : compare(a.fileName, b.fileName)),
+    }, '/browser');
+    await model.root.ensureLoaded();
+
+    await act(async () => {
+      render(<FileTreeX model={model} height='100%' disableCache={true}
+        onReady={(handle) => { tree = Browser.tree = new Tree(handle, mtree, Browser); }}
+        create={async (parent, d) => mtree.addNode(parent, `${parent}/${d.id}`, d)}
+        remove={mtree.removeNode} update={mtree.updateNode} />);
+    });
+    sync = new TreeSync(Browser);
+  });
+
+  afterEach(() => {
+    api.restore();
+    Browser.Nodes = saved.Nodes;
+    Browser.URL = saved.URL;
+    Browser.tree = saved.tree;
+    Browser.enable_disable_menus = saved.menus;
+    Browser.Events = saved.Events;
+  });
+
+  it('adds, removes and renames nodes and keeps what is expanded and selected', async () => {
+    await open(...TABLES, 'alpha', 'Columns');
+    const selected = find(...TABLES, 'alpha', 'Columns', 'id');
+    await settle(() => tree.select(selected));
+
+    tables = [table(16001, 'zeta'), table(16003, 'beta')];
+    await run();
+
+    expect(rows()).toEqual([
+      'Servers', ' PG', '  Databases', '   db', '    Schemas', '     public',
+      '      Tables', '       beta', '       zeta', '        Columns',
+      '         id', '         name', '      Views', '   other', '  Login/Group Roles',
+    ]);
+    expect(tree.selected()).toBe(selected);
+    expect(Browser.enable_disable_menus).toHaveBeenCalled();
+  });
+
+  it('appends new columns and updates the data type of changed ones', async () => {
+    await open(...TABLES, 'alpha', 'Columns');
+
+    columns = [column(1, 'id', 'bigint'), column(2, 'name', 'text'), column(3, 'added', 'date')];
+    await run(['ALTER TABLE']);
+
+    const items = tree.children(find(...TABLES, 'alpha', 'Columns'));
+    expect(items.map((c) => tree.itemData(c)._label)).toEqual(['id', 'name', 'added']);
+    expect(items.map((c) => tree.itemData(c).info_label)).toEqual(['bigint', 'text', 'date']);
+    expect(tree.DOMFrom(items[0]).querySelector('.info-label').textContent).toBe('bigint');
+  });
+
+  it('selects the collection when the selected node is dropped', async () => {
+    await open(...TABLES);
+    await settle(() => tree.select(find(...TABLES, 'gamma')));
+
+    tables = [table(16001, 'alpha')];
+    await run(['DROP TABLE']);
+
+    expect(tree.selected()).toBe(find(...TABLES));
+    expect(tree.children(find(...TABLES))).toHaveLength(1);
+  });
+
+  it('shows the first objects of an empty collection once each', async () => {
+    tables = [];
+    await open(...TABLES);
+    expect(tree.children(find(...TABLES)) ?? []).toHaveLength(0);
+
+    tables = [table(16001, 'alpha'), table(16002, 'beta')];
+    await run();
+    expect(tree.children(find(...TABLES)).map((c) => c.fileName)).toEqual(['alpha', 'beta']);
+
+    tables = [];
+    await run(['DROP TABLE']);
+    expect(tree.children(find(...TABLES)) ?? []).toHaveLength(0);
+
+    tables = [table(16003, 'gamma')];
+    await run();
+    expect(tree.children(find(...TABLES)).map((c) => c.fileName)).toEqual(['gamma']);
+  });
+
+  it('loads a collapsed node again only when it is opened', async () => {
+    await open(...TABLES);
+    await settle(() => tree.close(find(...TABLES)));
+
+    tables = [table(16003, 'beta')];
+    await run();
+    expect(urls).not.toContain('/browser/table/nodes/1/1/5/2200/');
+    expect(tree.isOpen(find(...TABLES))).toBe(false);
+
+    await open(...TABLES);
+    expect(tree.children(find(...TABLES)).map((c) => c.fileName)).toEqual(['beta']);
+  });
+
+  it('only updates the databases when a database is created', async () => {
+    await open(...TABLES);
+
+    databases = [...databases, node('database', 7, 1, 'new')];
+    await run(['CREATE DATABASE']);
+
+    expect(urls).toEqual(['/browser/database/nodes/1/1/']);
+    expect(tree.children(find('Servers', 'PG', 'Databases')).map((c) => c.fileName))
+      .toEqual(['db', 'new', 'other']);
+    expect(tree.isOpen(find(...TABLES))).toBe(true);
+  });
+
+  it('does nothing when the database has not been opened', async () => {
+    await open('Servers', 'PG', 'Databases');
+    await run();
+    await run(['CREATE TABLE'], 99);
+    expect(urls).toEqual([]);
+  });
+
+  it('shows and hides collections when the empty ones are hidden', async () => {
+    const preferences = usePreferences.getState().data;
+    usePreferences.setState({data: [{module: 'browser', name: 'show_empty_coll_nodes', value: false}]});
+    const [tableColl, viewColl] = collections;
+    const labels = () => tree.children(find(...TABLES.slice(0, -1))).map((c) => c.fileName);
+
+    collections = [tableColl];
+    await open(...TABLES);
+    expect(labels()).toEqual(['Tables']);
+
+    collections = [tableColl, viewColl];
+    await run(['CREATE VIEW']);
+    expect(labels()).toEqual(['Tables', 'Views']);
+    expect(tree.isOpen(find(...TABLES))).toBe(true);
+
+    collections = [tableColl];
+    await run(['DROP VIEW']);
+    expect(labels()).toEqual(['Tables']);
+    usePreferences.setState({data: preferences});
+  });
+
+  describe('when the node is loaded by the user in the meantime', () => {
+    const URL = '/browser/table/nodes/1/1/5/2200/';
+    let requests;
+
+    // Requests for the tables are answered when the test does so.
+    beforeEach(() => {
+      requests = [];
+    });
+    const holdRequests = () => api.onGet(URL).reply(() => new Promise((resolve) => {
+      requests.push(() => resolve([200, {data: _copy(tables)}]));
+    }));
+    const answer = (idx) => settle(() => requests[idx]());
+
+    const expectTables = (labels) => {
+      const { root } = tree.tree.getModel();
+      expect(root.branchSize).toBe(root.flattenedBranch.length);
+      expect(tree.children(find(...TABLES)).map((c) => c.fileName)).toEqual(labels);
+    };
+
+    it('waits for a refresh', async () => {
+      const item = await open(...TABLES);
+      holdRequests();
+      tables = [...tables, table(16003, 'new')];
+
+      let done;
+      await settle(() => { done = sync.sync(1, 5, ['CREATE TABLE']); });
+      await settle(() => { done = Promise.all([done, tree.refresh(item)]); });
+      await answer(0);
+      await answer(1);
+      await answer(2);
+      await settle(() => done);
+      expectTables(['alpha', 'gamma', 'new']);
+    });
+
+    it('waits for the node to open', async () => {
+      await open(...TABLES.slice(0, -1));
+      holdRequests();
+
+      let done;
+      await settle(() => { done = tree.open(find(...TABLES)); });
+      await settle(() => { done = Promise.all([done, sync.sync(1, 5, ['CREATE TABLE'])]); });
+      expect(requests).toHaveLength(1);
+      await answer(0);
+      await answer(1);
+      await settle(() => done);
+      expectTables(['alpha', 'gamma']);
+    });
+
+    it('refreshes the node after it was loaded by the update', async () => {
+      tables = [];
+      const item = await open(...TABLES);
+      holdRequests();
+      tables = [table(16001, 'alpha')];
+
+      let done;
+      await settle(() => { done = sync.sync(1, 5, ['CREATE TABLE']); });
+      await answer(0);
+      await settle(() => { done = Promise.all([done, tree.refresh(item)]); });
+      expect(requests).toHaveLength(2);
+      await answer(1);
+      await answer(2);
+      await settle(() => done);
+      expectTables(['alpha']);
+    });
+
+    it('loads the node again if it was closed', async () => {
+      const item = await open(...TABLES);
+      holdRequests();
+      tables = [...tables, table(16003, 'new')];
+
+      let done;
+      await settle(() => { done = sync.sync(1, 5, ['CREATE TABLE']); });
+      await settle(() => tree.close(item));
+      await answer(0);
+      await settle(() => done);
+      await settle(() => { done = tree.open(item); });
+      expect(requests).toHaveLength(2);
+      await answer(1);
+      await settle(() => done);
+      expectTables(['alpha', 'gamma', 'new']);
+    });
+  });
+
+  it('does not wait for ever for the nodes', async () => {
+    await open(...TABLES);
+    api.resetHistory();
+    await run();
+    expect(api.history.get.map((r) => r.timeout)).toEqual([30000, 30000]);
+  });
+
+  it('keeps the nodes when they can not be fetched', async () => {
+    await open(...TABLES);
+    api.onGet('/browser/table/nodes/1/1/5/2200/').reply(500);
+    await run();
+    expect(tree.children(find(...TABLES))).toHaveLength(2);
+    expect(console.error).toHaveBeenCalledTimes(1);
+    console.error.mockClear();
+  });
+});
+
+function _collections(types) {
+  return Object.fromEntries(types.map((type) => [
+    `coll-${type}`, {is_collection: true, getNodeInfoLabel: () => null},
+  ]));
+}
+
+function _copy(value) {
+  return JSON.parse(JSON.stringify(value));
+}

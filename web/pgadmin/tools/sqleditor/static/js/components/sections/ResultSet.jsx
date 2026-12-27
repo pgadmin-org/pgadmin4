@@ -30,6 +30,7 @@ import EmptyPanelMessage from '../../../../../../static/js/components/EmptyPanel
 import { GraphVisualiser } from './GraphVisualiser';
 import { usePgAdmin } from '../../../../../../static/js/PgAdminProvider';
 import pgAdmin from 'sources/pgadmin';
+import pgWindow from 'sources/window';
 import { connectServer, connectServerModal } from '../connectServer';
 import { useLatestFunc } from '../../../../../../static/js/custom_hooks';
 import { getClipboardExtra } from '../../../../../../static/js/clipboard';
@@ -55,6 +56,8 @@ export class ResultSetUtils {
     this.setLoaderText = null;
     /* Counts executions, so a fetch can tell whether its result was replaced */
     this.executionCount = 0;
+    /* Changes to database objects the Object Explorer does not show yet */
+    this.objectChanges = null;
   }
 
   static generateURLReconnectionFlag(baseUrl, transId, shouldReconnect) {
@@ -365,6 +368,8 @@ export class ResultSetUtils {
       if (ResultSetUtils.isQueryFailed(httpMessage)) {
         onPollError();
         this.handlePollError({response: httpMessage}, explainObject, flags);
+        /* Statements before the one that failed may have been committed */
+        this.refreshObjectExplorer(httpMessage.data.data?.object_changes, httpMessage.data.data?.transaction_status);
         return;
       }
       if(httpMessage.data.data.notifies) {
@@ -778,6 +783,30 @@ export class ResultSetUtils {
     return null;
   }
 
+  /* Until the transaction which changed the objects ends, the changes can't
+   * be seen by the connection the Object Explorer uses. */
+  refreshObjectExplorer(changes, transactionStatus) {
+    if(changes) {
+      this.objectChanges = {
+        ...changes,
+        commands: _.union(this.objectChanges?.commands, changes.commands),
+      };
+    }
+    if(!this.objectChanges || transactionStatus != CONNECTION_STATUS.TRANSACTION_STATUS_IDLE) {
+      return;
+    }
+    const {sid, did, commands} = this.objectChanges;
+    this.objectChanges = null;
+    if(this.qtPref?.refresh_object_explorer) {
+      try {
+        pgWindow.pgAdmin?.Browser?.Events?.trigger('pgadmin:browser:tree:sync', sid, did, commands);
+      } catch(e) {
+        /* The main window can't be accessed once it shows another site */
+        console.warn(e);
+      }
+    }
+  }
+
   queryFinished(httpMessage, onResultsAvailable, onExplain) {
     this.eventBus.fireEvent(QUERY_TOOL_EVENTS.EXECUTION_END, true);
     this.eventBus.fireEvent(QUERY_TOOL_EVENTS.SET_CONNECTION_STATUS, httpMessage.data.data.transaction_status);
@@ -829,6 +858,7 @@ export class ResultSetUtils {
       /* Clear the query data if the query has no result to display.*/
       onResultsAvailable(null, [], []);
     }
+    this.refreshObjectExplorer(httpMessage.data.data.object_changes, httpMessage.data.data.transaction_status);
     return retMsg;
   }
 }

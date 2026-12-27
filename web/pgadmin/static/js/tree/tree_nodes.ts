@@ -79,7 +79,6 @@ export class ManageTreeNodes {
   public readNode = async (_path: string) => {
     let temp_tree_path = _path;
     const node = this.findNode(_path);
-    const base_url = pgAdmin.Browser.URL;
     const api = getApiInstance();
 
     if (node && node.children.length > 0) {
@@ -97,19 +96,7 @@ export class ManageTreeNodes {
     if (_path == '/browser') {
       url = url_for('browser.nodes');
     } else {
-      const _parent_url = self.generate_url(_path);
-      if (node.metadata.data._pid == null ) {
-        url = node.metadata.data._type + '/children/' + node.metadata.data._id;
-      }
-      else if (node.metadata.data._type.includes('coll-')) {
-        const _type = node.metadata.data._type.replace('coll-', '');
-        url = _type + '/nodes/' + _parent_url + '/';
-      }
-      else {
-        url = node.metadata.data._type + '/children/' + _parent_url + '/' + node.metadata.data._id;
-      }
-
-      url = base_url + url;
+      url = self.getChildrenUrl(_path);
 
       temp_tree_path = node.path;
 
@@ -198,6 +185,23 @@ export class ManageTreeNodes {
       }
       return [];
     }
+  };
+
+  // URL to fetch the children of the node at the given path.
+  public getChildrenUrl = (path: string) => {
+    const data = this.findNode(path).metadata.data;
+    const _parent_url = this.generate_url(path);
+    let url = '';
+    if (data._pid == null) {
+      url = data._type + '/children/' + data._id;
+    }
+    else if (data._type.includes('coll-')) {
+      url = data._type.replace('coll-', '') + '/nodes/' + _parent_url + '/';
+    }
+    else {
+      url = data._type + '/children/' + _parent_url + '/' + data._id;
+    }
+    return pgAdmin.Browser.URL + url;
   };
 
   public generate_url = (path: string) => {
