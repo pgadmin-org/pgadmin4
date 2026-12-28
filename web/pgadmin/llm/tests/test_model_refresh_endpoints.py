@@ -337,6 +337,89 @@ class RefreshAdminKeyFileTestCase(BaseTestGenerator):
         os.unlink(self.key_file)
 
 
+class GetModelsAdminKeyFileTestCase(BaseTestGenerator):
+    """The model list is loaded with the admin's key for the admin's URL. If
+    the URL preference is rejected, nothing may be requested, instead of
+    using the provider's default URL."""
+
+    scenarios = [
+        ('Anthropic: no URL set', dict(
+            provider='anthropic', config_url='', pref_url=None,
+            expect_args=('sk-admin', ''),
+        )),
+        ('OpenAI: no URL set', dict(
+            provider='openai', config_url='', pref_url=None,
+            expect_args=('sk-admin', ''),
+        )),
+        ('Anthropic: default URL entered explicitly', dict(
+            provider='anthropic', config_url='',
+            pref_url='https://api.anthropic.com/v1',
+            expect_args=('sk-admin', 'https://api.anthropic.com/v1'),
+        )),
+        ('OpenAI: same URL as the admin', dict(
+            provider='openai', config_url='http://localhost:4000/v1',
+            pref_url='http://localhost:4000/v1',
+            expect_args=('sk-admin', 'http://localhost:4000/v1'),
+        )),
+        ('Anthropic: rejected URL', dict(
+            provider='anthropic', config_url='',
+            pref_url='https://llm.example.com/v1', expect_args=None,
+        )),
+        ('OpenAI: rejected URL', dict(
+            provider='openai', config_url='',
+            pref_url='https://llm.example.com/v1', expect_args=None,
+        )),
+    ]
+
+    def setUp(self):
+        fd, self.key_file = tempfile.mkstemp()
+        with os.fdopen(fd, 'w') as f:
+            f.write('sk-admin')
+
+    def runTest(self):
+        prefs = {
+            self.provider + '_api_url': self.pref_url,
+            self.provider + '_api_key_file': self.key_file,
+        }
+        config_name = 'config.' + self.provider.upper()
+        with patch(
+            'pgadmin.authenticate.mfa.utils.mfa_required', lambda f: f
+        ), patch(
+            'config.SERVER_MODE', True
+        ), patch(
+            'config.ALLOWED_LLM_API_URLS', [
+                'https://api.anthropic.com:443',
+                'https://api.openai.com:443',
+                'http://localhost:*',
+            ]
+        ), patch(
+            config_name + '_API_KEY_FILE', self.key_file
+        ), patch(
+            config_name + '_API_URL', self.config_url
+        ), patch(
+            'pgadmin.llm.utils._get_preference_value', side_effect=prefs.get
+        ), patch(
+            'pgadmin.llm._fetch_{}_models'.format(self.provider),
+            return_value=_FAKE_MODELS
+        ) as fetch:
+            response = self.tester.get(
+                '/llm/models/{}'.format(self.provider),
+                follow_redirects=True
+            )
+
+        data = json.loads(response.data)['data']
+        if self.expect_args is None:
+            fetch.assert_not_called()
+            self.assertEqual(data['models'], [])
+            self.assertIn('not in the allowed list', data['error'])
+        else:
+            fetch.assert_called_once_with(*self.expect_args)
+            self.assertEqual(data['models'], _FAKE_MODELS)
+
+    def tearDown(self):
+        os.unlink(self.key_file)
+
+
 class RefreshOpenAIHappyPathTestCase(BaseTestGenerator):
     """Happy-path test: OpenAI refresh returns models when input valid."""
 

@@ -218,7 +218,7 @@ class GetApiUrlResolutionTestCase(BaseTestGenerator):
 
     Contract (post-#9936):
       - Pref URL set and allowed   -> pref URL returned
-      - Pref URL set but rejected  -> '' returned (NO fallback to
+      - Pref URL set but rejected  -> None returned (NO fallback to
         admin default; otherwise the user's request would be
         silently routed to a different provider)
       - Pref URL unset             -> admin's config URL returned
@@ -235,7 +235,7 @@ class GetApiUrlResolutionTestCase(BaseTestGenerator):
             ],
             expect='https://api.anthropic.com/v1',
         )),
-        ('Anthropic: rejected pref returns "" (no fallback)', dict(
+        ('Anthropic: rejected pref returns None (no fallback)', dict(
             getter='get_anthropic_api_url',
             pref_value='http://169.254.169.254/',
             config_attr='ANTHROPIC_API_URL',
@@ -243,7 +243,7 @@ class GetApiUrlResolutionTestCase(BaseTestGenerator):
             allowed_urls=[
                 'https://api.anthropic.com:443',
             ],
-            expect='',
+            expect=None,
         )),
         ('Anthropic: unset pref returns admin config', dict(
             getter='get_anthropic_api_url',
@@ -255,7 +255,17 @@ class GetApiUrlResolutionTestCase(BaseTestGenerator):
             ],
             expect='https://fallback.example.com/v1',
         )),
-        ('Ollama: rejected pref returns "" (no fallback)', dict(
+        ('Anthropic: unset pref and config return ""', dict(
+            getter='get_anthropic_api_url',
+            pref_value=None,
+            config_attr='ANTHROPIC_API_URL',
+            config_value='',
+            allowed_urls=[
+                'https://api.anthropic.com:443',
+            ],
+            expect='',
+        )),
+        ('Ollama: rejected pref returns None (no fallback)', dict(
             getter='get_ollama_api_url',
             pref_value='http://10.0.0.1:8080/',
             config_attr='OLLAMA_API_URL',
@@ -263,9 +273,9 @@ class GetApiUrlResolutionTestCase(BaseTestGenerator):
             allowed_urls=[
                 'http://localhost:11434',
             ],
-            expect='',
+            expect=None,
         )),
-        ('OpenAI: rejected pref returns "" (no fallback)', dict(
+        ('OpenAI: rejected pref returns None (no fallback)', dict(
             getter='get_openai_api_url',
             pref_value='http://evil.com:9999/',
             config_attr='OPENAI_API_URL',
@@ -273,9 +283,9 @@ class GetApiUrlResolutionTestCase(BaseTestGenerator):
             allowed_urls=[
                 'https://api.openai.com:443',
             ],
-            expect='',
+            expect=None,
         )),
-        ('Docker: rejected pref returns "" (no fallback)', dict(
+        ('Docker: rejected pref returns None (no fallback)', dict(
             getter='get_docker_api_url',
             pref_value='http://192.168.1.1:12434/',
             config_attr='DOCKER_API_URL',
@@ -283,7 +293,7 @@ class GetApiUrlResolutionTestCase(BaseTestGenerator):
             allowed_urls=[
                 'http://localhost:12434',
             ],
-            expect='',
+            expect=None,
         )),
         ('LiteLLM-style pref on localhost:* allowlist', dict(
             getter='get_openai_api_url',
@@ -525,7 +535,15 @@ class AdminApiKeyFileTestCase(BaseTestGenerator):
             provider='anthropic', server_mode=True,
             config_url='', api_url='http://localhost:4000', expect=None,
         )),
-        ('OpenAI: rejected custom URL of the admin', dict(
+        ('Anthropic: rejected URL', dict(
+            provider='anthropic', server_mode=True,
+            config_url='', api_url=None, expect=None,
+        )),
+        ('OpenAI: rejected URL', dict(
+            provider='openai', server_mode=True,
+            config_url='', api_url=None, expect=None,
+        )),
+        ('OpenAI: default URL, not the custom one of the admin', dict(
             provider='openai', server_mode=True,
             config_url='https://llm.example.com/v1', api_url='',
             expect=None,

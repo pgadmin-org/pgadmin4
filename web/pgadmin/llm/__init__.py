@@ -409,6 +409,16 @@ def get_anthropic_models():
     from pgadmin.llm.utils import get_anthropic_api_key, get_anthropic_api_url
 
     api_url = get_anthropic_api_url()
+    if api_url is None:
+        return make_json_response(
+            data={'models': [],
+                  'error': 'API URL is not in the allowed list. '
+                           'Contact your administrator to update '
+                           'ALLOWED_LLM_API_URLS in the server '
+                           'configuration.'},
+            status=200
+        )
+
     api_key = get_anthropic_api_key(api_url)
     if not api_key and not api_url:
         return make_json_response(
@@ -518,6 +528,16 @@ def get_openai_models():
     from pgadmin.llm.utils import get_openai_api_key, get_openai_api_url
 
     api_url = get_openai_api_url()
+    if api_url is None:
+        return make_json_response(
+            data={'models': [],
+                  'error': 'API URL is not in the allowed list. '
+                           'Contact your administrator to update '
+                           'ALLOWED_LLM_API_URLS in the server '
+                           'configuration.'},
+            status=200
+        )
+
     api_key = get_openai_api_key(api_url)
     if not api_key and not api_url:
         return make_json_response(

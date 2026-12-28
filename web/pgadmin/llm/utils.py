@@ -384,11 +384,12 @@ def _resolve_pref_url(pref_name, config_default):
     Resolve an API URL preference against the allowlist.
 
     - User preference set and allowed: return it.
-    - User preference set but rejected: log a warning and return ''
+    - User preference set but rejected: log a warning and return None
       WITHOUT falling back to the admin default. Silent substitution
       hides the rejection and routes the user's request to a
       different provider (issue #9936).
-    - No user preference: return the admin's trusted config URL.
+    - No user preference: return the admin's trusted config URL, or ''
+      if there is none and the provider's default URL is to be used.
     """
     pref_url = _get_preference_value(pref_name)
     if pref_url:
@@ -404,7 +405,7 @@ def _resolve_pref_url(pref_name, config_default):
             )
         except Exception:
             pass
-        return ''
+        return None
     return config_default or ''
 
 
@@ -423,7 +424,8 @@ def _resolve_pref_key_file(provider, api_url):
     """
     Resolve an API key file preference against the path allowlist.
 
-    ``api_url`` is the URL that the key is going to be sent to.
+    ``api_url`` is the URL that the key is going to be sent to. It is None
+    if the URL preference was rejected, and no key is returned then.
 
     - User preference set and path allowed: read and return the key.
     - User preference set but path rejected: log a warning and return
@@ -436,6 +438,9 @@ def _resolve_pref_key_file(provider, api_url):
 
     Returns the key string, or None.
     """
+    if api_url is None:
+        return None
+
     pref_name = provider + '_api_key_file'
     pref_file = _get_preference_value(pref_name)
     if pref_file and not is_admin_api_key_file(provider, pref_file):
@@ -482,7 +487,8 @@ def get_anthropic_api_url():
     logged) — it is NOT silently substituted with the admin default.
 
     Returns:
-        The URL string, or empty string if not configured or rejected.
+        The URL string, empty string if not configured, or None if
+        rejected.
     """
     return _resolve_pref_url(
         'anthropic_api_url', config.ANTHROPIC_API_URL
