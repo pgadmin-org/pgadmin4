@@ -317,7 +317,8 @@ def _read_api_key_from_file(file_path, _trusted=False):
                        not c.isspace() for c in key):
                 return None
             return key
-    except (IOError, OSError):
+    except (IOError, OSError, UnicodeDecodeError):
+        # UnicodeDecodeError: e.g. a file saved as UTF-16
         return None
 
 

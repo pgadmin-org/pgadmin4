@@ -9,6 +9,7 @@
 
 import json
 import os
+import shutil
 import tempfile
 from unittest.mock import patch
 from pgadmin.utils.route import BaseTestGenerator
@@ -418,6 +419,92 @@ class GetModelsAdminKeyFileTestCase(BaseTestGenerator):
 
     def tearDown(self):
         os.unlink(self.key_file)
+
+
+class UndecodableKeyFileTestCase(BaseTestGenerator):
+    """A key file that cannot be decoded, e.g. one saved as UTF-16, must be
+    reported as a missing key by the model list, the refresh and the chat,
+    instead of failing with a server error."""
+
+    scenarios = [
+        ('Anthropic: admin file saved as UTF-16', dict(
+            provider='anthropic', name='Anthropic', is_admin=True,
+            file_content='sk-secret'.encode('utf-16'),
+        )),
+        ('OpenAI: admin file with invalid UTF-8', dict(
+            provider='openai', name='OpenAI', is_admin=True,
+            file_content=b'sk-secret\xff',
+        )),
+        ('Anthropic: user file with invalid UTF-8', dict(
+            provider='anthropic', name='Anthropic', is_admin=False,
+            file_content=b'sk-secret\xff',
+        )),
+        ('OpenAI: user file saved as UTF-16', dict(
+            provider='openai', name='OpenAI', is_admin=False,
+            file_content='sk-secret'.encode('utf-16'),
+        )),
+    ]
+
+    def setUp(self):
+        self.storage_dir = tempfile.mkdtemp()
+        self.key_file = os.path.join(self.storage_dir, 'llm.key')
+        with open(self.key_file, 'wb') as f:
+            f.write(self.file_content)
+
+    def runTest(self):
+        from pgadmin.llm.client import get_llm_client, LLMClientError
+
+        prefs = {self.provider + '_api_key_file': self.key_file}
+        config_name = 'config.' + self.provider.upper()
+        url = '/llm/models/' + self.provider
+        with patch(
+            'pgadmin.authenticate.mfa.utils.mfa_required', lambda f: f
+        ), patch(
+            'config.SERVER_MODE', True
+        ), patch(
+            config_name + '_API_KEY_FILE',
+            self.key_file if self.is_admin else ''
+        ), patch(
+            config_name + '_API_URL', ''
+        ), patch(
+            'pgadmin.llm.utils._get_user_storage_dirs',
+            return_value=[] if self.is_admin else [self.storage_dir]
+        ), patch(
+            'pgadmin.llm.utils._get_preference_value', side_effect=prefs.get
+        ), patch(
+            'pgadmin.llm._fetch_{}_models'.format(self.provider)
+        ) as fetch:
+            with self.subTest('model list'):
+                self.check_response(
+                    self.tester.get(url, follow_redirects=True),
+                    'No API key configured')
+            with self.subTest('refresh'):
+                self.check_response(
+                    self.tester.post(
+                        url + '/refresh',
+                        data=json.dumps({
+                            'api_key_file': self.key_file, 'api_url': ''
+                        }),
+                        content_type='application/json',
+                        follow_redirects=True
+                    ),
+                    'No API key or custom URL provided')
+            with self.subTest('chat'):
+                with self.assertRaises(LLMClientError) as cm:
+                    get_llm_client(self.provider)
+                self.assertEqual(
+                    cm.exception.error.message,
+                    self.name + ' API key not configured')
+            fetch.assert_not_called()
+
+    def check_response(self, response, error):
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(
+            json.loads(response.data)['data'],
+            {'models': [], 'error': error})
+
+    def tearDown(self):
+        shutil.rmtree(self.storage_dir, ignore_errors=True)
 
 
 class RefreshOpenAIHappyPathTestCase(BaseTestGenerator):
