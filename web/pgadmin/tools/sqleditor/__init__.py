@@ -2634,7 +2634,10 @@ def column_comments(trans_id):
     else:
         # View/Edit Data has no second connection of its own.
         conn = get_driver(PG_DEFAULT_DRIVER).connection_manager(
-            trans_obj.sid).connection(did=trans_obj.did)
+            trans_obj.sid).connection(
+                did=trans_obj.did,
+                **({"database": trans_obj.dbname} if hasattr(
+                    trans_obj, 'dbname') else {}))
     if not conn.connected():
         status, msg = connect_as_transaction_user(conn, trans_obj)
         if not status:
