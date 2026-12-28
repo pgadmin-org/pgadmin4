@@ -8,6 +8,8 @@
 ##########################################################################
 
 import json
+import os
+import tempfile
 from unittest.mock import patch
 from pgadmin.utils.route import BaseTestGenerator
 
@@ -279,6 +281,60 @@ class RefreshAnthropicHappyPathTestCase(BaseTestGenerator):
             data = json.loads(response.data)
             self.assertNotIn('error', data['data'])
             self.assertEqual(data['data']['models'], _FAKE_MODELS)
+
+
+class RefreshAdminKeyFileTestCase(BaseTestGenerator):
+    """The preferences form shows the admin's key file when the user has not
+    set one. The refresh must accept it, but only for the admin's URL."""
+
+    scenarios = [
+        ('Anthropic: URL of the admin', dict(
+            provider='anthropic', api_url='', expect_key='sk-admin',
+        )),
+        ('OpenAI: URL of the admin', dict(
+            provider='openai', api_url='', expect_key='sk-admin',
+        )),
+        ('OpenAI: URL of the user', dict(
+            provider='openai', api_url='http://localhost:4000',
+            expect_key=None,
+        )),
+    ]
+
+    def setUp(self):
+        fd, self.key_file = tempfile.mkstemp()
+        with os.fdopen(fd, 'w') as f:
+            f.write('sk-admin')
+
+    def runTest(self):
+        config_name = 'config.' + self.provider.upper()
+        with patch(
+            'pgadmin.authenticate.mfa.utils.mfa_required', lambda f: f
+        ), patch(
+            'config.SERVER_MODE', True
+        ), patch(
+            config_name + '_API_KEY_FILE', self.key_file
+        ), patch(
+            config_name + '_API_URL', ''
+        ), patch(
+            'pgadmin.llm._fetch_{}_models'.format(self.provider),
+            return_value=_FAKE_MODELS
+        ) as fetch:
+            response = self.tester.post(
+                '/llm/models/{}/refresh'.format(self.provider),
+                data=json.dumps({
+                    'api_key_file': self.key_file,
+                    'api_url': self.api_url,
+                }),
+                content_type='application/json',
+                follow_redirects=True
+            )
+
+        self.assertEqual(
+            json.loads(response.data)['data']['models'], _FAKE_MODELS)
+        fetch.assert_called_once_with(self.expect_key, self.api_url)
+
+    def tearDown(self):
+        os.unlink(self.key_file)
 
 
 class RefreshOpenAIHappyPathTestCase(BaseTestGenerator):

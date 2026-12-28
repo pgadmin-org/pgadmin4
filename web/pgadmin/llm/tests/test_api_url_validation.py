@@ -444,7 +444,7 @@ class GetApiKeyResolutionTestCase(BaseTestGenerator):
         ), patch(
             'config.' + self.config_attr, self.config_value
         ):
-            result = getter_fn()
+            result = getter_fn('')
             self.assertEqual(result, self.expect)
 
 
@@ -494,34 +494,45 @@ class IsPrefApiKeyPathRejectedTestCase(BaseTestGenerator):
 class AdminApiKeyFileTestCase(BaseTestGenerator):
     """An unset preference returns the config value as its default. The
     admin's key file must still be read then, although it is not in the
-    user's storage, but the key must not be sent to a user's own URL."""
+    user's storage, but in server mode the key may only be sent to the
+    admin's URL."""
 
     scenarios = [
-        ('Anthropic: preferences not set', dict(
+        ('Anthropic: default URL', dict(
             provider='anthropic', server_mode=True,
-            config_url='', user_url=None, expect='sk-admin',
+            config_url='', api_url='', expect='sk-admin',
         )),
-        ('OpenAI: preferences not set', dict(
+        ('OpenAI: default URL', dict(
             provider='openai', server_mode=True,
-            config_url='', user_url=None, expect='sk-admin',
+            config_url='', api_url='', expect='sk-admin',
         )),
-        ('OpenAI: preferences not set, admin has a custom URL', dict(
-            provider='openai', server_mode=True,
-            config_url='https://llm.example.com/v1', user_url=None,
+        ('Anthropic: default URL entered explicitly', dict(
+            provider='anthropic', server_mode=True,
+            config_url='', api_url='https://api.anthropic.com/v1/',
             expect='sk-admin',
         )),
-        ('Anthropic: user has their own URL', dict(
-            provider='anthropic', server_mode=True,
-            config_url='', user_url='http://localhost:4000', expect=None,
-        )),
-        ('OpenAI: user has their own URL', dict(
+        ('OpenAI: custom URL of the admin', dict(
             provider='openai', server_mode=True,
             config_url='https://llm.example.com/v1',
-            user_url='http://localhost:4000', expect=None,
+            api_url='https://llm.example.com/v1', expect='sk-admin',
         )),
-        ('OpenAI: own URL in desktop mode', dict(
+        ('OpenAI: other path on the host of the admin URL', dict(
+            provider='openai', server_mode=True,
+            config_url='https://llm.example.com/v1',
+            api_url='https://llm.example.com/other', expect=None,
+        )),
+        ('Anthropic: URL of the user', dict(
+            provider='anthropic', server_mode=True,
+            config_url='', api_url='http://localhost:4000', expect=None,
+        )),
+        ('OpenAI: rejected custom URL of the admin', dict(
+            provider='openai', server_mode=True,
+            config_url='https://llm.example.com/v1', api_url='',
+            expect=None,
+        )),
+        ('OpenAI: other URL in desktop mode', dict(
             provider='openai', server_mode=False,
-            config_url='', user_url='http://localhost:4000',
+            config_url='', api_url='http://localhost:4000',
             expect='sk-admin',
         )),
     ]
@@ -534,24 +545,19 @@ class AdminApiKeyFileTestCase(BaseTestGenerator):
     def runTest(self):
         import pgadmin.llm.utils as llm_utils
         key_pref = self.provider + '_api_key_file'
-        url_pref = self.provider + '_api_url'
-        prefs = {
-            key_pref: self.key_file,
-            url_pref: self.user_url or self.config_url or None,
-        }
 
         with patch.object(
-            llm_utils, '_get_preference_value', side_effect=prefs.get
+            llm_utils, '_get_preference_value', return_value=self.key_file
         ), patch(
             'config.SERVER_MODE', self.server_mode
         ), patch(
             'config.' + key_pref.upper(), self.key_file
         ), patch(
-            'config.' + url_pref.upper(), self.config_url
+            'config.' + self.provider.upper() + '_API_URL', self.config_url
         ):
             get_key = getattr(
                 llm_utils, 'get_{}_api_key'.format(self.provider))
-            self.assertEqual(get_key(), self.expect)
+            self.assertEqual(get_key(self.api_url), self.expect)
             self.assertFalse(
                 llm_utils.is_pref_api_key_path_rejected(key_pref))
 

@@ -16,6 +16,13 @@ from pgadmin.utils.preferences import Preferences
 import config
 
 
+# Used when no API URL is configured
+_DEFAULT_API_URLS = {
+    'anthropic': 'https://api.anthropic.com/v1',
+    'openai': 'https://api.openai.com/v1',
+}
+
+
 class LLMApiError(Exception):
     """User-facing error from LLM API operations.
 
@@ -341,23 +348,35 @@ def _get_preference_value(name):
     return None
 
 
-def _get_user_preference_value(name):
+def is_admin_api_key_file(provider, key_file):
     """
-    Get a preference value only if it differs from the configured default.
+    Return True if ``key_file`` is the key file set by the administrator.
 
-    The API key file and URL preferences are registered with the value of
-    the config setting of the same name as their default, and
-    _get_preference_value() returns that default when the user has not set
-    the preference.
-
-    Returns:
-        The user's value, or None if it is unset or the same as the config.
+    The key file preference has the config value as its default, so this is
+    also the case when the user has not set the preference.
     """
-    value = _get_preference_value(name)
-    config_value = getattr(config, name.upper(), None)
-    if value and config_value and value == str(config_value).strip():
-        return None
-    return value
+    admin_file = getattr(config, provider.upper() + '_API_KEY_FILE', None)
+    return bool(admin_file) and key_file == str(admin_file).strip()
+
+
+def read_admin_api_key(provider, api_url):
+    """
+    Read the administrator's API key, to be sent to ``api_url`` only.
+
+    In server mode, returns None unless ``api_url`` is the administrator's
+    API URL, as users must not be able to have the key sent elsewhere.
+    An empty URL means the provider's default one.
+    """
+    if config.SERVER_MODE:
+        default_url = _DEFAULT_API_URLS[provider]
+        admin_url = getattr(config, provider.upper() + '_API_URL', None)
+        admin_url = str(admin_url or default_url).strip()
+        if (api_url or default_url).rstrip('/') != admin_url.rstrip('/'):
+            return None
+    return _read_api_key_from_file(
+        getattr(config, provider.upper() + '_API_KEY_FILE', None),
+        _trusted=True
+    )
 
 
 def _resolve_pref_url(pref_name, config_default):
@@ -400,9 +419,11 @@ def is_pref_api_url_rejected(pref_name):
     return bool(pref_url) and not validate_api_url(pref_url)
 
 
-def _resolve_pref_key_file(pref_name, config_default):
+def _resolve_pref_key_file(provider, api_url):
     """
     Resolve an API key file preference against the path allowlist.
+
+    ``api_url`` is the URL that the key is going to be sent to.
 
     - User preference set and path allowed: read and return the key.
     - User preference set but path rejected: log a warning and return
@@ -410,14 +431,14 @@ def _resolve_pref_key_file(pref_name, config_default):
       substitution would make the user's request go through using
       a different key than they expected (the symptom in jbro90's
       comment on issue #9936).
-    - No user preference: read from the admin's trusted config path. In
-      server mode, return None instead if the user has set their own API
-      URL, as the admin's key must not be sent to a server they choose.
+    - No user preference: read from the admin's trusted config path, see
+      :func:`read_admin_api_key`.
 
     Returns the key string, or None.
     """
-    pref_file = _get_user_preference_value(pref_name)
-    if pref_file:
+    pref_name = provider + '_api_key_file'
+    pref_file = _get_preference_value(pref_name)
+    if pref_file and not is_admin_api_key_file(provider, pref_file):
         safe_path = validate_api_key_path(pref_file)
         if safe_path is None:
             try:
@@ -433,10 +454,7 @@ def _resolve_pref_key_file(pref_name, config_default):
                 pass
             return None
         return _read_api_key_from_file(safe_path)
-    url_pref_name = pref_name.replace('_key_file', '_url')
-    if config.SERVER_MODE and _get_user_preference_value(url_pref_name):
-        return None
-    return _read_api_key_from_file(config_default, _trusted=True)
+    return read_admin_api_key(provider, api_url)
 
 
 def is_pref_api_key_path_rejected(pref_name):
@@ -447,8 +465,11 @@ def is_pref_api_key_path_rejected(pref_name):
     Used by client.py to distinguish 'no key configured' from 'key
     path is rejected' when surfacing an error to the user.
     """
-    pref_file = _get_user_preference_value(pref_name)
-    return bool(pref_file) and validate_api_key_path(pref_file) is None
+    pref_file = _get_preference_value(pref_name)
+    provider = pref_name.split('_')[0]
+    if not pref_file or is_admin_api_key_file(provider, pref_file):
+        return False
+    return validate_api_key_path(pref_file) is None
 
 
 def get_anthropic_api_url():
@@ -468,14 +489,12 @@ def get_anthropic_api_url():
     )
 
 
-def get_anthropic_api_key():
+def get_anthropic_api_key(api_url):
     """
-    Get the Anthropic API key. See :func:`_resolve_pref_key_file`
-    for resolution and rejection rules.
+    Get the Anthropic API key to send to ``api_url``. See
+    :func:`_resolve_pref_key_file` for resolution and rejection rules.
     """
-    return _resolve_pref_key_file(
-        'anthropic_api_key_file', config.ANTHROPIC_API_KEY_FILE
-    )
+    return _resolve_pref_key_file('anthropic', api_url)
 
 
 def get_anthropic_model():
@@ -504,14 +523,12 @@ def get_openai_api_url():
     return _resolve_pref_url('openai_api_url', config.OPENAI_API_URL)
 
 
-def get_openai_api_key():
+def get_openai_api_key(api_url):
     """
-    Get the OpenAI API key. See :func:`_resolve_pref_key_file` for
-    resolution and rejection rules.
+    Get the OpenAI API key to send to ``api_url``. See
+    :func:`_resolve_pref_key_file` for resolution and rejection rules.
     """
-    return _resolve_pref_key_file(
-        'openai_api_key_file', config.OPENAI_API_KEY_FILE
-    )
+    return _resolve_pref_key_file('openai', api_url)
 
 
 def get_openai_model():
@@ -697,17 +714,19 @@ def get_llm_config():
             }
         }
     """
+    anthropic_api_url = get_anthropic_api_url()
+    openai_api_url = get_openai_api_url()
     return {
         'default_provider': get_default_provider(),
         'enabled': is_llm_enabled(),
         'anthropic': {
-            'api_url': get_anthropic_api_url(),
-            'api_key': get_anthropic_api_key(),
+            'api_url': anthropic_api_url,
+            'api_key': get_anthropic_api_key(anthropic_api_url),
             'model': get_anthropic_model()
         },
         'openai': {
-            'api_url': get_openai_api_url(),
-            'api_key': get_openai_api_key(),
+            'api_url': openai_api_url,
+            'api_key': get_openai_api_key(openai_api_url),
             'model': get_openai_model()
         },
         'ollama': {

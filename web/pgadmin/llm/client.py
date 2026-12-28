@@ -213,8 +213,8 @@ def get_llm_client(
             raise _rejected_url_error('anthropic')
         if is_pref_api_key_path_rejected('anthropic_api_key_file'):
             raise _rejected_key_file_error('anthropic')
-        api_key = get_anthropic_api_key()
         api_url = get_anthropic_api_url()
+        api_key = get_anthropic_api_key(api_url)
         if not api_key and not api_url:
             raise LLMClientError(LLMError(
                 message="Anthropic API key not configured",
@@ -231,8 +231,8 @@ def get_llm_client(
             raise _rejected_url_error('openai')
         if is_pref_api_key_path_rejected('openai_api_key_file'):
             raise _rejected_key_file_error('openai')
-        api_key = get_openai_api_key()
         api_url = get_openai_api_url()
+        api_key = get_openai_api_key(api_url)
         if not api_key and not api_url:
             raise LLMClientError(LLMError(
                 message="OpenAI API key not configured",
