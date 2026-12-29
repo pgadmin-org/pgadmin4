@@ -245,6 +245,9 @@ class DictCursor(_cursor):
 
 class AsyncDictCursor(_async_cursor):
 
+    # Set by Connection.execute_async() when the caller wants the command
+    # tags of statements that completed before an error.
+    track_completed_statements = False
     # The command tag of each statement the last query completed, and whether
     # it returned rows.
     completed_statements = ()
@@ -338,12 +341,14 @@ class AsyncDictCursor(_async_cursor):
         Note the statements that completed, as psycopg discards the results of
         a script when one of its statements fails.
         """
-        self.completed_statements = [
-            (res.command_status.decode(), res.status == ExecStatus.TUPLES_OK)
-            for res in results
-            if res.command_status and
-            res.status in (ExecStatus.COMMAND_OK, ExecStatus.TUPLES_OK)
-        ]
+        if self.track_completed_statements:
+            self.completed_statements = [
+                (res.command_status.decode(),
+                 res.status == ExecStatus.TUPLES_OK)
+                for res in results
+                if res.command_status and
+                res.status in (ExecStatus.COMMAND_OK, ExecStatus.TUPLES_OK)
+            ]
         self.cursor._check_results(self, results)
 
     async def _execute(self, query, params=None, *,

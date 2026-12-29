@@ -747,7 +747,9 @@ Use the fields on the *Options* panel to manage editor preferences.
 * When the *Refresh Object Explorer after object changes?* switch is set to
   *True*, the Object Explorer will be updated when a query run in the Query Tool
   creates, alters or drops objects. Changes made in a transaction are shown once
-  it is committed.
+  it is committed. Objects changed inside a ``DO`` block, function or procedure
+  are not detected, as the server only reports the outer statement; refresh the
+  Object Explorer manually in those cases. This option is off by default.
 
 * When the *Show View/Edit Data Promotion Warning?* switch is set to *True*
   View/Edit Data tool will show promote to Query tool confirm dialog on query edit.

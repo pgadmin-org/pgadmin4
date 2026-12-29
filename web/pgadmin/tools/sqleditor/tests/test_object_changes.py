@@ -12,12 +12,19 @@ database objects, so that the Object Explorer can be updated (#8250)."""
 
 import json
 import secrets
+from unittest.mock import MagicMock, patch
 
+import pgadmin.tools.sqleditor as sqleditor
 from pgadmin.browser.server_groups.servers.databases.tests import utils as \
     database_utils
+from pgadmin.tools.sqleditor.command import QueryToolCommand
 from pgadmin.tools.sqleditor.tests.execute_query_test_utils \
     import async_poll
+from pgadmin.utils.driver.psycopg3.connection import _get_object_command
+from pgadmin.utils.driver.psycopg3.cursor import AsyncDictCursor
+from pgadmin.utils.preferences import Preferences
 from pgadmin.utils.route import BaseTestGenerator
+from psycopg.pq import ExecStatus
 from regression import parent_node_dict
 from regression.python_test_utils import test_utils as utils
 
@@ -74,6 +81,17 @@ class PollObjectChangesTest(BaseTestGenerator):
         ('The only statement fails', dict(
             sql='CREATE TABLE {0}.existing (id int)', commands=None,
             fails=True)),
+        ('Ignored DDL tag is not reported', dict(
+            sql='ALTER DEFAULT PRIVILEGES IN SCHEMA {0} '
+                'GRANT SELECT ON TABLES TO PUBLIC',
+            commands=None)),
+        ('Nothing is collected or sent when the preference is off', dict(
+            sql='CREATE TABLE {0}.t (id int)', commands=None,
+            preference=False)),
+        ('Nothing is sent on failure after commit when the preference is off',
+         dict(
+             sql='BEGIN; CREATE TABLE {0}.t (id int); COMMIT; SELECT 1/0',
+             commands=None, fails=True, preference=False)),
     ]
 
     def setUp(self):
@@ -102,16 +120,31 @@ class PollObjectChangesTest(BaseTestGenerator):
         database_utils.disconnect_database(self, self.server_id, self.db_id)
 
     def runTest(self):
-        data = self._execute(self.sql, getattr(self, 'fails', False))
-        expected = None
-        if self.commands is not None:
+        pref = getattr(self, 'preference', True)
+        if pref:
+            with patch(
+                'pgadmin.tools.sqleditor.utils.start_running_query'
+                '.get_refresh_object_explorer',
+                return_value=True
+            ), patch(
+                'pgadmin.tools.sqleditor.get_refresh_object_explorer',
+                return_value=True
+            ):
+                data = self._execute(self.sql, getattr(self, 'fails', False))
+        else:
+            # Uses the real preference (off by default) without patching.
+            data = self._execute(self.sql, getattr(self, 'fails', False))
+
+        if self.commands is None:
+            self.assertNotIn('object_changes', data)
+        else:
             expected = {
                 'sid': self.server_id,
                 'did': self.db_id,
                 'commands': self.commands,
                 'committed': getattr(self, 'committed', None)
             }
-        self.assertEqual(data['object_changes'], expected)
+            self.assertEqual(data.get('object_changes'), expected)
         self.assertEqual(data['transaction_status'],
                          getattr(self, 'transaction_status', TX_STATUS_IDLE))
 
@@ -127,3 +160,68 @@ class PollObjectChangesTest(BaseTestGenerator):
         response = json.loads(response.data.decode('utf-8'))
         self.assertEqual(response['success'], 0 if fails else 1)
         return response['data']
+
+
+class ObjectChangesUnitTest(BaseTestGenerator):
+    """Unit tests for preference gating and command-tag filtering (#8250)."""
+
+    scenarios = [
+        ('Preference defaults to off and skips collection and reporting',
+         dict(test='preference_off')),
+        ('Ignored tags such as ALTER SYSTEM are skipped',
+         dict(test='ignored_tags')),
+        ('AsyncDictCursor skips recording statements when tracking is off',
+         dict(test='cursor_tracking')),
+    ]
+
+    def runTest(self):
+        getattr(self, f'_test_{self.test}')()
+
+    def _test_preference_off(self):
+        with self.app.app_context():
+            pref = Preferences.module('sqleditor').preference(
+                'refresh_object_explorer')
+            self.assertFalse(pref.default)
+
+        conn = MagicMock()
+        trans_obj = MagicMock(spec=QueryToolCommand)
+        trans_obj.sid = 1
+        trans_obj.did = 5
+        with patch('pgadmin.tools.sqleditor.get_refresh_object_explorer',
+                   return_value=False):
+            self.assertIsNone(sqleditor.get_object_changes(conn, trans_obj))
+        conn.object_commands.assert_not_called()
+        conn.committed_object_commands.assert_not_called()
+
+    def _test_ignored_tags(self):
+        for tag in ('ALTER SYSTEM', 'ALTER DEFAULT PRIVILEGES',
+                    'CREATE CONVERSION', 'CREATE ACCESS METHOD',
+                    'CREATE OPERATOR CLASS', 'CREATE OPERATOR FAMILY',
+                    'CREATE TRANSFORM'):
+            self.assertIsNone(_get_object_command(tag, False))
+
+        self.assertEqual(_get_object_command('CREATE TABLE', False),
+                         'CREATE TABLE')
+        self.assertEqual(_get_object_command('CREATE RESOURCE GROUP', False),
+                         'CREATE RESOURCE GROUP')
+        self.assertEqual(_get_object_command('CREATE DIRECTORY', False),
+                         'CREATE DIRECTORY')
+        self.assertEqual(_get_object_command('SELECT 3', False),
+                         'CREATE TABLE AS')
+        self.assertIsNone(_get_object_command('SELECT 3', True))
+
+    def _test_cursor_tracking(self):
+        res = MagicMock()
+        res.command_status = b'CREATE TABLE'
+        res.status = ExecStatus.COMMAND_OK
+
+        cur = object.__new__(AsyncDictCursor)
+        cur.cursor = MagicMock()
+        cur.completed_statements = ()
+        cur.track_completed_statements = False
+        cur._check_results([res])
+        self.assertEqual(cur.completed_statements, ())
+
+        cur.track_completed_statements = True
+        cur._check_results([res])
+        self.assertEqual(cur.completed_statements, [('CREATE TABLE', False)])

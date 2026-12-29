@@ -27,6 +27,14 @@ def get_display_bytea_as_hex():
         'display_bytea_as_hex').get())
 
 
+def get_refresh_object_explorer():
+    """Return the current user's 'Refresh Object Explorer after object
+    changes?' preference."""
+    from pgadmin.utils.preferences import Preferences
+    return bool(Preferences.module('sqleditor').preference(
+        'refresh_object_explorer').get())
+
+
 def resolve_geometry_viewer_provider_defaults():
     """Resolve config.DEFAULT_GEOMETRY_VIEWER_PROVIDER into safe defaults
     for the geometry_viewer preferences.
@@ -252,12 +260,14 @@ def register_query_tool_preferences(self):
     self.refresh_object_explorer = self.preference.register(
         'Options', 'refresh_object_explorer',
         gettext("Refresh Object Explorer after object changes?"),
-        'boolean', True,
+        'boolean', False,
         category_label=PREF_LABEL_OPTIONS,
         help_str=gettext(
             'If set to True, the Object Explorer will be updated when a query '
             'run in the Query Tool creates, alters or drops objects. Changes '
-            'made in a transaction are shown once it is committed.'
+            'made in a transaction are shown once it is committed. Objects '
+            'changed inside a DO block, function or procedure are not '
+            'detected and require a manual refresh.'
         )
     )
 

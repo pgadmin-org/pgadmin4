@@ -21,7 +21,7 @@ from pgadmin.tools.sqleditor.utils.constant_definition import TX_STATUS_IDLE, \
     TX_STATUS_INERROR
 from pgadmin.tools.sqleditor.utils.is_begin_required import is_begin_required
 from pgadmin.tools.sqleditor.utils.query_tool_preferences import \
-    get_display_bytea_as_hex
+    get_display_bytea_as_hex, get_refresh_object_explorer
 from pgadmin.tools.sqleditor.utils.update_session_grid_transaction import \
     update_session_grid_transaction
 from pgadmin.utils.ajax import make_json_response, internal_server_error
@@ -166,9 +166,10 @@ class StartRunningQuery:
 
         trans_obj.set_thread_native_id(None)
 
-        # Read the preference here, in the request, rather than in the
+        # Read the preferences here, in the request, rather than in the
         # query thread.
         bytea_as_hex = get_display_bytea_as_hex()
+        track_object_changes = get_refresh_object_explorer()
 
         @copy_current_request_context
         def asyn_exec_query(conn, sql, trans_obj, is_rollback_req,
@@ -183,7 +184,8 @@ class StartRunningQuery:
                     else:
                         _, _ = conn.execute_async(
                             sql, server_cursor=trans_obj.server_cursor,
-                            bytea_as_hex=bytea_as_hex)
+                            bytea_as_hex=bytea_as_hex,
+                            track_object_changes=track_object_changes)
                         # If the transaction aborted for some reason and
                         # Auto RollBack is True then issue a rollback
                         # to cleanup.

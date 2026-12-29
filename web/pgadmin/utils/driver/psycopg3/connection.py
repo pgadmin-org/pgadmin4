@@ -74,12 +74,33 @@ def _settings_changed_message():
         'opened; please connect again.')
 
 
+# Command tags that start with CREATE/ALTER/DROP but change settings or
+# objects not shown in the Object Explorer.
+_IGNORED_OBJECT_COMMANDS = frozenset((
+    'ALTER DEFAULT PRIVILEGES',
+    'ALTER SYSTEM',
+    'CREATE ACCESS METHOD',
+    'DROP ACCESS METHOD',
+    'CREATE CONVERSION',
+    'ALTER CONVERSION',
+    'DROP CONVERSION',
+    'CREATE OPERATOR CLASS',
+    'ALTER OPERATOR CLASS',
+    'DROP OPERATOR CLASS',
+    'CREATE OPERATOR FAMILY',
+    'ALTER OPERATOR FAMILY',
+    'DROP OPERATOR FAMILY',
+    'CREATE TRANSFORM',
+    'DROP TRANSFORM',
+))
+
+
 def _get_object_command(tag, returns_rows):
     """
     Return the command tag of a statement if it created, altered or dropped a
     database object, otherwise None.
     """
-    if not isinstance(tag, str):
+    if not isinstance(tag, str) or tag in _IGNORED_OBJECT_COMMANDS:
         return None
 
     if tag.startswith(('CREATE ', 'ALTER ', 'DROP ', 'IMPORT FOREIGN ')):
@@ -439,6 +460,7 @@ class Connection(BaseConnection):
         self.__async_query_id = None
         self.__async_query_error = None
         self.__async_bytea_as_hex = False
+        self.__track_object_changes = False
         self.__object_commands = []
         self.__committed_object_commands = None
         self.__backend_pid = None
@@ -1615,7 +1637,8 @@ WHERE db.datname = current_database()""")
                 print("EXception==", str(e))
 
     def execute_async(self, query, params=None, formatted_exception_msg=True,
-                      server_cursor=False, bytea_as_hex=False):
+                      server_cursor=False, bytea_as_hex=False,
+                      track_object_changes=False):
         """
         This function executes the given query asynchronously and returns
         result.
@@ -1628,9 +1651,12 @@ WHERE db.datname = current_database()""")
             server_cursor: if True then use a server side cursor
             bytea_as_hex: if True, and the connection uses the binary
             placeholder, return bytea values as hex text instead
+            track_object_changes: if True, record the command tags of
+            statements that change database objects
         """
         self.__async_cursor = None
         self.__async_query_error = None
+        self.__track_object_changes = track_object_changes
         self.__object_commands = []
         self.__committed_object_commands = None
 
@@ -1675,6 +1701,9 @@ WHERE db.datname = current_database()""")
             self.__notices = []
             self.__notifies = []
             self.execution_aborted = False
+            if hasattr(cur, 'track_completed_statements'):
+                cur.track_completed_statements = track_object_changes
+                cur.completed_statements = ()
             cur.execute(query, params)
         except psycopg.Error as pe:
             errmsg = self._formatted_exception_msg(pe, formatted_exception_msg)
@@ -1689,10 +1718,11 @@ WHERE db.datname = current_database()""")
                 )
             )
             self.__async_query_error = errmsg
-            # Only the cursors of asynchronous connections keep these.
-            for tag, returns_rows in getattr(
-                    cur, 'completed_statements', ()):
-                self.__add_object_command(tag, returns_rows)
+            if track_object_changes:
+                # Only the cursors of asynchronous connections keep these.
+                for tag, returns_rows in getattr(
+                        cur, 'completed_statements', ()):
+                    self.__add_object_command(tag, returns_rows)
 
             if self.conn and self.conn.closed or self.is_disconnected(pe):
                 raise ConnectionLost(
@@ -2345,8 +2375,9 @@ Failed to reset the connection to the server due to following error:
                     except psycopg.Error:
                         result = None
 
-                self.__add_object_command(
-                    cur.statusmessage, cur.description is not None)
+                if self.__track_object_changes:
+                    self.__add_object_command(
+                        cur.statusmessage, cur.description is not None)
             more_result = cur.nextset()
 
         return status, result

@@ -62,7 +62,8 @@ from pgadmin.utils.menu import MenuItem
 from pgadmin.utils.csrf import pgCSRFProtect
 from pgadmin.utils.sqlautocomplete.autocomplete import SQLAutoComplete
 from pgadmin.tools.sqleditor.utils.query_tool_preferences import \
-    register_query_tool_preferences, get_display_bytea_as_hex
+    register_query_tool_preferences, get_display_bytea_as_hex, \
+    get_refresh_object_explorer
 from pgadmin.tools.sqleditor.utils.filter_dialog import FilterDialog
 from pgadmin.tools.sqleditor.utils.query_history import QueryHistory
 from pgadmin.tools.sqleditor.utils.macros import get_macros, \
@@ -1268,7 +1269,8 @@ def get_object_changes(conn, trans_obj):
     that the client can refresh the Object Explorer, or None. The committed
     ones are separate, as another transaction may be open by now.
     """
-    if not isinstance(trans_obj, QueryToolCommand):
+    if not isinstance(trans_obj, QueryToolCommand) or \
+            not get_refresh_object_explorer():
         return None
 
     commands = conn.object_commands()
@@ -1396,8 +1398,10 @@ def poll(trans_id):
                 get_explain_query_length(conn._Connection__async_cursor._query)
                 if conn._Connection__async_cursor and
                 conn._Connection__async_cursor._query else 0,
-                'object_changes': get_object_changes(conn, trans_obj)
             }
+            object_changes = get_object_changes(conn, trans_obj)
+            if object_changes is not None:
+                query_len_data['object_changes'] = object_changes
             # The poll request itself succeeded; it is the query that
             # failed. Return the error with HTTP 200 so that proxies which
             # replace the body of 5xx responses do not hide it from the
@@ -1554,27 +1558,28 @@ def poll(trans_id):
         'next_page': next_page
     }
 
-    return make_json_response(
-        data={
-            'status': status, 'result': result,
-            'rows_affected': rows_affected,
-            'rows_fetched_from': rows_fetched_from,
-            'rows_fetched_to': rows_fetched_to,
-            'additional_messages': additional_messages,
-            'notifies': notifies,
-            'object_changes': object_changes,
-            'colinfo': columns_info,
-            'primary_keys': primary_keys,
-            'types': types,
-            'client_primary_key': client_primary_key,
-            'has_oids': has_oids,
-            'oids': oids,
-            'transaction_status': transaction_status,
-            'data_obj': data_obj,
-            'pagination': pagination,
-            'server_cursor': trans_obj.server_cursor,
-        }
-    )
+    response_data = {
+        'status': status, 'result': result,
+        'rows_affected': rows_affected,
+        'rows_fetched_from': rows_fetched_from,
+        'rows_fetched_to': rows_fetched_to,
+        'additional_messages': additional_messages,
+        'notifies': notifies,
+        'colinfo': columns_info,
+        'primary_keys': primary_keys,
+        'types': types,
+        'client_primary_key': client_primary_key,
+        'has_oids': has_oids,
+        'oids': oids,
+        'transaction_status': transaction_status,
+        'data_obj': data_obj,
+        'pagination': pagination,
+        'server_cursor': trans_obj.server_cursor,
+    }
+    if object_changes is not None:
+        response_data['object_changes'] = object_changes
+
+    return make_json_response(data=response_data)
 
 
 @blueprint.route(
