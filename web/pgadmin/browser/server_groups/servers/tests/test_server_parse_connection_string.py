@@ -66,6 +66,14 @@ class ServerParseConnectionStringTestCase(BaseTestGenerator):
         ('Several hosts on the same port', dict(
             string='postgresql://a:5432,b/d',
             expected=dict(host='a,b', port=5432, dbname='d'))),
+        ('Several hosts with numerically equivalent ports', dict(
+            string='postgresql://a:05432,b:5432/d',
+            expected=dict(host='a,b', port=5432, dbname='d'))),
+        ('A port with leading zeros is accepted', dict(
+            string='host=a port=00005432',
+            expected=dict(host='a', port=5432))),
+        ('A zero port is refused', dict(
+            string='host=a port=00000', message=BAD_PORT)),
         ('Several hosts on different ports are refused', dict(
             string='postgresql://a:5432,b:5433/d', message=BAD_PORT)),
         ('A port that is not a number is refused', dict(

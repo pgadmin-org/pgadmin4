@@ -199,12 +199,16 @@ def get_connection_string_port(port):
     not one a server can be saved with. A string that lists several hosts has
     a comma separated port for each, blank for the default; they must all be
     the same, as a server has one port."""
-    ports = {p.strip() or '5432' for p in port.split(',')}
-    port = ports.pop()
-    if ports or not re.fullmatch('[0-9]{1,5}', port) or \
-            not 1 <= int(port) <= 65535:
-        return None
-    return int(port)
+    ports = set()
+    for p in port.split(','):
+        p = p.strip() or '5432'
+        if not re.fullmatch('[0-9]+', p):
+            return None
+        p = p.lstrip('0') or '0'
+        if len(p) > 5 or not 1 <= int(p) <= 65535:
+            return None
+        ports.add(int(p))
+    return ports.pop() if len(ports) == 1 else None
 
 
 def prepare_passexec_data(data, is_non_owner):
