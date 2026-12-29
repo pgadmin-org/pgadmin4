@@ -19,6 +19,12 @@ define(['translations'], function (translations) {
    */
   return function gettext(text) {
 
+    // The catalog stores its own header (Project-Id-Version etc.) under the
+    // empty string, so empty text must never be looked up.
+    if(!text) {
+      return text;
+    }
+
     let rawTranslation = translations[text] ? translations[text] : text;
 
     if(arguments.length == 1) {
