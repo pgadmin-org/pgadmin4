@@ -147,6 +147,49 @@ describe('ResultSetUtils object changes', () => {
     ]);
   });
 
+  it('ignores object changes from a stale poll after the connection is changed', async () => {
+    let resolveStale;
+    api.get.mockImplementationOnce(() => new Promise((resolve) => {
+      resolveStale = resolve;
+    }));
+    const stalePoll = rsu.pollForResult(jest.fn(), jest.fn(), jest.fn(), null, {});
+    // Let setTimeout in poll() invoke api.get before switching connections.
+    await new Promise((resolve) => setTimeout(resolve, 10));
+
+    rsu.setTransId(5678);
+    resolveStale({data: {success: 1, data: {
+      status: 'Success', result: 'DONE', colinfo: null, transaction_status: INTRANS,
+      object_changes: {sid: 1, did: 5, commands: ['CREATE TABLE'], committed: null},
+    }}});
+    await stalePoll;
+    expect(rsu.objectChanges).toBeNull();
+    expect(trigger).not.toHaveBeenCalled();
+
+    // A later idle poll on the new connection must not flush the stale change.
+    await poll(null, IDLE);
+    expect(trigger).not.toHaveBeenCalled();
+  });
+
+  it('ignores object changes from a stale failed poll after the connection is changed', async () => {
+    let resolveStale;
+    api.get.mockImplementationOnce(() => new Promise((resolve) => {
+      resolveStale = resolve;
+    }));
+    const stalePoll = rsu.pollForResult(jest.fn(), jest.fn(), jest.fn(), null, {});
+    await new Promise((resolve) => setTimeout(resolve, 10));
+
+    rsu.setTransId(5678);
+    resolveStale({headers: {'content-type': 'application/json'}, data: {
+      success: 0, errormsg: 'ERROR: division by zero', data: {
+        transaction_status: IDLE,
+        object_changes: {sid: 1, did: 5, commands: ['CREATE TABLE'], committed: null},
+      },
+    }});
+    await stalePoll;
+    expect(rsu.objectChanges).toBeNull();
+    expect(trigger).not.toHaveBeenCalled();
+  });
+
   it('updates the Object Explorer when a later statement fails', async () => {
     api.get.mockResolvedValue({headers: {'content-type': 'application/json'}, data: {success: 0, errormsg: 'ERROR: division by zero', data: {
       transaction_status: IDLE, object_changes: {sid: 1, did: 5, commands: ['CREATE TABLE']},
@@ -176,9 +219,16 @@ describe('ResultSetUtils object changes', () => {
     expect(trigger).not.toHaveBeenCalled();
   });
 
-  it('does nothing when the preference is off', async () => {
+  it('does nothing and keeps no pending changes when the preference is off', async () => {
     rsu.setQtPref({refresh_object_explorer: false});
+    await poll(['CREATE TABLE'], INTRANS);
+    expect(rsu.objectChanges).toBeNull();
     await poll(['CREATE TABLE'], IDLE);
+    expect(trigger).not.toHaveBeenCalled();
+
+    // Turning the preference on later must not flush anything from while it was off.
+    rsu.setQtPref({refresh_object_explorer: true});
+    await poll(null, IDLE);
     expect(trigger).not.toHaveBeenCalled();
   });
 });

@@ -319,7 +319,7 @@ export class ResultSetUtils {
     return false;
   }
 
-  poll() {
+  poll(transId=this.transId) {
     let delay = 1;
     let seconds = parseInt((Date.now() - this.startTime.getTime()) / 1000);
     // calculate & return fall back polling timeout
@@ -339,7 +339,7 @@ export class ResultSetUtils {
       setTimeout(() => {
         resolve(this.api.get(
           url_for('sqleditor.poll', {
-            'trans_id': this.transId,
+            'trans_id': transId,
           })
         ));
       }, delay);
@@ -371,15 +371,17 @@ export class ResultSetUtils {
     });
   }
 
-  async pollForResult(onResultsAvailable, onExplain, onPollError, explainObject, flags) {
+  async pollForResult(onResultsAvailable, onExplain, onPollError, explainObject, flags, transId=this.transId) {
     try {
-      let httpMessage = await this.poll();
+      let httpMessage = await this.poll(transId);
       let msg = '';
       if (ResultSetUtils.isQueryFailed(httpMessage)) {
         onPollError();
         this.handlePollError({response: httpMessage}, explainObject, flags);
         /* Statements before the one that failed may have been committed */
-        this.refreshObjectExplorer(httpMessage.data.data?.object_changes, httpMessage.data.data?.transaction_status);
+        if (transId == this.transId) {
+          this.refreshObjectExplorer(httpMessage.data.data?.object_changes, httpMessage.data.data?.transaction_status);
+        }
         return;
       }
       if(httpMessage.data.data.notifies) {
@@ -388,13 +390,13 @@ export class ResultSetUtils {
 
       if (ResultSetUtils.isQueryFinished(httpMessage)) {
         this.setEndTime(new Date());
-        msg = this.queryFinished(httpMessage, onResultsAvailable, onExplain);
+        msg = this.queryFinished(httpMessage, onResultsAvailable, onExplain, transId);
       } else if (ResultSetUtils.isQueryStillRunning(httpMessage)) {
         this.eventBus.fireEvent(QUERY_TOOL_EVENTS.SET_CONNECTION_STATUS, httpMessage.data.data.transaction_status);
         if(httpMessage.data.data.result) {
           this.eventBus.fireEvent(QUERY_TOOL_EVENTS.SET_MESSAGE, httpMessage.data.data.result, true);
         }
-        return Promise.resolve(this.pollForResult(onResultsAvailable, onExplain, onPollError, explainObject, flags));
+        return Promise.resolve(this.pollForResult(onResultsAvailable, onExplain, onPollError, explainObject, flags, transId));
       } else if (ResultSetUtils.isConnectionToServerLostWhilePolling(httpMessage)) {
         this.setEndTime(new Date());
         msg = httpMessage.data.data.result;
@@ -825,6 +827,10 @@ export class ResultSetUtils {
   /* Until the transaction which changed the objects ends, the changes can't
    * be seen by the connection the Object Explorer uses. */
   refreshObjectExplorer(changes, transactionStatus) {
+    if(!this.qtPref?.refresh_object_explorer) {
+      this.objectChanges = null;
+      return;
+    }
     const {sid, did} = changes ?? this.objectChanges ?? {};
     let pending = this.objectChanges?.commands ?? [];
     let commands = [];
@@ -840,7 +846,7 @@ export class ResultSetUtils {
       pending = [];
     }
     this.objectChanges = pending.length ? {sid, did, commands: pending} : null;
-    if(commands.length && this.qtPref?.refresh_object_explorer) {
+    if(commands.length) {
       try {
         pgWindow.pgAdmin?.Browser?.Events?.trigger('pgadmin:browser:tree:sync', sid, did, commands);
       } catch(e) {
@@ -850,7 +856,7 @@ export class ResultSetUtils {
     }
   }
 
-  queryFinished(httpMessage, onResultsAvailable, onExplain) {
+  queryFinished(httpMessage, onResultsAvailable, onExplain, transId=this.transId) {
     this.eventBus.fireEvent(QUERY_TOOL_EVENTS.EXECUTION_END, true);
     this.eventBus.fireEvent(QUERY_TOOL_EVENTS.SET_CONNECTION_STATUS, httpMessage.data.data.transaction_status);
     this.eventBus.fireEvent(QUERY_TOOL_EVENTS.TASK_END, gettext('Query complete'), this.endTime);
@@ -901,7 +907,9 @@ export class ResultSetUtils {
       /* Clear the query data if the query has no result to display.*/
       onResultsAvailable(null, [], []);
     }
-    this.refreshObjectExplorer(httpMessage.data.data.object_changes, httpMessage.data.data.transaction_status);
+    if (transId == this.transId) {
+      this.refreshObjectExplorer(httpMessage.data.data.object_changes, httpMessage.data.data.transaction_status);
+    }
     return retMsg;
   }
 }
@@ -1415,6 +1423,7 @@ export function ResultSet() {
           rowData, (_v, k)=>nonEditableKeys.has(k)
         );
       });
+      const transId = rsu.current.transId;
       let {data: respData} = await rsu.current.saveData({
         updated: dataChangeStore.updated,
         deleted: dataChangeStore.deleted,
@@ -1497,7 +1506,9 @@ export function ResultSet() {
       eventBus.fireEvent(QUERY_TOOL_EVENTS.SET_MESSAGE, '');
       setLoaderText(null);
       /* Saving may have committed the transaction of earlier queries */
-      rsu.current.refreshObjectExplorer(null, respData.data.transaction_status);
+      if (transId == rsu.current.transId) {
+        rsu.current.refreshObjectExplorer(null, respData.data.transaction_status);
+      }
       pgAdmin.Browser.notifier.success(gettext('Data saved successfully.'));
       if(respData.data.transaction_status > CONNECTION_STATUS.TRANSACTION_STATUS_IDLE) {
         pgAdmin.Browser.notifier.info(gettext('Auto-commit is off. You still need to commit changes to the database.'));
