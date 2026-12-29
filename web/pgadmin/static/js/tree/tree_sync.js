@@ -106,7 +106,15 @@ export class TreeSync {
     ));
     const errors = [];
 
-    for (const type of _.compact(collections)) {
+    const serverCollectionsToSync = _.compact(collections);
+    const hideEmpty = usePreferences.getState()
+      .getPreferences('browser', 'show_empty_coll_nodes')?.value === false;
+
+    if (serverCollectionsToSync.length > 0 && hideEmpty) {
+      await this.syncNode(server, false, errors);
+    }
+
+    for (const type of serverCollectionsToSync) {
       const collection = this.findChild(server, (d) => d._type === type);
       if (collection) {
         await this.syncNode(collection, false, errors);

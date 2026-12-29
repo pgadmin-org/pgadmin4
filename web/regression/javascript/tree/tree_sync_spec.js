@@ -35,7 +35,7 @@ const column = (id, label, type) => ({
 describe('TreeSync', () => {
   const Browser = pgAdmin.Browser;
   const saved = {};
-  let api, urls, tree, sync, tables, views, columns, databases, roles, resourceGroups, collections;
+  let api, urls, tree, sync, tables, views, columns, databases, roles, resourceGroups, serverChildren, collections;
 
   // Labels of the rows shown, indented by their depth below the server.
   const rows = () => {
@@ -107,12 +107,13 @@ describe('TreeSync', () => {
       urls.push(url);
       return [200, {data: _copy(getNodes())}];
     });
-    reply('/browser/server_group/children/1', () => [{...node('server', 1, 1, 'PG'), connected: true}]);
-    reply('/browser/server/children/1/1', () => [
+    serverChildren = [
       node('coll-database', 1, 1, 'Databases'),
       node('coll-role', 1, 1, 'Login/Group Roles'),
       node('coll-resource_group', 1, 1, 'Resource Groups'),
-    ]);
+    ];
+    reply('/browser/server_group/children/1', () => [{...node('server', 1, 1, 'PG'), connected: true}]);
+    reply('/browser/server/children/1/1', () => serverChildren);
     reply('/browser/database/nodes/1/1/', () => databases);
     reply('/browser/role/nodes/1/1/', () => roles);
     reply('/browser/resource_group/nodes/1/1/', () => resourceGroups);
@@ -464,6 +465,43 @@ describe('TreeSync', () => {
     expect(tree.children(find('Servers', 'PG', 'Resource Groups')).map((c) => c.fileName))
       .toEqual(['analytics', 'default_group']);
     expect(tree.isOpen(find(...TABLES))).toBe(true);
+  });
+
+  it('shows and hides server collections when empty ones are hidden', async () => {
+    const preferences = usePreferences.getState().data;
+    usePreferences.setState({data: [{module: 'browser', name: 'show_empty_coll_nodes', value: false}]});
+    try {
+      const [dbColl, roleColl, rgColl] = serverChildren;
+      const labels = () => tree.children(find('Servers', 'PG')).map((c) => tree.itemData(c)._label);
+
+      serverChildren = [dbColl, roleColl];
+      await open(...TABLES);
+      expect(labels()).toEqual(['Databases', 'Login/Group Roles']);
+
+      // Creating the first resource group adds the previously hidden collection
+      // while keeping unrelated expanded branches open.
+      serverChildren = [dbColl, roleColl, rgColl];
+      await run(['CREATE RESOURCE GROUP']);
+      expect(labels()).toEqual(['Databases', 'Login/Group Roles', 'Resource Groups']);
+      expect(tree.isOpen(find(...TABLES))).toBe(true);
+
+      // Dropping the last resource group removes the now-empty collection.
+      await open('Servers', 'PG', 'Resource Groups');
+      serverChildren = [dbColl, roleColl];
+      await run(['DROP RESOURCE GROUP']);
+      expect(labels()).toEqual(['Databases', 'Login/Group Roles']);
+      expect(tree.isOpen(find(...TABLES))).toBe(true);
+
+      // When the server is collapsed, hidden collections are unloaded without fetching.
+      await settle(() => tree.close(find('Servers', 'PG')));
+      serverChildren = [dbColl, roleColl, rgColl];
+      await run(['CREATE RESOURCE GROUP']);
+      expect(urls).toEqual([]);
+      await open('Servers', 'PG');
+      expect(labels()).toEqual(['Databases', 'Login/Group Roles', 'Resource Groups']);
+    } finally {
+      usePreferences.setState({data: preferences});
+    }
   });
 
   it('merges queued updates waiting for the same server and database', async () => {
