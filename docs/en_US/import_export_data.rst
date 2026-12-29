@@ -28,6 +28,8 @@ Use the fields in the *General* tab to specify import and export preferences:
 
   * *binary* for a .bin file.
   * *csv* for a .csv file.
+  * *json* for a .json file (export only, available from PG/EPAS version 19
+    and above).
   * *text* for a .txt file.
 
 * Use the drop-down listbox in the *Encoding* field to specify the type of
@@ -86,6 +88,9 @@ Use the fields in the *General* tab to specify import and export preferences:
    * Use the *Default String* field to specify a string that will represent a default value.
      Each time the string is found in the input file, the default value of the corresponding
      column will be used. This option is available from PG/EPAS version 16 and above.
+   * Move the *Force Array* switch to the *Yes* position to output all rows
+     as a single JSON array rather than one JSON object per line. This option
+     is available for *json* exports from PG/EPAS version 19 and above.
 
 Click the *Columns* tab to continue.
 

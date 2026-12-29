@@ -24,6 +24,7 @@ Use the fields in the *General* tab to specify export preferences:
 
   * *binary* for a .bin file.
   * *csv* for a .csv file.
+  * *json* for a .json file (available from PG/EPAS version 19 and above).
   * *text* for a .txt file.
 
 * Use the drop-down listbox in the *Encoding* field to specify the type of
@@ -49,6 +50,9 @@ Use the fields in the *General* tab to specify export preferences:
      the *QUOTE* value in the *Escape* field.
    * Use the *NULL String* field to specify a string that will represent a null
      value within the source or target file.
+   * Move the *Force Array* switch to the *Yes* position to output all rows
+     as a single JSON array rather than one JSON object per line. This option
+     is available for *json* exports from PG/EPAS version 19 and above.
 
 Click the *Query* tab to continue.
 
