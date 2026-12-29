@@ -2161,8 +2161,8 @@ class ServerNode(PGChildNodeView):
         if not connection_string:
             return bad_request(gettext('Connection string not specified.'))
 
-        # libpq takes a URI of another kind for keyword=value pairs, and its
-        # error message for that repeats the string, password included.
+        # Give a clearer error for a URI with another scheme, which libpq
+        # would otherwise try to read as keyword=value pairs.
         if re.match(r'(?!postgres(ql)?://)[^\s=]+://', connection_string):
             return bad_request(gettext(
                 'The connection string must start with postgresql:// or '
@@ -2174,10 +2174,11 @@ class ServerNode(PGChildNodeView):
 
         try:
             params = conninfo_to_dict(connection_string)
-        except (ProgrammingError, ValueError) as e:
+        except (ProgrammingError, ValueError):
+            # Do not include libpq's error text, which can quote parts of the
+            # input including the password.
             return bad_request(gettext(
-                'The connection string could not be read: {}'
-            ).format(str(e).strip()))
+                'The connection string could not be read.'))
 
         # An empty value leaves the parameter at its default.
         params = {k: v for k, v in params.items() if v != ''}

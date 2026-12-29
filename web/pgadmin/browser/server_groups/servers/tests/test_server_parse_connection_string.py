@@ -73,7 +73,17 @@ class ServerParseConnectionStringTestCase(BaseTestGenerator):
         ('A port out of range is refused', dict(
             string='postgresql://h:65536/d', message=BAD_PORT)),
         ('An unknown parameter is refused', dict(
-            string='postgresql://h/d?nosuch=1', message='nosuch')),
+            string='postgresql://h/d?nosuch=1', message=NOT_READ,
+            not_in='nosuch')),
+        ('Invalid URI percent escape does not repeat password', dict(
+            string='postgresql://u:p%zz@h/d', message=NOT_READ,
+            not_in='p%zz')),
+        ('Unquoted space in password does not repeat password', dict(
+            string='host=h password=my SECRET', message=NOT_READ,
+            not_in='SECRET')),
+        ('String with no scheme does not repeat password', dict(
+            string='user:SECRET@host/db', message=NOT_READ,
+            not_in='SECRET')),
         ('A MySQL URL is refused without repeating its password', dict(
             string='mysql://scott:tiger@h/d', message=NOT_POSTGRES)),
         ('A JDBC URL is refused', dict(
@@ -96,6 +106,7 @@ class ServerParseConnectionStringTestCase(BaseTestGenerator):
 
     expected = None
     message = None
+    not_in = None
 
     def _server_count(self):
         with self.app.app_context():
@@ -118,5 +129,7 @@ class ServerParseConnectionStringTestCase(BaseTestGenerator):
             self.assertEqual(response.status_code, 400, response.data)
             self.assertIn(self.message, result['errormsg'])
             self.assertNotIn('tiger', result['errormsg'])
+            if self.not_in:
+                self.assertNotIn(self.not_in, result['errormsg'])
 
         self.assertEqual(self._server_count(), before)
