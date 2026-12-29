@@ -46,7 +46,7 @@ export default class UserMappingSchema extends BaseUISchema {
         cell:'boolean', type: 'switch', mode: ['properties'],
       }, {
         id: 'umoptions', label: gettext('Options'), type: 'collection',
-        schema: new OptionsSchema('umoption', 'umvalue'),
+        schema: new OptionsSchema('umoption', 'umvalue', true),
         group: gettext('Options'),
         mode: ['edit', 'create'],
         canAdd: true, canDelete: true, uniqueCol : ['umoption'],
