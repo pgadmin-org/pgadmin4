@@ -244,6 +244,49 @@ describe('Connection lost while loading tree nodes', () => {
       expect(tree.isOpen(server())).toBe(true);
     });
 
+    it('stops the heartbeat if a refresh marks the server disconnected before Yes', async () => {
+      await settle(() => tree.update(server(), {...tree.itemData(server()), connected: false}));
+      await answer('Yes');
+
+      expect(api.history.delete).toHaveLength(0);
+      expect(disconnectEvents()).toHaveLength(1);
+      expect(connect).toHaveBeenCalledTimes(1);
+      expect(tree.itemData(server()).connected).toBe(true);
+    });
+
+    it('stops the heartbeat if a refresh marks the server disconnected during disconnect', async () => {
+      let finishDisconnect;
+      api.onDelete(CONNECT_URL).reply(() => new Promise((resolve) => {
+        finishDisconnect = resolve;
+      }));
+
+      await answer('Yes');
+      // A refresh does not send the disconnect event.
+      await settle(() => tree.update(server(), {...tree.itemData(server()), connected: false}));
+      await settle(() => finishDisconnect([200, {success: 1}]));
+
+      expect(disconnectEvents()).toHaveLength(1);
+      expect(connect).toHaveBeenCalledTimes(1);
+      expect(tree.itemData(server()).connected).toBe(true);
+    });
+
+    it('stops the heartbeat if the server node is replaced during disconnect', async () => {
+      let finishDisconnect;
+      api.onDelete(CONNECT_URL).reply(() => new Promise((resolve) => {
+        finishDisconnect = resolve;
+      }));
+
+      const oldServer = server();
+      await answer('Yes');
+      await settle(() => tree.refresh(find('Servers')));
+      expect(server()).not.toBe(oldServer);
+      await settle(() => finishDisconnect([200, {success: 1}]));
+
+      expect(disconnectEvents()).toHaveLength(1);
+      expect(disconnectEvents()[0][1].item).toBe(oldServer);
+      expect(connect).not.toHaveBeenCalled();
+    });
+
     it.each([
       ['an HTTP error', (url) => url.reply(
         401, {success: 0, errormsg: 'Server could not be disconnected.'},

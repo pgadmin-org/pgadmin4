@@ -172,9 +172,13 @@ export class ManageTreeNodes {
               error.response ? parseApiError(error) : error.message);
             return [];
           }
+          // A refresh can set connected to false without the event, so it
+          // does not tell whether the heartbeat has been stopped.
+          let disconnected = false;
           const setDisconnected = () => {
             const data = getServerData();
             if (!data) return;
+            disconnected = true;
             data.connected = false;
             pgAdmin.Browser.tree.addIcon(serverItem, {
               icon: data.shared && pgAdmin.server_mode == 'True'
@@ -227,9 +231,11 @@ export class ManageTreeNodes {
                     );
                     return;
                   }
+                  // The connection is closed even if the node was replaced.
+                  setDisconnected();
                   if (this.findNode(serverNode.path) !== serverNode) return;
                 }
-                if (getServerData()?.connected) setDisconnected();
+                if (!disconnected) setDisconnected();
                 await closeServer();
                 // Re-open (connect) the server node in the tree which
                 // will trigger the standard connect-to-server flow
