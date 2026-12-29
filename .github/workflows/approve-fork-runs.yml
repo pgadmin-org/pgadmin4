@@ -1,0 +1,58 @@
+---
+# Approve the waiting workflow runs of pull requests from forks, unless they
+# change .github/ or the dependency or build files, which wait for a person.
+# See .github/scripts/approve_fork_runs.py for the rules.
+#
+# This relies on 'Approval for running fork pull request workflows from
+# contributors' staying on 'Require approval for all external contributors'.
+# With anything less, GitHub starts some runs itself, and a pull request that
+# adds a workflow could use the self-hosted runners unseen.
+#
+# It runs on a schedule, rather than on pull_request_target, so that nothing a
+# contributor does starts a job that has a write token.
+
+name: Approve fork pull request runs
+
+on:
+  schedule:
+    - cron: '7,22,37,52 * * * *'
+
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: 'Only show what would be approved'
+        type: boolean
+        default: true
+
+concurrency:
+  group: 'approve-fork-runs'
+
+permissions:
+  actions: write
+  contents: read
+  pull-requests: read
+
+jobs:
+  approve:
+    if: github.repository == 'pgadmin-org/pgadmin4'
+    runs-on: ubuntu-22.04
+    timeout-minutes: 10
+
+    steps:
+      # Always master, never a pull request's code. The name is written out
+      # because a scheduled run may have no github.event.repository to ask.
+      - uses: actions/checkout@v7
+        with:
+          ref: master
+          sparse-checkout: .github/scripts
+          persist-credentials: false
+
+      - name: Test the rules
+        run: python3 .github/scripts/test_approve_fork_runs.py
+
+      - name: Approve the runs that need nobody to look
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BASE_BRANCH: master
+          DRY_RUN: ${{ github.event_name == 'workflow_dispatch' && inputs.dry_run }}
+        run: python3 .github/scripts/approve_fork_runs.py

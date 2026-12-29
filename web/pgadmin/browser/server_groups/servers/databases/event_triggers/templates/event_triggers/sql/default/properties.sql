@@ -9,7 +9,7 @@ CASE
 END AS  eventfunname,
 pg_catalog.array_to_string(array(select pg_catalog.quote_literal(x) from pg_catalog.unnest(evttags) as t(x)), ', ') AS when,
  pg_catalog.obj_description(e.oid, 'pg_event_trigger') AS comment,
- (SELECT pg_catalog.array_agg(provider || '=' || label) FROM pg_catalog.pg_seclabel sl1 WHERE sl1.objoid=e.oid) AS seclabels,
+ (SELECT pg_catalog.array_agg(provider || '=' || label) FROM pg_catalog.pg_seclabel sl1 WHERE sl1.objoid=e.oid AND sl1.classoid='pg_catalog.pg_event_trigger'::regclass) AS seclabels,
  p.prosrc AS source, p.pronamespace AS schemaoid, l.lanname AS language
  FROM pg_catalog.pg_event_trigger e
  LEFT OUTER JOIN pg_catalog.pg_proc p ON p.oid=e.evtfoid

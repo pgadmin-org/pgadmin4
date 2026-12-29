@@ -79,9 +79,8 @@ the *Collation* dialog:
     :alt: Collation dialog sql tab
     :align: center
 
-The example shown demonstrates creating a collation named *french* that uses the
-rules specified for the locale, *fr-BI-x-icu*.  The collation is owned by
-*postgres*.
+The example shown demonstrates creating a collation named *public.french* from
+*pg_catalog."C"*.  The collation is owned by *postgres*.
 
 * Click the *Info* button (i) to access online help. For more information about
   setting a locale, see Chapter 22.1 Locale Support of the PostgreSQL core

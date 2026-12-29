@@ -52,8 +52,9 @@ the *FTS Template* dialog:
     :alt: FTS template dialog sql tab
     :align: center
 
-The example shown demonstrates creating a fts template named *eng.template* that
-uses the ispell dictionary.
+The example shown demonstrates creating a text search template named
+*eng.template* with *dsimple_init* as the initialization function and
+*dsimple_lexize* as the lexize function.
 
 * Click the *Info* button (i) to access online help.
 * Click the *Save* button to save work.

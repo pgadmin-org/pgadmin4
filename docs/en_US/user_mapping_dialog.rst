@@ -36,6 +36,11 @@ option/value pair.
 * Specify the option name in the *Option* field.
 * Provide a corresponding value in the *Value* field.
 
+The value of an option whose name ends in *password*, *passwd*, *passphrase*,
+*secret*, *token*, *private_key*, *api_key* or similar is hidden in the *Value*
+field. This is based on the option name only, so a secret stored under another
+name is shown as typed, and the *SQL* tab always shows every value.
+
 Click *Add* to specify each additional option/value pair; to discard an option,
 click the trash icon to the left of the row and confirm deletion in the *Delete
 Row* popup.
@@ -56,8 +61,8 @@ the *User Mapping* dialog:
     :alt: User Mapping dialog sql tab
     :align: center
 
-The example shown demonstrates a user mapping for the *hdfs_server*. The user is
-*CURRENT_USER* with a password *secret*.
+The example shown demonstrates a user mapping for the *hdfs_server* for the
+named role *enterprisedb* with a password *secret*.
 
 * Click the *Info* button (i) to access online help.
 * Click the *Save* button to save work.

@@ -251,6 +251,15 @@ class TriggerView(PGChildNodeView, SchemaDiffObjectCompare):
     # Schema Diff: Keys to ignore while comparing
     keys_to_ignore = ['oid', 'xmin', 'nspname', 'tgrelid', 'tgfoid', 'oid-2']
 
+    # Schema Diff: Keys that make up the definition of a trigger. If any of
+    # them differs then the trigger has to be dropped and created again.
+    definition_keys = ['fires', 'is_row_trigger', 'evnt_insert',
+                       'evnt_delete', 'evnt_update', 'evnt_truncate',
+                       'columns', 'whenclause', 'tfunction', 'tgargs',
+                       'prosrc', 'is_constraint_trigger', 'tgdeferrable',
+                       'tginitdeferred', 'tgoldtable', 'tgnewtable',
+                       'constraint_table', 'constraint_schema']
+
     def check_precondition(f):
         """
         This function will behave as a decorator which will checks
@@ -871,8 +880,7 @@ class TriggerView(PGChildNodeView, SchemaDiffObjectCompare):
             SQL, _ = trigger_utils.get_sql(
                 self.conn, data=data, tid=tid, trid=oid,
                 datlastsysoid=self._DATABASE_LAST_SYSTEM_OID,
-                show_system_objects=self.blueprint.show_system_objects,
-                is_schema_diff=True)
+                show_system_objects=self.blueprint.show_system_objects)
 
             if not isinstance(SQL, str):
                 return SQL
@@ -1055,6 +1063,16 @@ class TriggerView(PGChildNodeView, SchemaDiffObjectCompare):
                 status, data = self._fetch_properties(tid, row['oid'],
                                                       without_schema)
                 if status:
+                    # Attribute numbers and OIDs differ between databases
+                    # even when they stand for the same columns and table.
+                    # Those are compared by name, through 'columns' and
+                    # 'constraint_table', and the order of the columns in
+                    # the table does not matter.
+                    for key in ('tgattr', 'tgconstrrelid',
+                                'is_function_in_table_schema'):
+                        data.pop(key, None)
+                    if 'columns' in data:
+                        data['columns'].sort()
                     res[row['name']] = data
 
         return res
@@ -1092,7 +1110,16 @@ class TriggerView(PGChildNodeView, SchemaDiffObjectCompare):
                                           tid=tgt_params['tid'],
                                           oid=target['oid'],
                                           drop_sql=True)
+        elif comp_status == 'different' and any(
+                source.get(key) != target.get(key)
+                for key in self.definition_keys):
+            # Drop the target's trigger and create the source's one as a
+            # whole, so that nothing of its definition can get lost.
+            diff = '\n\n'.join(
+                self.ddl_compare(**{**kwargs, 'comp_status': status})
+                for status in ('target_only', 'source_only'))
         elif comp_status == 'different':
+            # Only the comment or the enabled state can differ here.
             diff_dict = directory_diff(
                 source, target,
                 ignore_keys=self.keys_to_ignore, difference={}

@@ -19,10 +19,11 @@ from pgadmin.tools.schema_diff.node_registry import SchemaDiffRegistry
 
 
 class SchemaDiffTableCompare(SchemaDiffObjectCompare):
+    # Tablespace OIDs are local to a cluster. Compare their names instead.
     table_keys_to_ignore = ['oid', 'schema', 'edit_types', 'attnum',
                             'col_type', 'references', 'reltuples', 'oid-2',
                             'rows_cnt', 'hastoasttable', 'relhassubclass',
-                            'relacl_str', 'setting']
+                            'relacl_str', 'setting', 'spcoid']
 
     # 'seqrelid' (the sequence a column owns) and 'defseqrelid' (the
     # sequence referenced by the column's nextval() DEFAULT) are compared

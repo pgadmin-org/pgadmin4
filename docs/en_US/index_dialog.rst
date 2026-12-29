@@ -136,8 +136,8 @@ the *Index* dialog:
     :alt: Index dialog sql tab
     :align: center
 
-The example shown demonstrates creating an index named *index_sal* that indexes
-the values in the *job* column of the *jobhist* table.
+The example shown demonstrates creating an index named *index_company* that
+indexes the values in the *id* column of the *public.test_parent* table.
 
 * Click the *Info* button (i) to access online help.
 * Click the *Save* button to save work.

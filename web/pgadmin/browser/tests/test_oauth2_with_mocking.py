@@ -285,6 +285,12 @@ class Oauth2LoginMockTestCase(BaseTestGenerator):
             profile={},
             id_token_claims=None,
         )),
+        ('OAuth2 Button Keeps The Login Page Language', dict(
+            oauth2_provider='github',
+            kind='oauth2_button_keeps_language',
+            profile={},
+            id_token_claims=None,
+        )),
         ('OAuth2 Button While Logged In Keeps Auth Source', dict(
             oauth2_provider='github',
             kind='oauth2_button_while_logged_in',
@@ -623,6 +629,8 @@ class Oauth2LoginMockTestCase(BaseTestGenerator):
         elif self.kind == 'callback_login_failure_clears_logout_url':
             self._test_oauth2_callback_failure_clears_logout_url(
                 self.oauth2_provider)
+        elif self.kind == 'oauth2_button_keeps_language':
+            self._test_oauth2_button_keeps_language(self.oauth2_provider)
         elif self.kind == 'oauth2_button_while_logged_in':
             self._test_oauth2_button_while_logged_in(self.oauth2_provider)
         elif self.kind == 'concurrent_callbacks':
@@ -1135,6 +1143,34 @@ class Oauth2LoginMockTestCase(BaseTestGenerator):
             self.assertIn('OAUTH2_WORKLOAD_IDENTITY_TOKEN_FILE',
                           str(cm.exception))
             mock_register.assert_not_called()
+
+    def _test_oauth2_button_keeps_language(self, provider):
+        """The language picked on the login page survives the redirect to
+        the provider, so the callback can save it (issue #5692)."""
+        from pgadmin.authenticate.oauth2 import OAuth2Authentication
+
+        def _fake_authenticate(self, _form):
+            self.oauth2_current_client = provider
+            return False, redirect('https://example.com/')
+
+        with patch.object(
+            OAuth2Authentication, 'authenticate', new=_fake_authenticate
+        ):
+            res = self.tester.login(
+                email=None, password=None,
+                _follow_redirects=False,
+                headers=None,
+                extra_form_data=dict(oauth2_button=provider,
+                                     language='ja')
+            )
+
+        self.assertEqual(res.status_code, 302)
+        self.assertEqual(res.headers['Location'], 'https://example.com/')
+        with self.tester.session_transaction() as sess:
+            language = sess.pop('oauth2_login_language', None)
+            # Later tests share this client and expect English.
+            sess.pop('PGADMIN_LANGUAGE', None)
+        self.assertEqual(language, 'ja')
 
     def _test_session_state_after_redirect(self, provider):
         """After OAuth2 button login redirects, session must hold the

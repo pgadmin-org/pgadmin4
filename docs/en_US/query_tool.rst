@@ -253,7 +253,8 @@ iteratively. For example, you can ask for a query and then follow up with
 your database structure. It supports SELECT, INSERT, UPDATE, DELETE, and DDL
 statements. All generated queries should be reviewed before execution. See
 :ref:`ai_data_handling` for details of the information that is transmitted to
-your configured LLM provider.
+your configured LLM provider, and :ref:`ai_security_model` for the privileges
+the AI Assistant's own queries run with.
 
 The Data Output Panel
 *********************

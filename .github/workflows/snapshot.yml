@@ -100,6 +100,20 @@ jobs:
           echo "Snapshot location: ${NAME}"
           echo "name=${NAME}" >> "${GITHUB_OUTPUT}"
           echo "named=${NAMED}" >> "${GITHUB_OUTPUT}"
+          mkdir -p marker
+          echo "${NAME}" > marker/location
+
+      # Not for its contents, but so that any run which built something has
+      # at least two artefacts. download-artifact extracts a lone artefact
+      # straight into its path rather than into a directory named for it, and
+      # assemble finds every build's output by that directory name, so a run
+      # in which only one build succeeded would otherwise publish nothing.
+      - name: Archive the location
+        uses: actions/upload-artifact@v7
+        with:
+          name: snapshot-location
+          if-no-files-found: error
+          path: marker/location
 
   deb:
     needs: location
@@ -183,22 +197,28 @@ jobs:
     # is not gated by it.
     environment: publishing
 
-    # Everything must have built except Windows. That is the one runner which
-    # can legitimately be offline, and a snapshot without the installer is
-    # still worth having; a snapshot missing its documentation, source tarball,
-    # wheel or repository RPMs is not, and the repository RPMs are worse than
-    # missing, since install-repo-readme.py then fails after the packages have
-    # been uploaded and signed, leaving half a snapshot on the download server.
+    # Whatever built is published, so that one failed build, or one runner
+    # that is offline or never arrives, does not cost the whole night. The run
+    # stays red from the job that failed, and re-running the failed jobs
+    # builds what is missing and runs this job again, which adds it to the
+    # same directory: every artefact of a run is visible to each attempt, and
+    # the publishing verbs on the server are all safe to repeat.
+    #
+    # The decision is taken from the artefacts rather than from the jobs'
+    # results, because a matrix reports failure when one leg fails, whilst
+    # the other legs' packages are fine. Every build uploads its artefact as
+    # its last step, so an artefact that exists is one that passed.
+    #
+    # Not after a cancellation, which is a person saying stop.
     if: >-
-      always()
+      !cancelled()
       && needs.location.result == 'success'
-      && needs.deb.result == 'success'
-      && needs.rpm.result == 'success'
-      && needs.tarball.result == 'success'
-      && needs.wheel.result == 'success'
-      && needs.docs.result == 'success'
-      && needs.repo-rpm.result == 'success'
-      && needs.macos.result == 'success'
+
+    outputs:
+      # What was published, for the jobs that check it on the mirrors and
+      # install from it, so that neither waits for or tests a build that is
+      # not there. Empty when nothing built at all.
+      expect: ${{ steps.stage.outputs.expect }}
 
     steps:
       - uses: actions/checkout@v7
@@ -215,6 +235,7 @@ jobs:
       # table, since dpkg already encodes it there; the codename does not, so
       # that mapping is explicit.
       - name: Assemble the staging tree
+        id: stage
         env:
           LOCATION: ${{ needs.location.outputs.name }}
         run: |
@@ -330,7 +351,67 @@ jobs:
           copy_into "${STAGE}" artefacts/pgadmin4-macos-snapshot-*/*
           copy_into "${STAGE}" artefacts/pgadmin4-windows-snapshot/*
 
+          # A yum tree is only publishable with both its packages and the
+          # repository RPMs. Without the repository RPMs install-repo-readme.py
+          # fails on the server after the packages have been uploaded and
+          # signed, and without any packages the repository RPMs point at
+          # nothing. Either way the tree waits for the re-run that completes
+          # it.
+          YUM_TREES=$(find "${STAGE}/yum" -mindepth 2 -maxdepth 2 -type d | wc -l)
+          for FAMILY in redhat fedora; do
+              ls "${STAGE}/yum/pgadmin4-${FAMILY}-repo-"*.noarch.rpm >/dev/null 2>&1 \
+                  || YUM_TREES=0
+          done
+          if [ "${YUM_TREES}" = "0" ]; then
+              echo "::warning::Leaving yum/ out: it needs both the RPMs and the repository RPMs."
+              rm -rf "${STAGE}/yum"
+          fi
+
           find "${STAGE}" -type f | sort
+
+          # What this snapshot holds, in the form acceptance-test.yml takes.
+          # Python rather than jq, which the publishing runner is not known to
+          # have.
+          EXPECT=$(python3 - "${STAGE}" <<'PYEOF'
+          import json, os, re, sys
+          stage = sys.argv[1]
+          top = os.listdir(stage)
+
+          def dirs(path):
+              path = os.path.join(stage, path)
+              return sorted(os.listdir(path)) if os.path.isdir(path) else []
+
+          def has(pattern):
+              return any(re.fullmatch(pattern, f) for f in top)
+
+          yum = []
+          for family in dirs("yum"):
+              for tree in dirs(os.path.join("yum", family)):
+                  if os.path.isdir(os.path.join(stage, "yum", family, tree)):
+                      yum.append(re.sub(r"-x86_64$", "", tree))
+
+          expect = {
+              "apt": dirs("apt"),
+              "yum": sorted(yum),
+              "macos": [a for a in ("arm64", "x64")
+                        if has(r"pgadmin4-[0-9.]+-%s\.dmg" % a)],
+              "windows": has(r"pgadmin4-[0-9.]+-x64\.exe"),
+              "artefacts": [k for k, p in (
+                  ("tarball", r"pgadmin4-[0-9.]+\.tar\.gz"),
+                  ("wheel", r"pgadmin4-[0-9.]+-py3-none-any\.whl"),
+                  ("docs", r"pgadmin4-[0-9.]+-docs\.tar\.gz"),
+                  ("pdf", r"pgadmin4-[0-9.]+\.pdf"),
+                  ("epub", r"pgadmin4-[0-9.]+\.epub")) if has(p)],
+          }
+          print(json.dumps(expect, separators=(",", ":")) if top else "")
+          PYEOF
+          )
+          if [ -z "${EXPECT}" ]; then
+              echo "::error::Nothing built, so there is nothing to publish."
+              exit 1
+          fi
+          echo "Publishing: ${EXPECT}"
+          echo "expect=${EXPECT}" >> "${GITHUB_OUTPUT}"
 
       - name: Check the keys are present
         # A scheduled run always publishes, that being the entire point of the
@@ -449,8 +530,27 @@ jobs:
           # Signing before indexing: the metadata has to describe the signed
           # packages rather than the unsigned ones just uploaded.
           publish snapshot-sign "${DEST}"
-          publish snapshot-index-apt "${DEST}"
-          publish snapshot-index-yum "${DEST}"
+          # apt only when this attempt staged a tree, since the server refuses
+          # to index one that does not exist and the .debs are not re-signed.
+          if [ -d "stage/${BUILT}/apt" ]; then
+              publish snapshot-index-apt "${DEST}"
+          fi
+          # yum whenever the server has a tree, even one an earlier run put
+          # there: snapshot-sign has just re-signed every RPM in it, which
+          # changes their checksums, so the old metadata no longer matches
+          # them. Any yum tree on the server was published with its
+          # repository RPMs, so it can be indexed. The server answers 69,
+          # meaning the snapshot has no yum tree, when there is none; the
+          # verbs above have already ruled out its other causes.
+          if [ -d "stage/${BUILT}/yum" ]; then
+              publish snapshot-index-yum "${DEST}"
+          else
+              STATUS=0
+              publish snapshot-index-yum "${DEST}" || STATUS=$?
+              if [ "${STATUS}" != "0" ] && [ "${STATUS}" != "69" ]; then
+                  exit "${STATUS}"
+              fi
+          fi
 
           # Retention, which the buildfarm did with ls | tail | xargs rm. The
           # verb takes no argument: it cannot be asked to remove a particular
@@ -475,9 +575,9 @@ jobs:
   # Varnish, and a plain request for a file that has not arrived yet could
   # leave a cached 404 for exactly the URL the acceptance test asks for next.
   mirrored:
-    needs: [location, windows, assemble]
+    needs: [location, assemble]
     if: >-
-      always()
+      !cancelled()
       && needs.assemble.result == 'success'
       && (github.event_name == 'schedule' || inputs.publish)
     runs-on: ubuntu-24.04
@@ -486,11 +586,9 @@ jobs:
       - name: Wait for the snapshot to reach the mirrors
         env:
           BASE_URL: https://ftp.postgresql.org/pub/pgadmin/pgadmin4/snapshots/${{ needs.location.outputs.name }}
-          # The Windows runner is allowed to be offline, in which case the
-          # snapshot has no installer and waiting for one would only time out.
-          # The acceptance test still fails for it, which is right: the run
-          # is already red from the Windows job.
-          WINDOWS: ${{ needs.windows.result }}
+          # What assemble published, which may not be everything: waiting
+          # for a build that failed would only time out.
+          EXPECT: ${{ needs.assemble.outputs.expect }}
         run: |
           set -euo pipefail
 
@@ -504,26 +602,18 @@ jobs:
           complete() {
               local listing name
               listing=$(fetch '') || return 1
-              local wanted=(
-                  'pgadmin4-[0-9.]+\.tar\.gz\.asc'
-                  'pgadmin4-[0-9.]+-py3-none-any\.whl\.asc'
-                  'pgadmin4-[0-9.]+-docs\.tar\.gz\.asc'
-                  'pgadmin4-[0-9.]+\.pdf\.asc'
-                  'pgadmin4-[0-9.]+\.epub\.asc'
-                  'pgadmin4-[0-9.]+-arm64\.dmg'
-                  'pgadmin4-[0-9.]+-x64\.dmg'
-              )
-              [ "${WINDOWS}" = "success" ] && wanted+=('pgadmin4-[0-9.]+-x64\.exe')
-              for name in "${wanted[@]}"; do
+              for name in "${WANTED[@]}"; do
                   grep -Eq "\"${name}\"" <<< "${listing}" || {
                       echo "  not yet: ${name}"; return 1; }
               done
 
-              for name in bookworm trixie jammy noble resolute stonking; do
+              for name in "${APT[@]}"; do
                   fetch "apt/${name}/dists/pgadmin4/InRelease" >/dev/null || {
                       echo "  not yet: apt/${name}"; return 1; }
               done
-              for name in redhat/rhel-9 redhat/rhel-10 fedora/fedora-44 fedora/fedora-45; do
+              [ "${#YUM[@]}" -gt 0 ] || return 0
+              for name in "${YUM[@]}"; do
+                  case "${name}" in rhel-*) name="redhat/${name}" ;; *) name="fedora/${name}" ;; esac
                   fetch "yum/${name}-x86_64/repodata/repomd.xml.asc" >/dev/null || {
                       echo "  not yet: yum/${name}"; return 1; }
               done
@@ -536,6 +626,28 @@ jobs:
                       echo "  not yet: yum/pgadmin4-${name}-repo"; return 1; }
               done
           }
+
+          # The files and trees to wait for, from what assemble published.
+          # The signatures stand for the files they sign, being written after
+          # them on the server.
+          mapfile -t APT < <(jq -r '.apt[]' <<< "${EXPECT}")
+          mapfile -t YUM < <(jq -r '.yum[]' <<< "${EXPECT}")
+          WANTED=()
+          for KIND in $(jq -r '.artefacts[]' <<< "${EXPECT}"); do
+              case "${KIND}" in
+                  tarball) WANTED+=('pgadmin4-[0-9.]+\.tar\.gz\.asc') ;;
+                  wheel)   WANTED+=('pgadmin4-[0-9.]+-py3-none-any\.whl\.asc') ;;
+                  docs)    WANTED+=('pgadmin4-[0-9.]+-docs\.tar\.gz\.asc') ;;
+                  pdf)     WANTED+=('pgadmin4-[0-9.]+\.pdf\.asc') ;;
+                  epub)    WANTED+=('pgadmin4-[0-9.]+\.epub\.asc') ;;
+              esac
+          done
+          for ARCH in $(jq -r '.macos[]' <<< "${EXPECT}"); do
+              WANTED+=("pgadmin4-[0-9.]+-${ARCH}\\.dmg")
+          done
+          if [ "$(jq -r '.windows' <<< "${EXPECT}")" = "true" ]; then
+              WANTED+=('pgadmin4-[0-9.]+-x64\.exe')
+          fi
 
           # Up to two and a half hours: two sync intervals and some slack. The
           # limit is on elapsed time rather than on attempts, since a check can
@@ -566,7 +678,13 @@ jobs:
   # so that a defect only visible in what a user downloads shows up the next
   # morning rather than when a release is being cut.
   acceptance:
-    needs: [location, mirrored]
+    needs: [location, assemble, mirrored]
+    # Spelled out, because a build that failed upstream of assemble would
+    # otherwise skip this along with everything else downstream of it.
+    if: >-
+      !cancelled()
+      && needs.mirrored.result == 'success'
     uses: ./.github/workflows/acceptance-test.yml
     with:
       base-url: https://ftp.postgresql.org/pub/pgadmin/pgadmin4/snapshots/${{ needs.location.outputs.name }}
+      expect: ${{ needs.assemble.outputs.expect }}

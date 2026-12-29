@@ -453,3 +453,48 @@ describe('keyboardNavigation iframe shortcut listener', () => {
     expect(triggerSpy).not.toHaveBeenCalled();
   });
 });
+
+/* Only the main window acts on a shortcut posted to it. A tool iframe that
+ * passed one on would send it straight back out, and hotkeys-js 4.1 gives a
+ * triggered handler a full keyboard event, so the copy is a valid shortcut:
+ * with two or more tools open they echoed each shortcut back and forth and
+ * the main window cycled its tabs endlessly (issue #11149). */
+describe('keyboardNavigation iframe shortcut listener in a tool iframe', () => {
+  const nav = pgAdmin.Browser.keyboardNavigation;
+  const shortcut = 'alt+ctrl+pagedown';
+  let parentPostMessage, parentSpy;
+
+  beforeAll(() => {
+    nav.init();
+  });
+
+  beforeEach(() => {
+    parentPostMessage = jest.fn();
+    parentSpy = jest.spyOn(window, 'parent', 'get')
+      .mockReturnValue({postMessage: parentPostMessage});
+    nav.shortcutsString = shortcut;
+    nav.setupIframeEventsBroadcast();
+  });
+
+  afterEach(() => {
+    hotkeys.unbind();
+    parentSpy.mockRestore();
+  });
+
+  it('passes on a shortcut its own handler is given', () => {
+    hotkeys.trigger(shortcut);
+
+    expect(parentPostMessage).toHaveBeenCalledTimes(1);
+    expect(parentPostMessage).toHaveBeenCalledWith(
+      {type: 'pgadmin-iframe-shortcut', shortcut}, window.location.origin);
+  });
+
+  it('does not pass on a shortcut posted to it', () => {
+    window.dispatchEvent(new MessageEvent('message', {
+      data: {type: 'pgadmin-iframe-shortcut', shortcut},
+      origin: window.location.origin,
+    }));
+
+    expect(parentPostMessage).not.toHaveBeenCalled();
+  });
+});

@@ -34,10 +34,14 @@ _.extend(pgBrowser.keyboardNavigation, {
   init: function() {
     // Shortcuts are posted to the parent window only, not over a
     // BroadcastChannel, which would also reach every other pgAdmin page open
-    // in the browser and act on its tabs as well (issue #7232).
+    // in the browser and act on its tabs as well (issue #7232). Only the
+    // main window acts on them: a tool iframe would pass the shortcut
+    // straight back out, so two tools could echo it between them endlessly
+    // (issue #11149).
     if (!this._iframeShortcutListener) {
       this._iframeShortcutListener = (ev) => {
-        if (ev.origin !== window.location.origin ||
+        if (window.parent !== window ||
+          ev.origin !== window.location.origin ||
           ev.data?.type !== IFRAME_SHORTCUT_MESSAGE ||
           typeof ev.data.shortcut !== 'string') {
           return;

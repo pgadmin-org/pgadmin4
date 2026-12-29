@@ -1251,9 +1251,12 @@ class SQLAutoComplete():
             status, res = self.conn.execute_dict(query)
             if status:
                 self._get_function_meta_data(res, data)
-
-        if len(data) > 0:
-            self.extend_functions(data)
+                metadata = self.dbmetadata['functions']
+                for name in ([schema] if schema else self.search_path):
+                    name = self.escape_name(name)
+                    if name in metadata:
+                        metadata[name].clear()
+                self.extend_functions(data)
 
     def fetch_columns(self, schemas, obj_type):
         """

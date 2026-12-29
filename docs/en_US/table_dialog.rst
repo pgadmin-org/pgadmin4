@@ -224,6 +224,11 @@ updated or deleted:
   performed when data in the table is updated.
 * Use the drop-down listbox next to *On delete* to select an action that will be
   performed when data in the table is deleted.
+* Use the *On delete columns* field to choose which of the foreign key's
+  columns are changed when *On delete* is *SET NULL* or *SET DEFAULT*. Leaving
+  it empty changes every column of the key. The field is only enabled for those
+  two actions, can only list columns of this foreign key, and is read-only on an
+  existing foreign key. This option is available on PostgreSQL 15 and later.
 
 The supported actions are:
 

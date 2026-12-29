@@ -223,6 +223,10 @@ RUN /venv/bin/python3 -m pip install --no-cache-dir gunicorn==23.0.0 && \
     echo "pgadmin ALL = NOPASSWD: /usr/sbin/postfix start" > /etc/sudoers.d/postfix && \
     echo "pgadminr ALL = NOPASSWD: /usr/sbin/postfix start" >> /etc/sudoers.d/postfix
 
+# Compile the Python code now. The container cannot save the compiled files at
+# run time, so it would compile everything again on every start.
+RUN /venv/bin/python3 -m compileall -q -j 0 /pgadmin4 /venv/lib /usr/local/lib/python3.*
+
 USER 5050
 
 # Finish up

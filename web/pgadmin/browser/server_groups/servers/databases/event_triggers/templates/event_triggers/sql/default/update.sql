@@ -1,20 +1,22 @@
 {% import 'macros/security.macros' as SECLABEL %}
 {% if data %}
-{% if (data.eventfunname and data.eventfunname != o_data.eventfunname) or
+{% set recreate = (data.eventfunname and data.eventfunname != o_data.eventfunname) or
   (data.eventname and data.eventname != o_data.eventname) or
-  (data.when and data.when != o_data.when) %}
+  (data.when is defined and (data.when or '') != (o_data.when or '')) %}
+{% if recreate %}
 -- WARNING:
 -- We have found the difference in either of Trigger Function, Event or WHEN
 -- so we need to drop the existing event trigger first and re-create it.
 DROP EVENT TRIGGER IF EXISTS {{ conn|qtIdent(o_data.name) }};
 
 CREATE EVENT TRIGGER {{ conn|qtIdent(data.name) if data.name else conn|qtIdent(o_data.name) }} ON {{ data.eventname if data.eventname else o_data.eventname }}
-{% if data.when or o_data.when %}
-    WHEN TAG IN ({{ data.when if data.when else o_data.when }})
+{% set when = data.when if data.when is defined else o_data.when %}
+{% if when %}
+    WHEN TAG IN ({{ when }})
 {% endif %}
     EXECUTE FUNCTION {{ data.eventfunname if data.eventfunname else o_data.eventfunname }}();
 
-ALTER EVENT TRIGGER {{ conn|qtIdent(o_data.name) }}
+ALTER EVENT TRIGGER {{ conn|qtIdent(data.name) }}
     OWNER TO {{ conn|qtIdent(o_data.eventowner) }};
 {% else %}
 
@@ -24,25 +26,35 @@ ALTER EVENT TRIGGER {{ conn|qtIdent(o_data.name) }}
 {% endif %}
 {% endif %}
 
-{% if data.comment is defined and data.comment != o_data.comment %}
+{# A re-created trigger has no comment or security labels and is enabled, so
+   restore them. Changes to the labels are applied on top below. #}
+{% set comment = data.comment if data.comment is defined else o_data.comment %}
+{% if (data.comment is defined and data.comment != o_data.comment) or (recreate and comment) %}
 COMMENT ON EVENT TRIGGER {{ conn|qtIdent(data.name) }}
-    IS {{ data.comment|qtLiteral(conn) }};
+    IS {{ comment|qtLiteral(conn) }};
 {% endif %}
 
-{% if data.enabled and data.enabled != o_data.enabled %}
+{% set enabled = data.enabled or o_data.enabled %}
+{% if enabled != o_data.enabled or (recreate and enabled != "O") %}
 ALTER EVENT TRIGGER {{ conn|qtIdent(data.name) }}
-{% if data.enabled == "O" %}
+{% if enabled == "O" %}
     ENABLE;
-{% elif data.enabled == "D" %}
+{% elif enabled == "D" %}
    DISABLE;
-{% elif data.enabled == "R" %}
+{% elif enabled == "R" %}
     ENABLE REPLICA;
-{% elif data.enabled == "A" %}
+{% elif enabled == "A" %}
     ENABLE ALWAYS;
 {% endif %}
 {% endif %}
 {% endif %}
 
+{% if recreate %}
+{% for r in o_data.seclabels %}
+
+{{ SECLABEL.APPLY(conn, 'EVENT TRIGGER', data.name, r.provider, r.label) }}
+{% endfor %}
+{% endif %}
 {% if data.seclabels and
 	data.seclabels|length > 0
 %}{% set seclabels = data.seclabels %}

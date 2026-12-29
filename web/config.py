@@ -63,8 +63,14 @@ LANGUAGES = {
     'ru': 'Russian',
     'es': 'Spanish',
     'sv': 'Swedish',
-    'uk': 'Ukrainian'
+    'uk': 'Ukrainian',
+    'ar': 'Arabic'
 }
+
+# The UI language until a user picks one, for example 'fr'. It must be a key
+# of LANGUAGES; any other value is ignored. When None, server mode uses the
+# browser's preferred language if pgAdmin has it, and English otherwise.
+DEFAULT_LANGUAGE = None
 
 # DO NOT CHANGE UNLESS YOU KNOW WHAT YOU ARE DOING!
 # List of modules to skip when dynamically loading

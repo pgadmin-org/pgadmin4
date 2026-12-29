@@ -10,7 +10,7 @@ import gettext from 'sources/gettext';
 import AnimatedContours from '../components/AnimatedContours';
 import slonikMark from '../../img/contours/slonik.svg';
 
-const StyledBox = styled(Box)(({theme}) => ({
+const StyledBox = styled('div')(({theme}) => ({
   backgroundColor: theme.palette.background.default,
   color: theme.palette.text.primary,
   display: 'flex',

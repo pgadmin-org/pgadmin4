@@ -27,6 +27,12 @@ describe('ImportExportSchema', ()=>{
     await getCreateView(importExportSchemaObj);
   });
 
+  it('leaves ESCAPE to follow QUOTE by default', ()=>{
+    const schema = new ImportExportSchema({columns: ()=>[]});
+    expect(schema.defaults.quote).toBe('"');
+    expect(schema.defaults.escape).toBeUndefined();
+  });
+
   describe('reject_limit', ()=>{
     const field = ()=>importExportSchemaObj.fields.find((f)=>f.id == 'reject_limit');
     const importIgnore = {is_import: true, format: 'csv', on_error: 'ignore'};

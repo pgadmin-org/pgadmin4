@@ -24,7 +24,6 @@ from flask_sqlalchemy import SQLAlchemy
 from sqlalchemy.ext.mutable import MutableDict
 import sqlalchemy.types as types
 import uuid
-import config
 
 ##########################################################################
 #
@@ -34,7 +33,7 @@ import config
 #
 ##########################################################################
 
-SCHEMA_VERSION = 56
+SCHEMA_VERSION = 58
 
 ##########################################################################
 #
@@ -42,10 +41,7 @@ SCHEMA_VERSION = 56
 #
 ##########################################################################
 
-db = SQLAlchemy(
-    engine_options={
-        'pool_size': config.CONFIG_DATABASE_CONNECTION_POOL_SIZE,
-        'max_overflow': config.CONFIG_DATABASE_CONNECTION_MAX_OVERFLOW})
+db = SQLAlchemy()
 
 
 USER_ID = 'user.id'
@@ -413,7 +409,7 @@ class UserPreference(db.Model, UserScopedMixin):
     uid = db.Column(
         db.Integer, db.ForeignKey(USER_ID), primary_key=True
     )
-    value = db.Column(db.String(1024), nullable=False)
+    value = db.Column(db.Text(), nullable=False)
 
 
 class DebuggerFunctionArguments(db.Model, UserScopedMixin):
