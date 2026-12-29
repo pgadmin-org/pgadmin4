@@ -371,6 +371,28 @@
       "is_list": false
     },
     {
+      "name": "Get: Fetch primary key constraint of a partitioned table.",
+      "url": "/browser/primary_key/obj/",
+      "is_positive_test": true,
+      "inventory_data": {
+        "query": "\"CREATE TABLE %s.%s(id int NOT NULL, name text) PARTITION BY RANGE (id)\" % (schema_name, table_name)"
+      },
+      "test_data": {
+        "constraint_name": "test_primarykey_add_",
+        "type":"PRIMARY KEY"
+      },
+      "mocking_required": false,
+      "mock_data": {},
+      "expected_data": {
+        "status_code": 200,
+        "error_msg": null,
+        "test_result_data": {
+          "spcname": null
+        }
+      },
+      "is_list": false
+    },
+    {
       "name": "Get: Fetch multiple primary key constraint.",
       "url": "/browser/primary_key/obj/",
       "is_positive_test": true,
@@ -422,6 +444,28 @@
         "status_code": 200,
         "error_msg": null,
         "test_result_data": {}
+      },
+      "is_list": false
+    },
+    {
+      "name": "Get: Fetch Unique key constraint of a partitioned table.",
+      "url": "/browser/unique_constraint/obj/",
+      "is_positive_test": true,
+      "inventory_data": {
+        "query": "\"CREATE TABLE %s.%s(id int NOT NULL, name text) PARTITION BY RANGE (id)\" % (schema_name, table_name)"
+      },
+      "test_data": {
+        "constraint_name": "test_uniquekey_add_",
+        "type":"UNIQUE"
+      },
+      "mocking_required": false,
+      "mock_data": {},
+      "expected_data": {
+        "status_code": 200,
+        "error_msg": null,
+        "test_result_data": {
+          "spcname": null
+        }
       },
       "is_list": false
     },
