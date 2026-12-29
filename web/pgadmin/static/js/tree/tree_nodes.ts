@@ -17,10 +17,14 @@ import gettext from 'sources/gettext';
 import { unix } from 'path-fx';
 import getApiInstance, { parseApiError } from '../api_instance';
 
+const CONNECTION_LOST_INFO = ['CONNECTION_LOST', 'SSH_TUNNEL_CONNECTION_LOST'];
+
 export class ManageTreeNodes {
   constructor() {
     this.tree = {};
     this.tempTree = new TreeNode(undefined, {});
+    this.serverChecks = new Map();
+    this.reconnectPending = new WeakSet();
   }
 
   public init = (_root: string) => new Promise((res) => {
@@ -126,9 +130,11 @@ export class ManageTreeNodes {
       } catch (error) {
         /* react-aspen does not handle reject case */
         console.error(error);
+        // The node was removed while it was loading.
+        if (this.findNode(_path) !== node) return [];
         const isConnectionLost =
           (error.response?.status === 503 &&
-            error.response?.data?.info === 'CONNECTION_LOST') ||
+            CONNECTION_LOST_INFO.includes(error.response?.data?.info)) ||
           // Axios client-side timeout has no error.response — treat it
           // as a likely connection loss so the reconnect dialog still
           // triggers when the server hangs on a recently-dead socket
@@ -145,44 +151,124 @@ export class ManageTreeNodes {
             if (d?._type === 'server') break;
             serverNode = serverNode.parentNode ?? null;
           }
-          const sData = serverNode
+          const getServerData = () => serverNode
             ? (serverNode.metadata?.data ?? serverNode.data)
             : null;
+          // The tree functions need the item shown for the node.
+          const serverItem = serverNode?.domNode;
           // When a server has multiple expanded children, every in-flight
-          // child-load request will fail independently.  Guard with a
-          // per-server flag so we only show one reconnect dialog at a
-          // time instead of stacking them.
-          if (sData?._reconnectPending) return [];
-          if (serverNode) {
-            if (sData) {
-              sData.connected = false;
-              sData._reconnectPending = true;
-            }
-            pgAdmin.Browser.tree?.addIcon(serverNode, {icon: 'icon-server-not-connected'});
-            pgAdmin.Browser.tree?.close(serverNode);
+          // child-load request will fail independently.  Guard per server
+          // item so we only show one reconnect dialog at a time instead of
+          // stacking them.
+          if (serverItem && this.reconnectPending.has(serverItem)) return [];
+          // Only this node, or its database, may have failed.
+          const serverConnected = serverItem ?
+            await this.isServerConnected(serverItem, getServerData()) : null;
+          // The prompt may have been shown, or answered, in the meantime.
+          if (this.findNode(_path) !== node ||
+              (serverItem && this.reconnectPending.has(serverItem))) return [];
+          if (serverConnected) {
+            pgAdmin.Browser.notifier.error(
+              error.response ? parseApiError(error) : error.message);
+            return [];
           }
-          const clearPending = () => {
-            if (sData) sData._reconnectPending = false;
+          // A refresh can set connected to false without the event, so it
+          // does not tell whether the heartbeat has been stopped.
+          let disconnected = false;
+          const setDisconnected = () => {
+            const data = getServerData();
+            if (!data) return;
+            disconnected = true;
+            data.connected = false;
+            pgAdmin.Browser.tree.addIcon(serverItem, {
+              icon: data.shared && pgAdmin.server_mode == 'True'
+                ? 'icon-shared-server-not-connected'
+                : 'icon-server-not-connected',
+            });
+            // This stops the heartbeat of the server.
+            pgAdmin.Browser.Events.trigger(
+              'pgadmin:server:disconnect', {item: serverItem, data}, false
+            );
           };
+          if (serverItem) {
+            this.reconnectPending.add(serverItem);
+            if (serverConnected === false) setDisconnected();
+          }
+          // Closing the server has to wait for the answer: a node expands its
+          // parents once it has loaded, even if there was an error.  Its
+          // children are removed, so that they are loaded again when it is
+          // connected, and must not stay selected.
+          const closeServer = async () => {
+            await pgAdmin.Browser.tree.select(serverItem);
+            await pgAdmin.Browser.tree.unload(serverItem);
+          };
+          const message = serverConnected === null
+            ? gettext('The connection to the server may have been lost. Would you like to reconnect? Reconnecting will close any Query Tool connections to this server.')
+            : gettext('The connection to the server has been lost. Would you like to reconnect?');
+          let confirmed = false;
           pgAdmin.Browser.notifier.confirm(
             gettext('Connection lost'),
-            gettext('The connection to the server has been lost. Would you like to reconnect?'),
-            function() {
-              clearPending();
-              // Re-open (connect) the server node in the tree which
-              // will trigger the standard connect-to-server flow
-              // including any password prompts.
-              if (serverNode && pgAdmin.Browser.tree) {
-                pgAdmin.Browser.tree.toggle(serverNode);
+            message,
+            async () => {
+              confirmed = true;
+              if (!serverItem) return;
+              try {
+                if (this.findNode(serverNode.path) !== serverNode) return;
+                // When the check was inconclusive, the backend may still hold
+                // a hung connection that connect() would reuse; disconnect
+                // first so the new connect opens a fresh connection.
+                const currentData = getServerData();
+                if (serverConnected === null && currentData?.connected) {
+                  const res = await getApiInstance().delete(
+                    pgAdmin.Browser.Nodes['server'].generate_url(
+                      serverItem, 'connect', currentData, true
+                    ),
+                    {timeout: 30000}
+                  );
+                  if (res.data?.success !== undefined && !res.data.success) {
+                    pgAdmin.Browser.notifier.error(
+                      res.data.errormsg || gettext('Server could not be disconnected.')
+                    );
+                    return;
+                  }
+                  // The connection is closed even if the node was replaced.
+                  setDisconnected();
+                  if (this.findNode(serverNode.path) !== serverNode) return;
+                }
+                if (!disconnected) setDisconnected();
+                await closeServer();
+                // Re-open (connect) the server node in the tree which
+                // will trigger the standard connect-to-server flow
+                // including any password prompts.
+                await pgAdmin.Browser.tree.toggle(serverItem);
+              } catch (err) {
+                pgAdmin.Browser.notifier.error(
+                  (err.response ? parseApiError(err) : null) ||
+                    err.message ||
+                    gettext('Server could not be disconnected.')
+                );
+              } finally {
+                this.reconnectPending.delete(serverItem);
               }
             },
-            clearPending,
+            () => {
+              // This is also called when the dialog closes after a Yes.
+              if (confirmed || !serverItem || !this.reconnectPending.has(serverItem)) return;
+              this.reconnectPending.delete(serverItem);
+              // Keep the nodes if it is not known that the connection is lost.
+              if (!getServerData()?.connected && this.findNode(serverNode.path) === serverNode) {
+                closeServer();
+              }
+            },
           );
         } else {
           pgAdmin.Browser.notifier.error(parseApiError(error)||'Node Load Error...');
         }
         return [];
       }
+      // The node was removed while it was loading, its path may belong to a
+      // new node now.
+      if (this.findNode(_path) !== node) return [];
     }
 
     for (const idx in treeData) {
@@ -197,6 +283,33 @@ export class ManageTreeNodes {
         +' Please check these nodes are not hidden through the preferences setting `Browser > Nodes`.'), null);
       }
       return [];
+    }
+  };
+
+  // Nodes which fail at the same time share the check of their server, so that
+  // the user is only asked once.
+  isServerConnected = (item, data) => {
+    if (!this.serverChecks.has(item)) {
+      const check = this.checkServer(item, data);
+      this.serverChecks.set(item, check);
+      // Remove after awaiting callers have resumed and marked reconnectPending.
+      check.then(() => {}, () => {}).finally(() => this.serverChecks.delete(item));
+    }
+    return this.serverChecks.get(item);
+  };
+
+  // Returns null if it could not be found out, e.g. the connection is busy.
+  // Loading the children of the server pings it.  Unlike a request for its
+  // connection status, this never closes the connections of other tools.
+  checkServer = async (item, data) => {
+    try {
+      await getApiInstance().get(
+        pgAdmin.Browser.Nodes['server'].generate_url(item, 'children', data, true),
+        {timeout: 10000});
+      return true;
+    } catch (error) {
+      return CONNECTION_LOST_INFO
+        .includes(error.response?.data?.info) ? false : null;
     }
   };
 
