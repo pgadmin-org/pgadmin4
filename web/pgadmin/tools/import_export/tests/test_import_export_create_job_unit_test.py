@@ -1972,7 +1972,7 @@ class IEJsonExportUnitTest(BaseTestGenerator):
                  database='postgres',
              ),
              expected_status=200,
-             expected_cmd_opts=['COPY', '(SELECT id, name FROM test_table)',
+             expected_cmd_opts=['COPY', '(SELECT id, name FROM test_table\n)',
                                 'TO', 'STDOUT', 'FORMAT json', 'FORCE_ARRAY'],
              not_expected_cmd_opts=['DELIMITER', 'NULL'],
          )),
