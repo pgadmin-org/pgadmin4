@@ -194,6 +194,8 @@ def _login():
         # The auth-source instance lives on current_app's registry so we
         # re-look-up rather than persist a live class instance in session.
         session['oauth2_current_client'] = request.form.get('oauth2_button')
+        # The callback has no form; it hands this to register_language().
+        session['oauth2_login_language'] = request.form.get('language')
     else:
         auth_obj = AuthSourceManager(form, copy.deepcopy(
             config.AUTHENTICATION_SOURCES))
@@ -278,6 +280,7 @@ def _login():
         db.session.commit()
 
         session.pop('oauth2_current_client', None)
+        session.pop('oauth2_login_language', None)
         return redirect(pga_utils.get_safe_post_login_redirect())
 
     elif isinstance(msg, Response):
@@ -285,6 +288,7 @@ def _login():
     elif 'oauth2_button' in request.form and not isinstance(msg, str):
         return msg
     session.pop('oauth2_current_client', None)
+    session.pop('oauth2_login_language', None)
     # The typed password is never checked against the locked internal
     # account, and the message is the same whatever it is: telling the
     # owner of the password that the account is locked would let anyone

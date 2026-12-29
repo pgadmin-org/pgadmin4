@@ -27,6 +27,7 @@ from flask_socketio import SocketIO
 from werkzeug.exceptions import HTTPException
 from flask_babel import Babel, gettext
 from flask_babel import gettext as _
+from flask_babel import get_locale as babel_get_locale
 from flask_login import user_logged_in, user_logged_out
 from flask_mail import Mail
 from flask_paranoid import Paranoid
@@ -34,6 +35,7 @@ from flask_security import Security, SQLAlchemyUserDatastore, current_user
 from flask_security.utils import login_user, logout_user
 from werkzeug.datastructures import ImmutableDict
 from werkzeug.local import LocalProxy
+from werkzeug.routing import Rule
 from werkzeug.utils import find_modules
 from jinja2 import select_autoescape
 from flask_wtf.csrf import CSRFError
@@ -47,6 +49,8 @@ from pgadmin.utils.locker import isolate_kerberos_credentials, \
     warn_if_no_auth_refusal
 from pgadmin.utils.preferences import Preferences
 from pgadmin.utils.session import create_session_interface, pga_unauthorised
+from pgadmin.utils.ui_language import configured_default_language, \
+    language_to_store, match_browser_language
 from pgadmin.utils.versioned_template_loader import VersionedTemplateLoader
 from datetime import timedelta, datetime
 from pgadmin.setup import get_version, set_version, check_db_tables
@@ -78,7 +82,53 @@ socketio = SocketIO(manage_session=False, async_mode='threading',
 _INDEX_PATH = 'browser.index'
 
 
+def _build_on_first_use(append_unknown):
+    """Return a method that compiles a rule's URL builder and calls it."""
+    attr = '_build_unknown' if append_unknown else '_build'
+
+    def build(rule, /, **values):
+        func = Rule._compile_builder(rule, append_unknown).__get__(rule)
+        setattr(rule, attr, func)
+        return func(**values)
+    return build
+
+
+class PgAdminRule(Rule):
+    """
+    pgAdmin registers over 1,400 URL rules. For each one Werkzeug compiles two
+    functions to build its URL, though few are ever built, and keeps its own
+    copy of every path segment, though most are the same. Compile the former
+    when first needed, and share the latter between the rules of a map.
+    """
+    _builders = {flag: _build_on_first_use(flag) for flag in (True, False)}
+
+    def _compile_builder(self, append_unknown=True):
+        """Return a stand-in that compiles the builder when called."""
+        return self._builders[append_unknown]
+
+    def _share(self, key, value):
+        """Return the value the rules of this map share for the key."""
+        return vars(self.map).setdefault('_shared', {}).setdefault(key, value)
+
+    def get_converter(self, variable_name, converter_name, args, kwargs):
+        """Share equal converters, which hold no state of their own."""
+        return self._share(
+            (converter_name, args, tuple(kwargs.items())),
+            super().get_converter(variable_name, converter_name, args, kwargs))
+
+    def compile(self):
+        """Compile the rule, then share the parts equal to another's."""
+        super().compile()
+        self._parts = [self._share(repr(p), p) for p in self._parts]
+        self._trace = [self._share(t, t) for t in self._trace]
+        if self.methods is not None:
+            methods = frozenset(self.methods)
+            self.methods = self._share(methods, methods)
+
+
 class PgAdmin(Flask):
+    url_rule_class = PgAdminRule
+
     def __init__(self, *args, **kwargs):
         # Set the template loader to a postgres-version-aware loader
         self.jinja_options = ImmutableDict(
@@ -445,7 +495,6 @@ def create_app(app_name=None):
 
     def get_locale():
         """Get the language for the user."""
-        language = 'en'
         if config.SERVER_MODE is False:
             # Get the user language preference from the miscellaneous module
             user_id = None
@@ -458,26 +507,27 @@ def create_app(app_name=None):
             user_language = Preferences.raw_value(
                 'misc', 'user_language', 'user_interface', user_id
             )
-            language = _known_language(user_language) or language
-        else:
-            # If language is available in the request then use that and
-            # remember it in the session, otherwise check the session or
-            # cookie. Only known languages are accepted; anything else
-            # falls back to the default and is never stored.
-            data = request.form
-            if 'language' in data:
-                language = _known_language(data['language']) or language
-                session['PGADMIN_LANGUAGE'] = language
-            elif 'PGADMIN_LANGUAGE' in session:
-                language = _known_language(
-                    session['PGADMIN_LANGUAGE']) or language
-            elif 'PGADMIN_LANGUAGE' in request.cookies:
-                language = _known_language(
-                    request.cookies['PGADMIN_LANGUAGE']) or language
+            return _known_language(user_language) or \
+                configured_default_language() or 'en'
 
-        return language
+        # Skip unknown values so DEFAULT_LANGUAGE and the browser still
+        # apply when a language is removed from LANGUAGES.
+        chosen = _known_language(request.form.get('language'))
+        if chosen:
+            session['PGADMIN_LANGUAGE'] = chosen
+            # Picked on the login page: kept until a sign-in saves it.
+            if not current_user.is_authenticated:
+                session['PGADMIN_LANGUAGE_PICKED'] = True
+        return chosen or \
+            _known_language(session.get('PGADMIN_LANGUAGE')) or \
+            _known_language(request.cookies.get('PGADMIN_LANGUAGE')) or \
+            configured_default_language() or \
+            match_browser_language(
+                [lang for lang, q in request.accept_languages if q > 0],
+                config.LANGUAGES) or 'en'
 
     babel.init_app(app, locale_selector=get_locale)
+    app.jinja_env.globals['ui_language'] = lambda: str(babel_get_locale())
     ##########################################################################
     # Setup authentication
     ##########################################################################
@@ -490,6 +540,14 @@ def create_app(app_name=None):
             .format(config.SQLITE_PATH.replace('\\', '/'),
                     getattr(config, 'SQLITE_TIMEOUT', 500)
                     )
+
+    # config.py imports pgadmin.model before it applies the custom settings, so
+    # the pool settings must be read here and not where db is created.
+    app.config['SQLALCHEMY_ENGINE_OPTIONS'] = {
+        'pool_size': config.CONFIG_DATABASE_CONNECTION_POOL_SIZE,
+        'max_overflow': config.CONFIG_DATABASE_CONNECTION_MAX_OVERFLOW,
+        **app.config.get('SQLALCHEMY_ENGINE_OPTIONS', {})
+    }
 
     # Override USER_DOES_NOT_EXIST and INVALID_PASSWORD messages from flask.
     app.config['SECURITY_MSG_USER_DOES_NOT_EXIST'] = \
@@ -745,20 +803,31 @@ def create_app(app_name=None):
     ##########################################################################
     @user_logged_in.connect_via(app)
     def register_language(sender, user):
-        # After logged in, set the language in the preferences if we get from
-        # the login page
-        data = request.form
-        if 'language' in data:
-            language = data['language']
+        # Save the language picked on the login page as the user's
+        # preference; the OAuth2 callback passes it on in g. Other
+        # sign-ins without the form (Kerberos) keep the language the page
+        # was shown in, unless one is saved. A renewal or password change
+        # (g.relogin) is no sign-in from the page, and desktop mode has
+        # no login page.
+        session.pop('PGADMIN_LANGUAGE_PICKED', None)
+        sign_in = config.SERVER_MODE and not g.get('relogin')
+        stored = Preferences.raw_value(
+            'misc', 'user_language', 'user_interface', user.id)
+        language = language_to_store(
+            _known_language(request.form.get('language')) or
+            _known_language(g.get('oauth2_login_language')),
+            stored, str(babel_get_locale()) if sign_in else None)
 
-            # Set the user language preference
-            misc_preference = Preferences.module('misc')
-            user_languages = misc_preference.preference(
-                'user_language'
-            )
-
-            if user_languages and language:
-                language = user_languages.set(language)
+        if language:
+            user_languages = Preferences.module('misc').preference(
+                'user_language')
+            if user_languages:
+                user_languages.set(language)
+        elif sign_in:
+            language = _known_language(stored)
+        # Otherwise the first page shows the login page's language.
+        if language:
+            session['PGADMIN_LANGUAGE'] = language
 
     ##########################################################################
     # Register any local servers we can discover

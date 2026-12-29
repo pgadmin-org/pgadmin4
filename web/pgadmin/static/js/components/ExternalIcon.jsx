@@ -34,6 +34,7 @@ import PgEdge from '../../img/pgedge.svg?svgr';
 import RowFilterSvg from '../../img/fonticon/row_filter.svg?svgr';
 import SvgIcon from '@mui/material/SvgIcon';
 import SchemaDiffSvg from '../../img/fonticon/compare.svg?svgr';
+import RecordViewSvg from '../../img/fonticon/record_view.svg?svgr';
 
 export default function ExternalIcon({Icon, ...props}) {
   return <SvgIcon component={Icon} inheritViewBox {...props}/>;
@@ -54,6 +55,9 @@ SaveDataIcon.propTypes = {style: PropTypes.object};
 
 export const PasteIcon = ({style})=><ExternalIcon Icon={PasteSvg} style={style} data-label="PasteIcon" />;
 PasteIcon.propTypes = {style: PropTypes.object};
+
+export const RecordViewIcon = ({style})=><ExternalIcon Icon={RecordViewSvg} style={style} data-label="RecordViewIcon" />;
+RecordViewIcon.propTypes = {style: PropTypes.object};
 
 export const FilterIcon = ({style})=><ExternalIcon Icon={FilterSvg} style={style} data-label="FilterIcon" />;
 FilterIcon.propTypes = {style: PropTypes.object};

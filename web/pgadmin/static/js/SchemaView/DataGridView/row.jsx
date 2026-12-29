@@ -7,7 +7,7 @@
 //
 //////////////////////////////////////////////////////////////
 
-import { useContext, useMemo, useRef } from 'react';
+import { useContext, useMemo, useRef, useState } from 'react';
 import Draggable from 'react-draggable';
 import { evalFunc } from 'sources/utils';
 
@@ -18,7 +18,9 @@ import {
 } from 'sources/components/PgReactTableStyled';
 
 import { SchemaStateContext } from '../SchemaState';
-import { useFieldOptions } from '../hooks';
+import {
+  useFieldOptions, useFieldValue, useSchemaStateSubscriber
+} from '../hooks';
 
 import { DataGridContext, DataGridRowContext } from './context';
 
@@ -33,6 +35,25 @@ export function DataGridRow({row, isResizing}) {
   const rowAccessPath = schemaState.accessPath(accessPath, rowId);
   const rowOptions = useFieldOptions(rowAccessPath, schemaState);
   const rowRef = useRef(null);
+
+  /*
+   * A column can decide how a cell is shown from the row's own values (for
+   * example, masking the value of a secret option). The row must then follow
+   * the row's values too, or the tooltip of the cell keeps the old decision.
+   */
+  const [, setKey] = useState(0);
+  const subscriberManager = useSchemaStateSubscriber(setKey);
+  const hasRowDrivenCell = row?.getVisibleCells().some(
+    (cell) => typeof cell.column.columnDef?.field?.cell == 'function'
+  );
+  const rowValue = useFieldValue(
+    rowAccessPath, schemaState, hasRowDrivenCell ? subscriberManager : null
+  );
+  const maskedCells = (row?.getVisibleCells() || []).map((cell) => (
+    evalFunc(
+      null, cell.column.columnDef?.field?.cell, rowValue ?? row.original
+    )?.cell === 'password'
+  ));
 
   /*
    * Memoize the row to avoid unnecessary re-render. If table data changes,
@@ -50,7 +71,8 @@ export function DataGridRow({row, isResizing}) {
   });
 
   let depsMap = [
-    rowId, row?.getIsExpanded(), isResizing, expandedRowContents.length
+    rowId, row?.getIsExpanded(), isResizing, expandedRowContents.length,
+    maskedCells.join(',')
   ];
 
   return useMemo(() => (
@@ -63,7 +85,7 @@ export function DataGridRow({row, isResizing}) {
             {...attributes}
           >
             {
-              row?.getVisibleCells().map((cell) => {
+              row?.getVisibleCells().map((cell, cellIdx) => {
                 const columnDef = cell.column.columnDef;
                 const content = flexRender(
                   columnDef.cell, {
@@ -72,10 +94,9 @@ export function DataGridRow({row, isResizing}) {
                     getValue: () => cell.getValue(),
                   }
                 );
-                let cellObj = evalFunc(null, columnDef?.field?.cell, row.original);
                 return (
                   <PgReactTableCell cell={cell} row={row} key={cell.id}
-                    disableTooltip={cellObj?.cell === 'password'}>
+                    disableTooltip={maskedCells[cellIdx]}>
                     {content}
                   </PgReactTableCell>
                 );
