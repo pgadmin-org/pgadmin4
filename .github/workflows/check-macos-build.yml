@@ -1,6 +1,6 @@
 # Replaces the pgadmin4-macos-qa Jenkins job. That job runs `make appbundle` on
-# the two EC2 Mac workers; this runs the same build on hosted runners, which
-# cover both architectures.
+# the two EC2 Mac workers; this runs the same build on a hosted Apple Silicon
+# runner. Intel (x86_64) macOS builds were dropped in issue #11118.
 #
 # The build is unsigned and unnotarised: pkg/mac/build.sh sets CODESIGN=0 and
 # NOTARIZE=0 when pkg/mac/codesign.conf and pkg/mac/notarization.conf are
@@ -57,18 +57,8 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          # "arch" is pgbuild's spelling of the architecture, which differs
-          # from the one this build uses internally (x64 rather than x86_64).
-          - { name: 'arm64', arch: 'arm64', runner: 'macos-15' }
-          # macos-26-intel rather than macos-15-intel: create-dmg's unmount
-          # scales with how much real Mach-O content lands on the volume, and
-          # the macos-15-intel image is slow enough that the real bundle
-          # crosses hdiutil's 120-second DiskArbitration timeout. Measured with
-          # an identical payload, unmount to "Disk image done": 19s on arm64,
-          # 41s on macos-26-intel, 82s on macos-15-intel, and that was with a
-          # lighter stand-in than the real bundle. It is also the newer image,
-          # which we would move to regardless since macOS 15 retires first.
-          - { name: 'x64',   arch: 'x86_64', runner: 'macos-26-intel' }
+          # "arch" is pgbuild's spelling of the architecture.
+          - { name: 'arm64', arch: 'arm64', runner: 'macos-26' }
 
     timeout-minutes: 120
 
@@ -82,13 +72,11 @@ jobs:
       - name: Enable Corepack
         run: corepack enable
 
-      # syft generates the SBOM. Not from Homebrew: it no longer builds
-      # bottles for Intel macOS (a Tier 3 platform), so there `brew install
-      # syft` compiled Go and half a dozen libraries from source, taking over
-      # half an hour and failing whenever ftp.gnu.org did. This is the same
-      # pinned installer the Linux builds use. Electron is fetched with curl,
-      # so wget is not needed. An explicit bash shell gets pipefail, so a
-      # failed download fails the step rather than piping nothing into sh.
+      # syft generates the SBOM. This is the same pinned installer the Linux
+      # builds use, so the version does not move with Homebrew's. Electron is
+      # fetched with curl, so wget is not needed. An explicit bash shell gets
+      # pipefail, so a failed download fails the step rather than piping
+      # nothing into sh.
       # DOWNLOAD_TAG_INSTALL_SCRIPT=false stops the installer fetching its
       # own copy from the tag again, which is the script it already is, and
       # which it would pipe into sh with a success status if that failed.
@@ -118,18 +106,6 @@ jobs:
       - name: Check the appbundle build
         run: |
           export PGADMIN_POSTGRES_DIR=/opt/pgbuild/postgresql
-
-          # cryptography publishes arm64-only macOS wheels (checked against
-          # 50.0.1), so on Intel pip builds it from the sdist and its
-          # openssl-sys crate links whatever OpenSSL it finds on the build
-          # host. _fixup_imports deliberately skips _rust.abi3.so, so that
-          # reference would survive into the bundle and _verify_bundle_linkage
-          # would fail the build. Linking statically leaves no external
-          # reference at all, and against our own OpenSSL rather than a
-          # different one from Homebrew. See issue #10123.
-          export OPENSSL_DIR=/opt/pgbuild/openssl
-          export OPENSSL_STATIC=1
-
           make appbundle
 
       - name: Archive the disk image

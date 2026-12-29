@@ -47,13 +47,6 @@ openssl-macos-arm64           openssl-3.5.8-macos-arm64       e319fda192735b7b4f
 postgresql-19-macos-arm64     postgresql-19.0-macos-arm64     fbbb2216e973eb1ad78370df1d0511104a0241253bc7ba97e375f0ac6887e8d8
 zstd-macos-arm64              zstd-1.5.7-macos-arm64          6703acb18b9db260df484828d0e823017742be82c87cdd3d42fde85efdd232ad
 
-# macOS, x86_64
-krb5-macos-x86_64             krb5-1.22.2-macos-x86_64        40e123c1a85dba06b1d808cecf6c1e5ac2818fb8a722122400a1ffac9494651f
-lz4-macos-x86_64              lz4-1.10.0-macos-x86_64         ff1e23e0150533abf0f81c1341e7dab8e7e18dd51158084ae4ac9b847be6df7c
-openssl-macos-x86_64          openssl-3.5.8-macos-x86_64      e5a947e1ddecd9a75c9c0f8f3b92d7de74958d6a3bbcea99c509fb4900dad431
-postgresql-19-macos-x86_64    postgresql-19.0-macos-x86_64    6f7b103dc04a3cd7ad94d802ffa22c2ecf8cf0f63ea99b108dfd4817d55fc083
-zstd-macos-x86_64             zstd-1.5.7-macos-x86_64         77634c1dafe07882d63ace5e13e4f59f583b4763e04076611515335fe1168a41
-
 # Windows, x86_64
 krb5-windows-x86_64           krb5-1.22.2-windows-x86_64      7557cf16faf8af1ee450ef211ac8f74a513914d722c776a3645d996e7cd08dfc
 postgresql-19-windows-x86_64  postgresql-19.0-windows-x86_64  f54b39aa3467ddfc687727832f5c7c297599fe31e5e736707c736bd24680db02
