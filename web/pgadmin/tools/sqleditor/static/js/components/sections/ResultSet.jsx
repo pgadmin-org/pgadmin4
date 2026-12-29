@@ -31,6 +31,7 @@ import { GraphVisualiser } from './GraphVisualiser';
 import { RecordView } from './RecordView';
 import { usePgAdmin } from '../../../../../../static/js/PgAdminProvider';
 import pgAdmin from 'sources/pgadmin';
+import pgWindow from 'sources/window';
 import { connectServer, connectServerModal } from '../connectServer';
 import { useLatestFunc } from '../../../../../../static/js/custom_hooks';
 import { getClipboardExtra } from '../../../../../../static/js/clipboard';
@@ -56,6 +57,24 @@ export class ResultSetUtils {
     this.setLoaderText = null;
     /* Counts executions, so a fetch can tell whether its result was replaced */
     this.executionCount = 0;
+    /* Changes to database objects the Object Explorer does not show yet */
+    this.objectChanges = null;
+    /* Incremented whenever the underlying connection is replaced or lost */
+    this.connectionGen = 0;
+  }
+
+  resetObjectChanges() {
+    this.objectChanges = null;
+    this.connectionGen++;
+  }
+
+  setTransId(transId) {
+    /* It changes along with the connection, and what was not committed on the
+     * previous one is lost. */
+    if(transId != this.transId) {
+      this.resetObjectChanges();
+    }
+    this.transId = transId;
   }
 
   static generateURLReconnectionFlag(baseUrl, transId, shouldReconnect) {
@@ -227,6 +246,9 @@ export class ResultSetUtils {
     } else if(query == 'ROLLBACK;') {
       this.historyQuerySource = QuerySources.ROLLBACK;
     }
+    if (flags.reconnect) {
+      this.resetObjectChanges();
+    }
     try {
       let {data: httpMessageData} = await this.postExecutionApi(query, explainObject, flags.isQueryTool, flags.reconnect);
 
@@ -263,6 +285,11 @@ export class ResultSetUtils {
         }
       }
     } catch(e) {
+      if (e?.response?.status == 428 || e?.response?.data?.info == 'CRYPTKEY_MISSING' ||
+          e?.response?.data?.info == 'DATAGRID_TRANSACTION_REQUIRED' ||
+          (e?.response?.status === 503 && e?.response?.data?.info === 'CONNECTION_LOST')) {
+        this.resetObjectChanges();
+      }
       /* After reconnecting, re-initialise the transaction and re-run the
        * query. REINIT_QT_CONNECTION is handled by initializeQueryTool(password,
        * explainObject, macroSQL, executeCursor, executeServerCursor, reexecute):
@@ -307,7 +334,7 @@ export class ResultSetUtils {
     return false;
   }
 
-  poll() {
+  poll(transId=this.transId) {
     let delay = 1;
     let seconds = parseInt((Date.now() - this.startTime.getTime()) / 1000);
     // calculate & return fall back polling timeout
@@ -327,7 +354,7 @@ export class ResultSetUtils {
       setTimeout(() => {
         resolve(this.api.get(
           url_for('sqleditor.poll', {
-            'trans_id': this.transId,
+            'trans_id': transId,
           })
         ));
       }, delay);
@@ -335,6 +362,12 @@ export class ResultSetUtils {
   }
 
   handlePollError(error, explainObject, flags) {
+    const errInfo = error?.response?.data?.info;
+    if ((error?.response?.status === 503 && errInfo === 'CONNECTION_LOST') ||
+        errInfo === 'DATAGRID_TRANSACTION_REQUIRED' ||
+        error?.response?.status === 428) {
+      this.resetObjectChanges();
+    }
     this.eventBus.fireEvent(QUERY_TOOL_EVENTS.EXECUTION_END);
     this.eventBus.fireEvent(QUERY_TOOL_EVENTS.FOCUS_PANEL, PANELS.MESSAGES);
     this.eventBus.fireEvent(QUERY_TOOL_EVENTS.SET_CONNECTION_STATUS, error.response.data.data?.transaction_status);
@@ -359,13 +392,17 @@ export class ResultSetUtils {
     });
   }
 
-  async pollForResult(onResultsAvailable, onExplain, onPollError, explainObject, flags) {
+  async pollForResult(onResultsAvailable, onExplain, onPollError, explainObject, flags, transId=this.transId, connectionGen=this.connectionGen) {
     try {
-      let httpMessage = await this.poll();
+      let httpMessage = await this.poll(transId);
       let msg = '';
       if (ResultSetUtils.isQueryFailed(httpMessage)) {
         onPollError();
         this.handlePollError({response: httpMessage}, explainObject, flags);
+        /* Statements before the one that failed may have been committed */
+        if (transId == this.transId && connectionGen == this.connectionGen) {
+          this.refreshObjectExplorer(httpMessage.data.data?.object_changes, httpMessage.data.data?.transaction_status);
+        }
         return;
       }
       if(httpMessage.data.data.notifies) {
@@ -374,14 +411,15 @@ export class ResultSetUtils {
 
       if (ResultSetUtils.isQueryFinished(httpMessage)) {
         this.setEndTime(new Date());
-        msg = this.queryFinished(httpMessage, onResultsAvailable, onExplain);
+        msg = this.queryFinished(httpMessage, onResultsAvailable, onExplain, transId, connectionGen);
       } else if (ResultSetUtils.isQueryStillRunning(httpMessage)) {
         this.eventBus.fireEvent(QUERY_TOOL_EVENTS.SET_CONNECTION_STATUS, httpMessage.data.data.transaction_status);
         if(httpMessage.data.data.result) {
           this.eventBus.fireEvent(QUERY_TOOL_EVENTS.SET_MESSAGE, httpMessage.data.data.result, true);
         }
-        return Promise.resolve(this.pollForResult(onResultsAvailable, onExplain, onPollError, explainObject, flags));
+        return Promise.resolve(this.pollForResult(onResultsAvailable, onExplain, onPollError, explainObject, flags, transId, connectionGen));
       } else if (ResultSetUtils.isConnectionToServerLostWhilePolling(httpMessage)) {
+        this.resetObjectChanges();
         this.setEndTime(new Date());
         msg = httpMessage.data.data.result;
         this.eventBus.fireEvent(QUERY_TOOL_EVENTS.SET_MESSAGE, msg, true);
@@ -808,7 +846,39 @@ export class ResultSetUtils {
     return null;
   }
 
-  queryFinished(httpMessage, onResultsAvailable, onExplain) {
+  /* Until the transaction which changed the objects ends, the changes can't
+   * be seen by the connection the Object Explorer uses. */
+  refreshObjectExplorer(changes, transactionStatus) {
+    if(!this.qtPref?.refresh_object_explorer) {
+      this.objectChanges = null;
+      return;
+    }
+    const {sid, did} = changes ?? this.objectChanges ?? {};
+    let pending = this.objectChanges?.commands ?? [];
+    let commands = [];
+    /* A commit also ends the transaction that earlier queries were part of,
+     * even if another one was started after it. */
+    if(changes?.committed) {
+      commands = _.union(pending, changes.committed);
+      pending = [];
+    }
+    pending = _.union(pending, changes?.commands);
+    if(transactionStatus == CONNECTION_STATUS.TRANSACTION_STATUS_IDLE) {
+      commands = _.union(commands, pending);
+      pending = [];
+    }
+    this.objectChanges = pending.length ? {sid, did, commands: pending} : null;
+    if(commands.length) {
+      try {
+        pgWindow.pgAdmin?.Browser?.Events?.trigger('pgadmin:browser:tree:sync', sid, did, commands);
+      } catch(e) {
+        /* The main window can't be accessed once it shows another site */
+        console.warn(e);
+      }
+    }
+  }
+
+  queryFinished(httpMessage, onResultsAvailable, onExplain, transId=this.transId, connectionGen=this.connectionGen) {
     this.eventBus.fireEvent(QUERY_TOOL_EVENTS.EXECUTION_END, true);
     this.eventBus.fireEvent(QUERY_TOOL_EVENTS.SET_CONNECTION_STATUS, httpMessage.data.data.transaction_status);
     this.eventBus.fireEvent(QUERY_TOOL_EVENTS.TASK_END, gettext('Query complete'), this.endTime);
@@ -858,6 +928,9 @@ export class ResultSetUtils {
       this.eventBus.fireEvent(QUERY_TOOL_EVENTS.FOCUS_PANEL, PANELS.MESSAGES);
       /* Clear the query data if the query has no result to display.*/
       onResultsAvailable(null, [], []);
+    }
+    if (transId == this.transId && connectionGen == this.connectionGen) {
+      this.refreshObjectExplorer(httpMessage.data.data.object_changes, httpMessage.data.data.transaction_status);
     }
     return retMsg;
   }
@@ -1235,8 +1308,14 @@ export function ResultSet() {
   }, [allRowsSelect]);
 
   useEffect(()=>{
-    rsu.current.transId = queryToolCtx.params.trans_id;
+    rsu.current.setTransId(queryToolCtx.params.trans_id);
   }, [queryToolCtx.params.trans_id]);
+
+  useEffect(()=>{
+    return eventBus.registerListener(QUERY_TOOL_EVENTS.REINIT_QT_CONNECTION, ()=>{
+      rsu.current.resetObjectChanges();
+    });
+  }, []);
 
   useEffect(()=>{
     eventBus.fireEvent(QUERY_TOOL_EVENTS.RESET_GRAPH_VISUALISER, columns);
@@ -1372,6 +1451,8 @@ export function ResultSet() {
           rowData, (_v, k)=>nonEditableKeys.has(k)
         );
       });
+      const transId = rsu.current.transId;
+      const connectionGen = rsu.current.connectionGen;
       let {data: respData} = await rsu.current.saveData({
         updated: dataChangeStore.updated,
         deleted: dataChangeStore.deleted,
@@ -1453,6 +1534,10 @@ export function ResultSet() {
       eventBus.fireEvent(QUERY_TOOL_EVENTS.SET_CONNECTION_STATUS, respData.data.transaction_status);
       eventBus.fireEvent(QUERY_TOOL_EVENTS.SET_MESSAGE, '');
       setLoaderText(null);
+      /* Saving may have committed the transaction of earlier queries */
+      if (transId == rsu.current.transId && connectionGen == rsu.current.connectionGen) {
+        rsu.current.refreshObjectExplorer(null, respData.data.transaction_status);
+      }
       pgAdmin.Browser.notifier.success(gettext('Data saved successfully.'));
       if(respData.data.transaction_status > CONNECTION_STATUS.TRANSACTION_STATUS_IDLE) {
         pgAdmin.Browser.notifier.info(gettext('Auto-commit is off. You still need to commit changes to the database.'));

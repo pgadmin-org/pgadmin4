@@ -301,6 +301,12 @@ export class FileTreeX extends React.Component<IFileTreeXProps> {
   };
 
   private readonly refresh = async (item): Promise<void> => {
+    // Let a running load finish first, as each of the two would expand the item.
+    if (item.hardReloadPromise) {
+      await item.ensureLoaded();
+      await this.changeResolvePath(item as Directory);
+      if (item.children?.length === 0) { item._children = null; }
+    }
     const isOpen = item.isExpanded;
     if (item.children && item.children.length > 0) {
       for(const entry of item.children) {
@@ -458,6 +464,12 @@ export class FileTreeX extends React.Component<IFileTreeXProps> {
 
       if (label$) {
         let className = '';
+        if (label?.info_label !== undefined) {
+          const infoLabel$ = ref.querySelector('span.info-label') as HTMLDivElement;
+          if (infoLabel$) {
+            infoLabel$.textContent = label.info_label ?? '';
+          }
+        }
         if (typeof(label) == 'object' && label.label) {
           className = label.className ?? '';
           label = label.label;

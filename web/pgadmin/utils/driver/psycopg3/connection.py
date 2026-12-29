@@ -74,6 +74,47 @@ def _settings_changed_message():
         'opened; please connect again.')
 
 
+# Command tags that start with CREATE/ALTER/DROP but change settings or
+# objects not shown in the Object Explorer.
+_IGNORED_OBJECT_COMMANDS = frozenset((
+    'ALTER DEFAULT PRIVILEGES',
+    'ALTER SYSTEM',
+    'CREATE ACCESS METHOD',
+    'DROP ACCESS METHOD',
+    'CREATE CONVERSION',
+    'ALTER CONVERSION',
+    'DROP CONVERSION',
+    'CREATE OPERATOR CLASS',
+    'ALTER OPERATOR CLASS',
+    'DROP OPERATOR CLASS',
+    'CREATE OPERATOR FAMILY',
+    'ALTER OPERATOR FAMILY',
+    'DROP OPERATOR FAMILY',
+    'CREATE TRANSFORM',
+    'DROP TRANSFORM',
+))
+
+
+def _get_object_command(tag, returns_rows):
+    """
+    Return the command tag of a statement if it created, altered or dropped a
+    database object, otherwise None.
+    """
+    if not isinstance(tag, str) or tag in _IGNORED_OBJECT_COMMANDS:
+        return None
+
+    if tag == 'COMMIT PREPARED' or tag.startswith((
+            'CREATE ', 'ALTER ', 'DROP ', 'IMPORT FOREIGN ')):
+        return tag
+
+    # CREATE TABLE AS, CREATE MATERIALIZED VIEW and SELECT INTO report the
+    # number of rows, just as a SELECT does, but they do not return any.
+    if tag.startswith('SELECT ') and not returns_rows:
+        return 'CREATE TABLE AS'
+
+    return None
+
+
 def _json_default(value):
     """Fallback serialiser for values that json cannot encode natively
     (dates, Decimals, intervals, etc.)."""
@@ -420,6 +461,9 @@ class Connection(BaseConnection):
         self.__async_query_id = None
         self.__async_query_error = None
         self.__async_bytea_as_hex = False
+        self.__track_object_changes = False
+        self.__object_commands = []
+        self.__committed_object_commands = None
         self.__backend_pid = None
         self.execution_aborted = False
         # Weak references to the generators of downloads, which read rows from
@@ -1594,7 +1638,8 @@ WHERE db.datname = current_database()""")
                 print("EXception==", str(e))
 
     def execute_async(self, query, params=None, formatted_exception_msg=True,
-                      server_cursor=False, bytea_as_hex=False):
+                      server_cursor=False, bytea_as_hex=False,
+                      track_object_changes=False):
         """
         This function executes the given query asynchronously and returns
         result.
@@ -1607,9 +1652,14 @@ WHERE db.datname = current_database()""")
             server_cursor: if True then use a server side cursor
             bytea_as_hex: if True, and the connection uses the binary
             placeholder, return bytea values as hex text instead
+            track_object_changes: if True, record the command tags of
+            statements that change database objects
         """
         self.__async_cursor = None
         self.__async_query_error = None
+        self.__track_object_changes = track_object_changes
+        self.__object_commands = []
+        self.__committed_object_commands = None
 
         status, cur = self.__cursor(scrollable=True,
                                     server_cursor=server_cursor)
@@ -1652,6 +1702,9 @@ WHERE db.datname = current_database()""")
             self.__notices = []
             self.__notifies = []
             self.execution_aborted = False
+            if hasattr(cur, 'track_completed_statements'):
+                cur.track_completed_statements = track_object_changes
+                cur.completed_statements = ()
             cur.execute(query, params)
         except psycopg.Error as pe:
             errmsg = self._formatted_exception_msg(pe, formatted_exception_msg)
@@ -1666,6 +1719,11 @@ WHERE db.datname = current_database()""")
                 )
             )
             self.__async_query_error = errmsg
+            if track_object_changes:
+                # Only the cursors of asynchronous connections keep these.
+                for tag, returns_rows in getattr(
+                        cur, 'completed_statements', ()):
+                    self.__add_object_command(tag, returns_rows)
 
             if self.conn and self.conn.closed or self.is_disconnected(pe):
                 raise ConnectionLost(
@@ -2285,6 +2343,8 @@ Failed to reset the connection to the server due to following error:
         result = None
         self.row_count = 0
         self.column_info = None
+        self.__object_commands = []
+        self.__committed_object_commands = None
 
         current_app.logger.log(
             25,
@@ -2315,9 +2375,45 @@ Failed to reset the connection to the server due to following error:
                         result = None
                     except psycopg.Error:
                         result = None
+
+                if self.__track_object_changes:
+                    self.__add_object_command(
+                        cur.statusmessage, cur.description is not None)
             more_result = cur.nextset()
 
         return status, result
+
+    def __add_object_command(self, tag, returns_rows):
+        if tag == 'COMMIT':
+            committed = self.__committed_object_commands or []
+            self.__committed_object_commands = committed + [
+                command for command in self.__object_commands
+                if command not in committed]
+            self.__object_commands = []
+            return
+
+        command = _get_object_command(tag, returns_rows)
+        if command and command not in self.__object_commands:
+            self.__object_commands.append(command)
+
+    def object_commands(self):
+        """
+        This function will return the distinct command tags, such as CREATE
+        TABLE, of the statements in the last polled query that created,
+        altered or dropped database objects. If the query failed, these are
+        the statements before the one that failed. Those followed by a COMMIT
+        are returned by committed_object_commands instead.
+        """
+        return self.__object_commands
+
+    def committed_object_commands(self):
+        """
+        This function will return the same as object_commands, but for the
+        statements before the last COMMIT in the query. It returns None if
+        the query did not commit a transaction, as opposed to an empty list if
+        it did, which may have changed objects in an earlier query.
+        """
+        return self.__committed_object_commands
 
     def status_message(self):
         """
