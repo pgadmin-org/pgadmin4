@@ -22,7 +22,7 @@ from config import PG_DEFAULT_DRIVER
 from pgadmin.browser.server_groups.servers.databases.schemas.utils import \
     SchemaChildModule, parse_rule_definition, VacuumSettings, check_pgstattuple
 from pgadmin.browser.server_groups.servers.utils import parse_priv_from_db, \
-    parse_priv_to_db
+    parse_priv_to_db, parse_seclabels_from_db
 from pgadmin.browser.utils import PGChildNodeView
 from pgadmin.utils.ajax import make_json_response, internal_server_error, \
     make_response as ajax_response, gone
@@ -545,13 +545,7 @@ class ViewNode(PGChildNodeView, VacuumSettings, SchemaDiffViewCompare):
         frmtd_result = dict()
         sec_lbls = []
         if 'seclabels' in result and result['seclabels'] is not None:
-            for sec in result['seclabels']:
-                import re
-                sec = re.search(r'([^=]+)=(.*$)', sec)
-                sec_lbls.append({
-                    'provider': sec.group(1),
-                    'label': sec.group(2)
-                })
+            sec_lbls = parse_seclabels_from_db(result['seclabels'])
 
         frmtd_result.update({"seclabels": sec_lbls})
         return frmtd_result

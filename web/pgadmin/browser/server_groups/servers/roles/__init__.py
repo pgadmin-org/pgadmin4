@@ -15,6 +15,8 @@ from flask import render_template, request, jsonify, current_app
 from flask_babel import gettext as _
 import dateutil.parser as dateutil_parser
 from pgadmin.browser.collection import CollectionNodeModule
+from pgadmin.browser.server_groups.servers.utils import \
+    parse_seclabels_from_db
 from pgadmin.browser.utils import PGChildNodeView
 from pgadmin.utils.ajax import make_json_response, \
     make_response as ajax_response, precondition_required, \
@@ -853,14 +855,7 @@ rolmembership:{
     def _set_seclabels(self, row):
 
         if 'seclabels' in row and row['seclabels'] is not None:
-            res = []
-            for sec in row['seclabels']:
-                sec = re.search(r'([^=]+)=(.*$)', sec)
-                res.append({
-                    'provider': sec.group(1),
-                    'label': sec.group(2)
-                })
-            row['seclabels'] = res
+            row['seclabels'] = parse_seclabels_from_db(row['seclabels'])
 
     def _set_rolemembers(self, row):
 

@@ -7,7 +7,6 @@
 #
 ##########################################################################
 
-import re
 from functools import wraps
 
 import json
@@ -18,7 +17,7 @@ from pgadmin.browser.server_groups import servers
 from config import PG_DEFAULT_DRIVER
 from pgadmin.browser.collection import CollectionNodeModule, PGChildModule
 from pgadmin.browser.server_groups.servers.utils import parse_priv_from_db, \
-    parse_priv_to_db
+    parse_priv_to_db, parse_seclabels_from_db
 from pgadmin.browser.utils import PGChildNodeView
 from pgadmin.utils.ajax import make_json_response, internal_server_error, \
     make_response as ajax_response, gone, bad_request
@@ -409,12 +408,7 @@ class SchemaView(PGChildNodeView):
         # Need to format security labels according to client js collection
         seclabels = []
         if 'seclabels' in data and data['seclabels'] is not None:
-            for sec in data['seclabels']:
-                sec = re.search(r'([^=]+)=(.*$)', sec)
-                seclabels.append({
-                    'provider': sec.group(1),
-                    'label': sec.group(2)
-                })
+            seclabels = parse_seclabels_from_db(data['seclabels'])
 
         data['seclabels'] = seclabels
 

@@ -15,6 +15,8 @@ import pgadmin.browser.server_groups.servers.databases as database
 from flask import render_template, request, jsonify
 from flask_babel import gettext
 from pgadmin.browser.collection import CollectionNodeModule
+from pgadmin.browser.server_groups.servers.utils import \
+    parse_seclabels_from_db
 from pgadmin.browser.utils import PGChildNodeView
 from pgadmin.utils.ajax import make_json_response, internal_server_error, \
     make_response as ajax_response, gone, bad_request
@@ -316,12 +318,7 @@ class EventTriggerView(PGChildNodeView, SchemaDiffObjectCompare):
         """
         seclabels = []
         if 'seclabels' in result and result['seclabels'] is not None:
-            for sec in result['seclabels']:
-                sec = re.search(r'([^=]+)=(.*$)', sec)
-                seclabels.append({
-                    'provider': sec.group(1),
-                    'label': sec.group(2)
-                })
+            seclabels = parse_seclabels_from_db(result['seclabels'])
 
         result['seclabels'] = seclabels
         return result
