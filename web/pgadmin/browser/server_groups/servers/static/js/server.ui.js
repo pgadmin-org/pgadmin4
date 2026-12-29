@@ -489,13 +489,11 @@ export default class ServerSchema extends BaseUISchema {
       // skipping connection_string_result in connection-string mode.
       const currentParams = this.state.data.connection_params || [];
       const beforeParams = state.connection_params || [];
-      const paramsToApply = _.omitBy(res.data, (_v, name)=>{
-        if(name in CONNECTION_STRING_FIELDS) return false;
-        return !_.isEqual(
-          _.find(currentParams, {name}),
-          _.find(beforeParams, {name}));
-      });
-      this.applyConnectionString(paramsToApply);
+      const editedParams = _.uniq(
+        _.map([...currentParams, ...beforeParams], 'name')
+      ).filter((name)=>!(name in CONNECTION_STRING_FIELDS) && !_.isEqual(
+        _.find(currentParams, {name}), _.find(beforeParams, {name})));
+      this.applyConnectionString(_.omit(res.data, editedParams), editedParams);
     } catch (err) {
       if(isOutdated()) return;
       result.error = parseApiError(err);
@@ -503,7 +501,9 @@ export default class ServerSchema extends BaseUISchema {
     this.state.setUnpreparedData(['connection_string_result'], result);
   }
 
-  applyConnectionString(params) {
+  // Parameters named in keepParams were edited by hand while the string was
+  // read, and are left as they are.
+  applyConnectionString(params, keepParams=[]) {
     const data = this.state.data;
     // What the previous connection string set in the Parameters tab, kept in
     // form state so Reset clears it.
@@ -511,6 +511,7 @@ export default class ServerSchema extends BaseUISchema {
     // Undo what the previous connection string did to the parameters, other
     // than those changed since.
     const current = (data.connection_params || []).map((row)=>{
+      if(keepParams.includes(row.name)) return row;
       const replaced = replacedParams[row.name];
       return replaced?.value === row.value ? replaced.original : row;
     }).filter(Boolean);

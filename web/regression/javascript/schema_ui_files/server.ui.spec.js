@@ -810,6 +810,40 @@ describe('ServerSchema', ()=>{
         expect(param(schema, 'sslmode')).toBe('verify-full');
       });
 
+      describe('a parameter set back by hand during a slow read', ()=>{
+        const setParam = (schema, value)=>act(()=>schema.state.setUnpreparedData(
+          ['connection_params'], schema.state.data.connection_params.map((r)=>(
+            r.name == 'sslmode' ? {...r, value} : r))));
+        const check = async (second)=>{
+          let answer;
+          networkMock.onPost(url).replyOnce(200, {success: 1, data: {
+            host: 'a', sslmode: 'require',
+          }}).onPost(url).replyOnce(()=>new Promise((resolve)=>{
+            answer = ()=>resolve([200, {success: 1, data: second}]);
+          }));
+          const {schema, ctrl, user} = await open();
+          await useString(user);
+          await paste(ctrl, user, 'host=a sslmode=require');
+          await waitForRead(()=>expect(save()).toBeEnabled());
+          setParam(schema, 'verify-full');
+
+          await paste(ctrl, user, 'host=b');
+          await waitForRead(()=>expect(answer).toBeDefined());
+          setParam(schema, 'require');
+          await act(async ()=>{ answer(); });
+          await waitForRead(()=>expect(schema.state.data.host).toBe('b'));
+          expect(param(schema, 'sslmode')).toBe('require');
+        };
+
+        it('is kept when the string has it too', async ()=>{
+          await check({host: 'b', sslmode: 'require'});
+        });
+
+        it('is kept when the string does not have it', async ()=>{
+          await check({host: 'b'});
+        });
+      });
+
       it('keeps a parameter changed by hand when another string is used', async ()=>{
         networkMock.onPost(url).replyOnce(200, {success: 1, data: parsed})
           .onPost(url).replyOnce(200, {success: 1, data: {host: 'other'}});
