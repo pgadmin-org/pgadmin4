@@ -470,12 +470,14 @@ describe('TreeSync', () => {
     await open(...TABLES);
     await open('Servers', 'PG', 'Login/Group Roles');
 
-    let releaseFirst;
+    let firstStarted, releaseFirst;
+    const started = new Promise((resolve) => { firstStarted = resolve; });
     let tableRequests = 0;
     api.onGet('/browser/table/nodes/1/1/5/2200/').reply(() => {
       tableRequests++;
       urls.push('/browser/table/nodes/1/1/5/2200/');
       if (tableRequests === 1) {
+        firstStarted();
         return new Promise((resolve) => {
           releaseFirst = () => resolve([200, {data: _copy(tables)}]);
         });
@@ -485,8 +487,7 @@ describe('TreeSync', () => {
 
     urls.length = 0;
     const p1 = sync.sync(1, 5, ['CREATE TABLE']);
-    // Wait until the first sync is waiting on the Tables request.
-    await settle(() => Promise.resolve());
+    await started;
 
     tables = [...tables, table(16003, 'merged_table')];
     roles = [...roles, node('role', 11, 1, 'analyst', false)];

@@ -148,13 +148,16 @@ describe('ResultSetUtils object changes', () => {
   });
 
   it('ignores object changes from a stale poll after the connection is changed', async () => {
-    let resolveStale;
-    api.get.mockImplementationOnce(() => new Promise((resolve) => {
-      resolveStale = resolve;
-    }));
+    let pollStarted, resolveStale;
+    const started = new Promise((resolve) => { pollStarted = resolve; });
+    api.get.mockImplementationOnce(() => {
+      pollStarted();
+      return new Promise((resolve) => {
+        resolveStale = resolve;
+      });
+    });
     const stalePoll = rsu.pollForResult(jest.fn(), jest.fn(), jest.fn(), null, {});
-    // Let setTimeout in poll() invoke api.get before switching connections.
-    await new Promise((resolve) => setTimeout(resolve, 10));
+    await started;
 
     rsu.setTransId(5678);
     resolveStale({data: {success: 1, data: {
@@ -171,12 +174,16 @@ describe('ResultSetUtils object changes', () => {
   });
 
   it('ignores object changes from a stale failed poll after the connection is changed', async () => {
-    let resolveStale;
-    api.get.mockImplementationOnce(() => new Promise((resolve) => {
-      resolveStale = resolve;
-    }));
+    let pollStarted, resolveStale;
+    const started = new Promise((resolve) => { pollStarted = resolve; });
+    api.get.mockImplementationOnce(() => {
+      pollStarted();
+      return new Promise((resolve) => {
+        resolveStale = resolve;
+      });
+    });
     const stalePoll = rsu.pollForResult(jest.fn(), jest.fn(), jest.fn(), null, {});
-    await new Promise((resolve) => setTimeout(resolve, 10));
+    await started;
 
     rsu.setTransId(5678);
     resolveStale({headers: {'content-type': 'application/json'}, data: {

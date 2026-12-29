@@ -20,7 +20,8 @@ from pgadmin.browser.server_groups.servers.databases.tests import utils as \
 from pgadmin.tools.sqleditor.command import QueryToolCommand
 from pgadmin.tools.sqleditor.tests.execute_query_test_utils \
     import async_poll
-from pgadmin.utils.driver.psycopg3.connection import _get_object_command
+from pgadmin.utils.driver.psycopg3.connection import Connection, \
+    _get_object_command
 from pgadmin.utils.driver.psycopg3.cursor import AsyncDictCursor
 from pgadmin.utils.preferences import Preferences
 from pgadmin.utils.route import BaseTestGenerator
@@ -172,6 +173,8 @@ class ObjectChangesUnitTest(BaseTestGenerator):
          dict(test='ignored_tags')),
         ('AsyncDictCursor skips recording statements when tracking is off',
          dict(test='cursor_tracking')),
+        ('Connection.poll skips collecting commands when tracking is off',
+         dict(test='connection_tracking')),
     ]
 
     def runTest(self):
@@ -225,3 +228,33 @@ class ObjectChangesUnitTest(BaseTestGenerator):
         cur.track_completed_statements = True
         cur._check_results([res])
         self.assertEqual(cur.completed_statements, [('CREATE TABLE', False)])
+
+    def _test_connection_tracking(self):
+        cur = MagicMock()
+        cur.closed = False
+        cur.description = None
+        cur.get_rowcount.return_value = -1
+        cur.statusmessage = 'CREATE TABLE'
+        cur.nextset.return_value = False
+
+        conn = object.__new__(Connection)
+        conn.conn = MagicMock()
+        conn.conn.info.transaction_status = 0
+        conn.conn.pgconn.error_message = b''
+        conn._Connection__async_cursor = cur
+        conn._Connection__async_query_error = None
+        conn._Connection__async_query_id = '1'
+        conn._Connection__track_object_changes = False
+        conn._Connection__object_commands = []
+        conn._Connection__committed_object_commands = None
+
+        with self.app.app_context():
+            status, _ = conn.poll(no_result=True)
+            self.assertEqual(status, 1)
+            self.assertEqual(conn.object_commands(), [])
+            self.assertIsNone(conn.committed_object_commands())
+
+            conn._Connection__track_object_changes = True
+            status, _ = conn.poll(no_result=True)
+            self.assertEqual(status, 1)
+            self.assertEqual(conn.object_commands(), ['CREATE TABLE'])
