@@ -137,7 +137,7 @@ describe('ImportExportSchema', ()=>{
       expect(export19.format).toBe('json');
     });
 
-    it('forces is_import to false on load for query export so json remains available on PG 19+', ()=>{
+    it('forces is_import and freeze to false on load for query export so json remains available on PG 19+', ()=>{
       const schema19 = new ImportExportSchema({
         columns: ()=>[],
         isQueryExport: true,
@@ -146,10 +146,12 @@ describe('ImportExportSchema', ()=>{
       const queryExportAfterImport = {
         is_query_export: true,
         is_import: true,
+        freeze: true,
         format: 'csv',
       };
       schema19.initialise(queryExportAfterImport);
       expect(queryExportAfterImport.is_import).toBe(false);
+      expect(queryExportAfterImport.freeze).toBe(false);
       const opts = formatField(schema19).type(queryExportAfterImport).options.map((o)=>o.value);
       expect(opts).toContain('json');
       expect(forceArrayField(schema19).disabled({...queryExportAfterImport, format: 'json'})).toBe(false);

@@ -59,6 +59,7 @@ export default class ImportExportSchema extends BaseUISchema {
   initialise(state) {
     if (state && (state.is_query_export || this.isQueryExport)) {
       state.is_import = false;
+      state.freeze = false;
     }
     if (state?.format === 'json' &&
         (state.is_import || !this.supportsVersion(190000))) {
