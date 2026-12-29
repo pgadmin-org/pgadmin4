@@ -462,14 +462,17 @@ export default class ServerSchema extends BaseUISchema {
   async readConnectionString(state) {
     const connectionString = state.new_connection_string;
     const readId = this.lastReadId = _.uniqueId('read');
-    const getFields = (data)=>_.pick(data, _.values(CONNECTION_STRING_FIELDS));
-    const fieldsBefore = getFields(state);
-    // Do not undo a reset of the dialog, or what was typed in the fields.
+    const getSnapshot = (data)=>({
+      ..._.pick(data, _.values(CONNECTION_STRING_FIELDS)),
+      connection_params: data.connection_params,
+    });
+    const fieldsBefore = getSnapshot(state);
+    // Do not undo a reset of the dialog, or edits made in Fields mode.
     const isOutdated = ()=>{
       const data = this.state.data;
       return this.lastReadId != readId ||
         data.new_connection_string != connectionString ||
-        (this.isUsingFields(data) && !_.isEqual(getFields(data), fieldsBefore));
+        (this.isUsingFields(data) && !_.isEqual(getSnapshot(data), fieldsBefore));
     };
 
     await new Promise((resolve)=>setTimeout(resolve, READ_CONNECTION_STRING_DELAY));
@@ -482,7 +485,17 @@ export default class ServerSchema extends BaseUISchema {
         {connection_string: connectionString}
       );
       if(isOutdated()) return;
-      this.applyConnectionString(res.data);
+      // Preserve parameter rows edited while the read was in flight without
+      // skipping connection_string_result in connection-string mode.
+      const currentParams = this.state.data.connection_params || [];
+      const beforeParams = state.connection_params || [];
+      const paramsToApply = _.omitBy(res.data, (_v, name)=>{
+        if(name in CONNECTION_STRING_FIELDS) return false;
+        return !_.isEqual(
+          _.find(currentParams, {name}),
+          _.find(beforeParams, {name}));
+      });
+      this.applyConnectionString(paramsToApply);
     } catch (err) {
       if(isOutdated()) return;
       result.error = parseApiError(err);
@@ -1054,12 +1067,16 @@ export default class ServerSchema extends BaseUISchema {
     setError('new_connection_string', null);
 
     if (isEmptyString(state.service)) {
-      const hostaddr = _.find(state.connection_params, (p)=>p.name == 'hostaddr')?.value;
+      // SSH tunneling forwards to state.host and ignores hostaddr.
+      const hostaddr = state.use_ssh_tunnel ? null :
+        _.find(state.connection_params, (p)=>p.name == 'hostaddr')?.value;
       if(isEmptyString(state.host) && isEmptyString(hostaddr)) {
         if (this.isUsingConnectionString(state)) {
           setError(
             'new_connection_string',
-            gettext('The connection string must specify a host, host address, or service.')
+            state.use_ssh_tunnel ?
+              gettext('The connection string must specify a host when SSH tunneling is enabled.') :
+              gettext('The connection string must specify a host, host address, or service.')
           );
         } else {
           setError('host', gettext('Either Host name or Service must be specified.'));

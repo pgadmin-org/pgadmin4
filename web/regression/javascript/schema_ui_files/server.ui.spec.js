@@ -101,6 +101,17 @@ describe('ServerSchema', ()=>{
     hostaddrState.connection_params = [{name: 'hostaddr', value: '   ', keyword: 'hostaddr'}];
     expect(schemaObj.validate(hostaddrState, setError)).toBe(true);
     expect(setError).toHaveBeenCalledWith('host', 'Either Host name or Service must be specified.');
+
+    // With SSH tunneling enabled, hostaddr alone is not accepted.
+    setError.mockClear();
+    const sshHostaddrState = {
+      gid: 1, host: '', username: 'postgres', port: 5432,
+      use_ssh_tunnel: true, tunnel_host: 'bastion', tunnel_port: 22,
+      tunnel_username: 'sshuser', tunnel_keep_alive: 0,
+      connection_params: [{name: 'hostaddr', value: '192.0.2.10', keyword: 'hostaddr'}],
+    };
+    expect(schemaObj.validate(sshHostaddrState, setError)).toBe(true);
+    expect(setError).toHaveBeenCalledWith('host', 'Either Host name or Service must be specified.');
   });
 
   describe('password exec command', ()=>{
@@ -763,6 +774,42 @@ describe('ServerSchema', ()=>{
         expect(input(ctrl, 'username')).toHaveValue('me');
       });
 
+      it('does not overwrite parameters edited in Fields mode during a slow read', async ()=>{
+        let answer;
+        networkMock.onPost(url).reply(()=>new Promise((resolve)=>{
+          answer = ()=>resolve([200, {success: 1, data: parsed}]);
+        }));
+        const {schema, ctrl, user} = await open();
+        await useString(user);
+        await paste(ctrl, user, uri);
+        await waitForRead(()=>expect(answer).toBeDefined());
+        await useFields(user);
+        act(()=>schema.state.setUnpreparedData(['connection_params'],
+          schema.state.data.connection_params.map((r)=>(
+            r.name == 'sslmode' ? {...r, value: 'verify-full'} : r))));
+        await act(async ()=>{ answer(); await new Promise((r)=>setTimeout(r, 50)); });
+        expect(param(schema, 'sslmode')).toBe('verify-full');
+        expect(input(ctrl, 'host')).toHaveValue('');
+      });
+
+      it('keeps a parameter edited in string mode during a slow read without sticking', async ()=>{
+        let answer;
+        networkMock.onPost(url).reply(()=>new Promise((resolve)=>{
+          answer = ()=>resolve([200, {success: 1, data: parsed}]);
+        }));
+        const {schema, ctrl, user} = await open();
+        await useString(user);
+        await paste(ctrl, user, uri);
+        await waitForRead(()=>expect(answer).toBeDefined());
+        act(()=>schema.state.setUnpreparedData(['connection_params'],
+          schema.state.data.connection_params.map((r)=>(
+            r.name == 'sslmode' ? {...r, value: 'verify-full'} : r))));
+        await act(async ()=>{ answer(); });
+        await waitForRead(()=>expect(save()).toBeEnabled());
+        expect(schema.state.data.host).toBe('db.example.com');
+        expect(param(schema, 'sslmode')).toBe('verify-full');
+      });
+
       it('keeps a parameter changed by hand when another string is used', async ()=>{
         networkMock.onPost(url).replyOnce(200, {success: 1, data: parsed})
           .onPost(url).replyOnce(200, {success: 1, data: {host: 'other'}});
@@ -811,6 +858,25 @@ describe('ServerSchema', ()=>{
         await waitForRead(()=>expect(save()).toBeEnabled());
         expect(schema.state.data.host).toBe('');
         expect(param(schema, 'hostaddr')).toBe('127.0.0.1');
+      });
+
+      it('requires a host for hostaddr-only strings when SSH tunneling is enabled', async ()=>{
+        networkMock.onPost(url).reply(200, {success: 1, data: {
+          hostaddr: '192.0.2.10', user: 'u',
+        }});
+        const {schema, ctrl, user} = await open();
+        act(()=>{
+          schema.state.setUnpreparedData(['use_ssh_tunnel'], true);
+          schema.state.setUnpreparedData(['tunnel_host'], 'bastion');
+          schema.state.setUnpreparedData(['tunnel_port'], 22);
+          schema.state.setUnpreparedData(['tunnel_username'], 'sshuser');
+        });
+        await useString(user);
+        await paste(ctrl, user, 'hostaddr=192.0.2.10 user=u');
+        expect(await screen.findByText(
+          'The connection string must specify a host when SSH tunneling is enabled.',
+          {}, {timeout: 5000})).toBeInTheDocument();
+        expect(save()).toBeDisabled();
       });
 
       it('explains when a connection string has no host, hostaddr, or service', async ()=>{
