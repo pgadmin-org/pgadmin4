@@ -88,6 +88,19 @@ describe('ServerSchema', ()=>{
 
     state.tunnel_keep_alive = 0;
     expect(schemaObj.validate(state, setError)).toBe(false);
+
+    // hostaddr in connection_params satisfies the host requirement.
+    setError.mockClear();
+    const hostaddrState = {
+      gid: 1, host: '', username: 'postgres', port: 5432,
+      connection_params: [{name: 'hostaddr', value: '127.0.0.1', keyword: 'hostaddr'}],
+    };
+    expect(schemaObj.validate(hostaddrState, setError)).toBe(false);
+    expect(setError).toHaveBeenCalledWith('host', null);
+
+    hostaddrState.connection_params = [{name: 'hostaddr', value: '   ', keyword: 'hostaddr'}];
+    expect(schemaObj.validate(hostaddrState, setError)).toBe(true);
+    expect(setError).toHaveBeenCalledWith('host', 'Either Host name or Service must be specified.');
   });
 
   describe('password exec command', ()=>{
@@ -566,7 +579,12 @@ describe('ServerSchema', ()=>{
       beforeEach(()=>{
         networkMock = new MockAdapter(axios);
         origNotifier = pgAdmin.Browser.notifier;
-        pgAdmin.Browser.notifier = {warningText: jest.fn()};
+        pgAdmin.Browser.notifier = {
+          warningText: jest.fn(),
+          success: jest.fn(),
+          error: jest.fn(),
+          pgNotifier: jest.fn(),
+        };
       });
 
       afterEach(()=>{
@@ -583,6 +601,22 @@ describe('ServerSchema', ()=>{
         fieldNames.forEach((id)=>{
           expect(_.find(fields, (f)=>f.id==id).visible({id: 1})).toBe(true);
         });
+      });
+
+      it('keeps initial focus on the host field when Fields is selected', async ()=>{
+        const {ctrl, user} = await open();
+        await waitFor(()=>{
+          expect(document.activeElement).toBe(input(ctrl, 'host'));
+        }, {timeout: 1000});
+
+        // When Connection string is selected, returning to the tab focuses
+        // the connection string input rather than the switch button.
+        await useString(user);
+        await user.click(screen.getByRole('tab', {name: 'General'}));
+        await user.click(screen.getByRole('tab', {name: 'Connection'}));
+        await waitFor(()=>{
+          expect(document.activeElement).toBe(input(ctrl, 'new_connection_string'));
+        }, {timeout: 1000});
       });
 
       it('shows either the fields or the connection string', async ()=>{
@@ -615,11 +649,34 @@ describe('ServerSchema', ()=>{
           host: 'db.example.com', port: 5433, db: 'mydatabase',
           username: 'scott', password: 'tiger',
         }));
+        expect(data).not.toHaveProperty('new_connection_string');
         expect(data.connection_params).toEqual([
           expect.objectContaining(row('sslmode', 'require')),
           expect.objectContaining(row('connect_timeout', 10)),
         ]);
         expect(pgAdmin.Browser.notifier.warningText).not.toHaveBeenCalled();
+      });
+
+      it('leaves the connection string out of Test Connection requests', async ()=>{
+        const testUrl = '/browser/server/test_connection/1/';
+        networkMock.onPost(url).reply(200, {success: 1, data: parsed});
+        networkMock.onPost(testUrl).reply(200, {success: 1, info: 'Connection successful.'});
+        const {ctrl, user} = await open();
+        await useString(user);
+        await paste(ctrl, user, uri);
+        await waitForRead(()=>expect(save()).toBeEnabled());
+
+        await user.click(screen.getByRole('button', {name: 'Test Connection'}));
+        await waitFor(()=>{
+          expect(pgAdmin.Browser.notifier.success).toHaveBeenCalledWith('Connection successful.');
+        });
+        const testReq = networkMock.history.post.find((r)=>r.url == testUrl);
+        const sent = JSON.parse(testReq.data);
+        expect(sent).toEqual(expect.objectContaining({
+          host: 'db.example.com', port: 5433, db: 'mydatabase',
+          username: 'scott', password: 'tiger',
+        }));
+        expect(sent).not.toHaveProperty('new_connection_string');
       });
 
       it('shows its values when switching to the fields', async ()=>{
@@ -720,6 +777,53 @@ describe('ServerSchema', ()=>{
         await paste(ctrl, user, 'host=other');
         await waitForRead(()=>expect(schema.state.data.host).toBe('other'));
         expect(param(schema, 'sslmode')).toBe('verify-full');
+      });
+
+      it('does not restore parameters from before a Reset', async ()=>{
+        networkMock.onPost(url).replyOnce(200, {success: 1, data: {
+          host: 'a', sslmode: 'prefer',
+        }}).onPost(url).replyOnce(200, {success: 1, data: {host: 'b'}});
+        const {schema, ctrl, user} = await open();
+        act(()=>schema.state.setUnpreparedData(['connection_params'],
+          schema.state.data.connection_params.map((r)=>(
+            r.name == 'sslmode' ? {...r, value: 'disable'} : r))));
+
+        await useString(user);
+        await paste(ctrl, user, 'host=a sslmode=prefer');
+        await waitForRead(()=>expect(save()).toBeEnabled());
+        expect(param(schema, 'sslmode')).toBe('prefer');
+
+        await user.click(screen.getByRole('button', {name: 'Reset'}));
+        await user.click(screen.getByRole('tab', {name: 'Connection'}));
+        await useString(user);
+        await paste(ctrl, user, 'host=b');
+        await waitForRead(()=>expect(schema.state.data.host).toBe('b'));
+        expect(param(schema, 'sslmode')).toBe('prefer');
+      });
+
+      it('accepts a connection string with hostaddr and no host', async ()=>{
+        networkMock.onPost(url).reply(200, {success: 1, data: {
+          hostaddr: '127.0.0.1', user: 'u',
+        }});
+        const {schema, ctrl, user} = await open();
+        await useString(user);
+        await paste(ctrl, user, 'hostaddr=127.0.0.1 user=u');
+        await waitForRead(()=>expect(save()).toBeEnabled());
+        expect(schema.state.data.host).toBe('');
+        expect(param(schema, 'hostaddr')).toBe('127.0.0.1');
+      });
+
+      it('explains when a connection string has no host, hostaddr, or service', async ()=>{
+        networkMock.onPost(url).reply(200, {success: 1, data: {
+          dbname: 'postgres', user: 'postgres',
+        }});
+        const {ctrl, user} = await open();
+        await useString(user);
+        await paste(ctrl, user, 'dbname=postgres user=postgres');
+        expect(await screen.findByText(
+          'The connection string must specify a host, host address, or service.',
+          {}, {timeout: 5000})).toBeInTheDocument();
+        expect(save()).toBeDisabled();
       });
 
       it('reads the string again for another authentication method', async ()=>{

@@ -356,7 +356,6 @@ export default class ServerSchema extends BaseUISchema {
       save_tunnel_password: false,
       connection_string: undefined,
       connect_using: CONNECT_USING_FIELDS,
-      new_connection_string: '',
       connection_params: [
         {'name': 'sslmode', 'value': 'prefer', 'keyword': 'sslmode'},
         {'name': 'connect_timeout', 'value': 10, 'keyword': 'connect_timeout'}],
@@ -372,9 +371,6 @@ export default class ServerSchema extends BaseUISchema {
     this.authMethod = AUTH_METHOD_PASSWORD;
     this.paramSchema.vnameOptions = ()=>getConnectionParametersForAuthMethod(this.authMethod);
     this.tagsSchema = new TagsSchema();
-    // What the connection string set in the Parameters tab, by name: its value
-    // and the row it replaced, if any.
-    this.replacedParams = {};
     this.userId = userId;
     _.bindAll(this, 'isShared', 'isUsingConnectionString', 'isUsingFields');
   }
@@ -496,21 +492,26 @@ export default class ServerSchema extends BaseUISchema {
 
   applyConnectionString(params) {
     const data = this.state.data;
+    // What the previous connection string set in the Parameters tab, kept in
+    // form state so Reset clears it.
+    const replacedParams = data.connection_string_replaced_params || {};
     // Undo what the previous connection string did to the parameters, other
     // than those changed since.
     const current = (data.connection_params || []).map((row)=>{
-      const replaced = this.replacedParams[row.name];
+      const replaced = replacedParams[row.name];
       return replaced?.value === row.value ? replaced.original : row;
     }).filter(Boolean);
     const {fields, connectionParams, ignored} = connectionStringToFields(
       params, current, data.auth_method);
 
-    this.replacedParams = {};
+    const nextReplacedParams = {};
     _.difference(connectionParams, current).forEach((row)=>{
-      this.replacedParams[row.name] = {
+      nextReplacedParams[row.name] = {
         value: row.value, original: _.find(current, (r)=>r.name == row.name),
       };
     });
+    this.state.setUnpreparedData(
+      ['connection_string_replaced_params'], nextReplacedParams);
 
     // The parameters first, as a change of host may adjust them.
     this.state.setUnpreparedData(['connection_params'], connectionParams);
@@ -658,8 +659,11 @@ export default class ServerSchema extends BaseUISchema {
         ],
       }, {
         // Not connection_string: copying a server would fill that in.
+        // Excluded so the raw string (including any password) is not sent in
+        // Save or Test Connection requests.
         id: 'new_connection_string', label: gettext('Connection string'),
         type: 'multiline', group: gettext('Connection'), mode: ['create'],
+        exclude: true, initialFocus: true,
         controlProps: {
           multiline: true,
           placeholder: 'postgresql://user:password@host:5432/database',
@@ -679,7 +683,7 @@ export default class ServerSchema extends BaseUISchema {
       }, {
         id: 'host', label: gettext('Host name/address'), type: 'text', group: gettext('Connection'),
         mode: ['properties', 'edit', 'create'], disabled: obj.isShared,
-        visible: obj.isUsingFields,
+        visible: obj.isUsingFields, initialFocus: true,
         depChange: (state)=>{
           if(obj.origData.host != state.host && !obj.isNew(state) && state.connected){
             obj.informText = gettext(
@@ -1050,9 +1054,16 @@ export default class ServerSchema extends BaseUISchema {
     setError('new_connection_string', null);
 
     if (isEmptyString(state.service)) {
-      errmsg = gettext('Either Host name or Service must be specified.');
-      if(isEmptyString(state.host)) {
-        setError('host', errmsg);
+      const hostaddr = _.find(state.connection_params, (p)=>p.name == 'hostaddr')?.value;
+      if(isEmptyString(state.host) && isEmptyString(hostaddr)) {
+        if (this.isUsingConnectionString(state)) {
+          setError(
+            'new_connection_string',
+            gettext('The connection string must specify a host, host address, or service.')
+          );
+        } else {
+          setError('host', gettext('Either Host name or Service must be specified.'));
+        }
         return true;
       } else {
         setError('host', null);
