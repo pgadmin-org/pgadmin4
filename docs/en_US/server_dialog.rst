@@ -95,9 +95,14 @@ Use the fields in the *Connection* tab to configure a connection:
     in the Postgres documentation.
 
   The server is saved with the values of the connection string, not with the
-  string itself. Select *Fields* to view or change them. Parameters that do not
-  have a field in the *Connection* tab, such as *sslmode*, are added to the
-  *Parameters* tab.
+  string itself. Select *Fields* to view or change them. Applying a connection
+  string replaces what is already in the connection fields and resets any field
+  it leaves out, including a password that has already been typed, to its
+  default; if the string omits ``dbname``, the maintenance database defaults to
+  ``postgres`` rather than the username. Parameters that do not have a field in
+  the *Connection* tab, such as *sslmode*, are added to the *Parameters* tab if
+  they are offered for the selected authentication method; any unavailable
+  parameters are ignored with a warning.
 * Specify the IP address of the server host, or the fully qualified domain
   name in the *Host name/address* field. If you provide a unix domain socket,
   the directory name must begin with a "/".
