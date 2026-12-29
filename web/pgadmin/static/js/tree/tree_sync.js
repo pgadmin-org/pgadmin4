@@ -13,14 +13,6 @@ import gettext from 'sources/gettext';
 import getApiInstance, { parseApiError } from '../api_instance';
 import usePreferences from '../../../preferences/static/js/store';
 
-// Objects that belong to the server rather than to a database, and the
-// collection node that lists them.
-const SERVER_COLLECTIONS = {
-  'DATABASE': 'coll-database',
-  'ROLE': 'coll-role',
-  'TABLESPACE': 'coll-tablespace',
-};
-
 /*
  * Brings the loaded part of the Object Explorer up to date after objects were
  * changed outside of it. Unlike a refresh, which reloads a node and collapses
@@ -35,31 +27,89 @@ export class TreeSync {
 
   // Commands are the command tags of the statements which were run, such as
   // CREATE TABLE. One sync runs at a time for each server, as they change the
-  // same nodes.
+  // same nodes. Updates waiting for the same server and database are merged.
   sync(sid, did, commands) {
-    this.queues[sid] = (this.queues[sid] ?? Promise.resolve())
-      .then(() => this.syncObjects(sid, did, commands))
-      .catch((error) => {
-        // What is shown may be out of date until the user refreshes it.
-        console.error(error);
-        this.pgBrowser.notifier.errorText(
-          gettext('Failed to update the Object Explorer: %s', parseApiError(error)));
-      });
-    return this.queues[sid];
+    if (!commands?.length) return Promise.resolve();
+
+    let queue = this.queues[sid];
+    if (!queue) {
+      queue = this.queues[sid] = {running: false, pending: []};
+    }
+
+    let entry = queue.pending.find((item) => item.did == did);
+    if (entry) {
+      entry.commands = _.union(entry.commands, commands);
+    } else {
+      let resolve;
+      const promise = new Promise((res) => { resolve = res; });
+      entry = {did, commands: _.uniq(commands), promise, resolve};
+      queue.pending.push(entry);
+    }
+
+    if (!queue.running) {
+      this.drainQueue(sid);
+    }
+    return entry.promise;
+  }
+
+  async drainQueue(sid) {
+    const queue = this.queues[sid];
+    if (!queue || queue.running) return;
+    queue.running = true;
+    try {
+      while (queue.pending.length > 0) {
+        const entry = queue.pending.shift();
+        try {
+          await this.syncObjects(sid, entry.did, entry.commands);
+        } catch (error) {
+          // What is shown may be out of date until the user refreshes it.
+          console.error(error);
+          this.pgBrowser.notifier.errorText(
+            gettext('Failed to update the Object Explorer: %s', parseApiError(error)));
+        } finally {
+          entry.resolve();
+        }
+      }
+    } finally {
+      queue.running = false;
+      if (queue.pending.length === 0) {
+        delete this.queues[sid];
+      }
+    }
+  }
+
+  // Maps the SQL object name (e.g. DATABASE, RESOURCE GROUP) of each
+  // collection directly below a server to its collection type.
+  serverCollections() {
+    const nodes = this.pgBrowser.Nodes ?? {};
+    const collections = {};
+    for (const [type, def] of Object.entries(nodes)) {
+      if (!def?.is_collection || !def.node) continue;
+      const nodeDef = nodes[def.node];
+      const parents = _.castArray(nodeDef?.parent_type ?? []);
+      if (parents.includes('server')) {
+        const object = (def.sql_object ?? nodeDef.sql_object ?? def.node)
+          .replaceAll('_', ' ').toUpperCase();
+        collections[object] = type;
+      }
+    }
+    return collections;
   }
 
   async syncObjects(sid, did, commands) {
     const server = this.findServer(sid);
     if (!server) return;
 
+    const serverCollections = this.serverCollections();
     const collections = _.uniq(commands.map(
-      (command) => SERVER_COLLECTIONS[command.split(' ').pop()]
+      (command) => serverCollections[command.replace(/^(CREATE|ALTER|DROP) /, '')]
     ));
+    const errors = [];
 
     for (const type of _.compact(collections)) {
       const collection = this.findChild(server, (d) => d._type === type);
       if (collection) {
-        await this.syncNode(collection, false);
+        await this.syncNode(collection, false, errors);
       }
     }
 
@@ -68,12 +118,17 @@ export class TreeSync {
       const databases = this.findChild(server, (d) => d._type === 'coll-database');
       const database = databases && this.findChild(databases, (d) => d._id == did);
       if (database) {
-        await this.syncNode(database);
+        await this.syncNode(database, true, errors);
       }
     }
 
     // Menus may depend on the nodes which were changed.
     this.pgBrowser.enable_disable_menus();
+
+    if (errors.length > 0) {
+      this.pgBrowser.notifier.errorText(
+        gettext('Failed to update the Object Explorer: %s', parseApiError(errors[0])));
+    }
   }
 
   findChild(item, condition) {
@@ -89,13 +144,22 @@ export class TreeSync {
     return null;
   }
 
-  async syncNode(item, recurse=true) {
+  // Whether the item and every ancestor below the root are open.
+  isVisible(item) {
+    const tree = this.pgBrowser.tree;
+    for (let node = item; node && !tree.isRootNode(node); node = node.parent) {
+      if (!tree.isOpen(node)) return false;
+    }
+    return true;
+  }
+
+  async syncNode(item, recurse=true, errors=[]) {
     const tree = this.pgBrowser.tree;
 
     if (item.type !== FileType.Directory) return;
 
     // Children which are not shown are loaded again when the node is opened.
-    if (!tree.isOpen(item)) {
+    if (!this.isVisible(item)) {
       await this.unload(item);
       return;
     }
@@ -103,12 +167,18 @@ export class TreeSync {
     // The collections below an object only change when empty ones are hidden.
     if (tree.itemData(item)._type.startsWith('coll-') || usePreferences.getState()
       .getPreferences('browser', 'show_empty_coll_nodes')?.value === false) {
-      await this.syncChildren(item);
+      try {
+        await this.syncChildren(item);
+      } catch (error) {
+        console.error(error);
+        errors.push(error);
+        return;
+      }
     }
 
     if (recurse) {
       for (const child of tree.children(item) ?? []) {
-        await this.syncNode(child);
+        await this.syncNode(child, true, errors);
       }
     }
   }
@@ -116,12 +186,20 @@ export class TreeSync {
   async unload(item) {
     const tree = this.pgBrowser.tree;
 
-    if (!item.children) return;
+    if (!item.children) {
+      if (tree.isOpen(item)) {
+        await tree.close(item);
+      }
+      return;
+    }
 
     if (item.children.some((child) => this.hasSelection(child))) {
       await tree.select(item);
     }
     if (item.children.length === 0) {
+      if (tree.isOpen(item)) {
+        await tree.close(item);
+      }
       item._children = null;
     } else {
       await tree.unload(item);
@@ -144,7 +222,7 @@ export class TreeSync {
 
     // The node may have been closed or removed in the meantime.
     if (item.disposed) return;
-    if (!tree.isOpen(item)) {
+    if (!this.isVisible(item)) {
       await this.unload(item);
       return;
     }
@@ -177,7 +255,7 @@ export class TreeSync {
       }
       for (const node of _.values(added)) {
         // Adding a node would open its parent again.
-        if (!tree.isOpen(item)) {
+        if (!this.isVisible(item)) {
           await this.unload(item);
           return;
         }

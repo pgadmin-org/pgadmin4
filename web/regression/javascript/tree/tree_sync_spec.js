@@ -35,7 +35,7 @@ const column = (id, label, type) => ({
 describe('TreeSync', () => {
   const Browser = pgAdmin.Browser;
   const saved = {};
-  let api, urls, tree, sync, tables, columns, databases, collections;
+  let api, urls, tree, sync, tables, views, columns, databases, roles, resourceGroups, collections;
 
   // Labels of the rows shown, indented by their depth below the server.
   const rows = () => {
@@ -82,14 +82,24 @@ describe('TreeSync', () => {
     Browser.notifier = {errorText: jest.fn()};
     Browser.enable_disable_menus = jest.fn();
     Browser.Nodes = {
-      server_group: plain, server: plain, database: plain, schema: plain, table: plain,
-      column: {getNodeInfoLabel: (d) => d.displaytypname},
-      ..._collections(['database', 'role', 'schema', 'table', 'view', 'column']),
+      server_group: plain,
+      server: {...plain, parent_type: 'server_group'},
+      database: {...plain, parent_type: 'server'},
+      role: {...plain, parent_type: 'server'},
+      resource_group: {...plain, parent_type: 'server'},
+      schema: {...plain, parent_type: 'database'},
+      table: {...plain, parent_type: 'schema'},
+      view: {...plain, parent_type: 'schema'},
+      column: {parent_type: ['table', 'view'], getNodeInfoLabel: (d) => d.displaytypname},
+      ..._collections(['database', 'role', 'resource_group', 'schema', 'table', 'view', 'column']),
     };
 
     tables = [table(16001, 'alpha'), table(16002, 'gamma')];
+    views = [];
     columns = [column(1, 'id', 'integer'), column(2, 'name', 'text')];
     databases = [node('database', 5, 1, 'db'), node('database', 6, 1, 'other')];
+    roles = [node('role', 10, 1, 'postgres', false)];
+    resourceGroups = [node('resource_group', 20, 1, 'default_group', false)];
 
     urls = [];
     api = new MockAdapter(axios);
@@ -99,15 +109,19 @@ describe('TreeSync', () => {
     });
     reply('/browser/server_group/children/1', () => [{...node('server', 1, 1, 'PG'), connected: true}]);
     reply('/browser/server/children/1/1', () => [
-      node('coll-database', 1, 1, 'Databases'), node('coll-role', 1, 1, 'Login/Group Roles'),
+      node('coll-database', 1, 1, 'Databases'),
+      node('coll-role', 1, 1, 'Login/Group Roles'),
+      node('coll-resource_group', 1, 1, 'Resource Groups'),
     ]);
     reply('/browser/database/nodes/1/1/', () => databases);
+    reply('/browser/role/nodes/1/1/', () => roles);
+    reply('/browser/resource_group/nodes/1/1/', () => resourceGroups);
     reply('/browser/database/children/1/1/5', () => [node('coll-schema', 5, 5, 'Schemas')]);
     reply('/browser/schema/nodes/1/1/5/', () => [node('schema', 2200, 5, 'public')]);
     collections = [node('coll-table', 2200, 2200, 'Tables'), node('coll-view', 2200, 2200, 'Views')];
     reply('/browser/schema/children/1/1/5/2200', () => collections);
     reply('/browser/table/nodes/1/1/5/2200/', () => tables);
-    reply('/browser/view/nodes/1/1/5/2200/', () => []);
+    reply('/browser/view/nodes/1/1/5/2200/', () => views);
     reply('/browser/table/children/1/1/5/2200/16001', () => [node('coll-column', 16001, 16001, 'Columns')]);
     reply('/browser/column/nodes/1/1/5/2200/16001/', () => columns);
 
@@ -154,7 +168,8 @@ describe('TreeSync', () => {
     expect(rows()).toEqual([
       'Servers', ' PG', '  Databases', '   db', '    Schemas', '     public',
       '      Tables', '       beta', '       zeta', '        Columns',
-      '         id', '         name', '      Views', '   other', '  Login/Group Roles',
+      '         id', '         name', '      Views', '   other',
+      '  Login/Group Roles', '  Resource Groups',
     ]);
     expect(tree.selected()).toBe(selected);
     expect(Browser.enable_disable_menus).toHaveBeenCalled();
@@ -301,11 +316,13 @@ describe('TreeSync', () => {
     await run(['ALTER DATABASE']);
 
     expect(rows()).toEqual([
-      'Servers', ' PG', '  Databases', '   db', '   new', '  Login/Group Roles',
+      'Servers', ' PG', '  Databases', '   db', '   new',
+      '  Login/Group Roles', '  Resource Groups',
     ]);
     await open('Servers', 'PG', 'Databases', 'db');
     expect(rows()).toEqual([
-      'Servers', ' PG', '  Databases', '   db', '    Schemas', '   new', '  Login/Group Roles',
+      'Servers', ' PG', '  Databases', '   db', '    Schemas', '   new',
+      '  Login/Group Roles', '  Resource Groups',
     ]);
   });
 
@@ -436,6 +453,118 @@ describe('TreeSync', () => {
     expect(api.history.get.map((r) => r.timeout)).toEqual([30000, 30000]);
   });
 
+  it('updates server-level collections discovered from node definitions', async () => {
+    await open(...TABLES);
+    await open('Servers', 'PG', 'Resource Groups');
+
+    resourceGroups = [...resourceGroups, node('resource_group', 21, 1, 'analytics', false)];
+    await run(['CREATE RESOURCE GROUP']);
+
+    expect(urls).toEqual(['/browser/resource_group/nodes/1/1/']);
+    expect(tree.children(find('Servers', 'PG', 'Resource Groups')).map((c) => c.fileName))
+      .toEqual(['analytics', 'default_group']);
+    expect(tree.isOpen(find(...TABLES))).toBe(true);
+  });
+
+  it('merges queued updates waiting for the same server and database', async () => {
+    await open(...TABLES);
+    await open('Servers', 'PG', 'Login/Group Roles');
+
+    let releaseFirst;
+    let tableRequests = 0;
+    api.onGet('/browser/table/nodes/1/1/5/2200/').reply(() => {
+      tableRequests++;
+      urls.push('/browser/table/nodes/1/1/5/2200/');
+      if (tableRequests === 1) {
+        return new Promise((resolve) => {
+          releaseFirst = () => resolve([200, {data: _copy(tables)}]);
+        });
+      }
+      return [200, {data: _copy(tables)}];
+    });
+
+    urls.length = 0;
+    const p1 = sync.sync(1, 5, ['CREATE TABLE']);
+    // Wait until the first sync is waiting on the Tables request.
+    await settle(() => Promise.resolve());
+
+    tables = [...tables, table(16003, 'merged_table')];
+    roles = [...roles, node('role', 11, 1, 'analyst', false)];
+    const p2 = sync.sync(1, 5, ['CREATE TABLE']);
+    const p3 = sync.sync(1, 5, ['ALTER TABLE']);
+    const p4 = sync.sync(1, 5, ['CREATE ROLE']);
+    const p5 = sync.sync(1, 5, ['DROP TABLE']);
+
+    releaseFirst();
+    await settle(() => Promise.all([p1, p2, p3, p4, p5]));
+
+    // Five quick updates run as two passes (the running one + one merged pass).
+    expect(tableRequests).toBe(2);
+    expect(tree.children(find(...TABLES)).map((c) => c.fileName))
+      .toEqual(['alpha', 'gamma', 'merged_table']);
+    expect(tree.children(find('Servers', 'PG', 'Login/Group Roles')).map((c) => c.fileName))
+      .toEqual(['analyst', 'postgres']);
+  });
+
+  it('skips branches hidden below a collapsed ancestor and reloads when opened', async () => {
+    await open(...TABLES);
+    await open('Servers', 'PG', 'Login/Group Roles');
+    await settle(() => tree.close(find('Servers', 'PG', 'Databases')));
+
+    tables = [...tables, table(16003, 'hidden_table')];
+    await run(['CREATE TABLE']);
+    expect(urls).toEqual([]);
+    const { root } = tree.tree.getModel();
+    expect(root.branchSize).toBe(root.flattenedBranch.length);
+
+    await open(...TABLES);
+    expect(tree.children(find(...TABLES)).map((c) => c.fileName))
+      .toEqual(['alpha', 'gamma', 'hidden_table']);
+
+    // Also skip when the server itself is collapsed.
+    await settle(() => tree.close(find('Servers', 'PG')));
+    roles = [...roles, node('role', 11, 1, 'hidden_role', false)];
+    await run(['CREATE ROLE', 'CREATE TABLE']);
+    expect(urls).toEqual([]);
+    expect(root.branchSize).toBe(root.flattenedBranch.length);
+
+    await open('Servers', 'PG', 'Login/Group Roles');
+    expect(tree.children(find('Servers', 'PG', 'Login/Group Roles')).map((c) => c.fileName))
+      .toEqual(['hidden_role', 'postgres']);
+  });
+
+  it('continues updating other collections after one request fails and reports once', async () => {
+    await open(...TABLES, 'alpha', 'Columns');
+    await open('Servers', 'PG', 'Databases', 'db', 'Schemas', 'public', 'Views');
+    views = [node('view', 17001, 2200, 'new_view')];
+
+    api.onGet('/browser/table/nodes/1/1/5/2200/').reply(
+      500, {errormsg: 'permission denied'}, {'content-type': 'application/json'});
+    await run(['CREATE TABLE', 'CREATE VIEW']);
+
+    expect(tree.children(find(...TABLES))).toHaveLength(2);
+    expect(urls).not.toContain('/browser/column/nodes/1/1/5/2200/16001/');
+    expect(tree.children(find('Servers', 'PG', 'Databases', 'db', 'Schemas', 'public', 'Views'))
+      .map((c) => c.fileName)).toEqual(['new_view']);
+    expect(Browser.enable_disable_menus).toHaveBeenCalled();
+    expect(Browser.notifier.errorText.mock.calls).toEqual([
+      ['Failed to update the Object Explorer: permission denied'],
+    ]);
+    expect(console.error).toHaveBeenCalledTimes(1);
+    console.error.mockClear();
+
+    // Multiple failures in one update still produce a single notification.
+    Browser.notifier.errorText.mockClear();
+    api.onGet('/browser/view/nodes/1/1/5/2200/').reply(
+      500, {errormsg: 'view read failed'}, {'content-type': 'application/json'});
+    await run(['CREATE TABLE', 'CREATE VIEW']);
+    expect(Browser.notifier.errorText.mock.calls).toEqual([
+      ['Failed to update the Object Explorer: permission denied'],
+    ]);
+    expect(console.error).toHaveBeenCalledTimes(2);
+    console.error.mockClear();
+  });
+
   it('keeps the nodes and tells the user when they can not be fetched', async () => {
     await open(...TABLES, 'alpha', 'Columns');
     api.onGet('/browser/table/nodes/1/1/5/2200/').reply(
@@ -453,7 +582,7 @@ describe('TreeSync', () => {
 
 function _collections(types) {
   return Object.fromEntries(types.map((type) => [
-    `coll-${type}`, {is_collection: true, getNodeInfoLabel: () => null},
+    `coll-${type}`, {node: type, is_collection: true, getNodeInfoLabel: () => null},
   ]));
 }
 
