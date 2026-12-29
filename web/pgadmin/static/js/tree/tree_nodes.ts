@@ -17,6 +17,8 @@ import gettext from 'sources/gettext';
 import { unix } from 'path-fx';
 import getApiInstance, { parseApiError } from '../api_instance';
 
+const CONNECTION_LOST_INFO = ['CONNECTION_LOST', 'SSH_TUNNEL_CONNECTION_LOST'];
+
 export class ManageTreeNodes {
   constructor() {
     this.tree = {};
@@ -131,7 +133,7 @@ export class ManageTreeNodes {
         if (this.findNode(_path) !== node) return [];
         const isConnectionLost =
           (error.response?.status === 503 &&
-            error.response?.data?.info === 'CONNECTION_LOST') ||
+            CONNECTION_LOST_INFO.includes(error.response?.data?.info)) ||
           // Axios client-side timeout has no error.response — treat it
           // as a likely connection loss so the reconnect dialog still
           // triggers when the server hangs on a recently-dead socket
@@ -170,7 +172,11 @@ export class ManageTreeNodes {
           }
           const setDisconnected = () => {
             sData.connected = false;
-            pgAdmin.Browser.tree.addIcon(serverItem, {icon: 'icon-server-not-connected'});
+            pgAdmin.Browser.tree.addIcon(serverItem, {
+              icon: sData.shared && pgAdmin.server_mode == 'True'
+                ? 'icon-shared-server-not-connected'
+                : 'icon-server-not-connected',
+            });
             // This stops the heartbeat of the server.
             pgAdmin.Browser.Events.trigger(
               'pgadmin:server:disconnect', {item: serverItem, data: sData}, false
@@ -289,7 +295,7 @@ export class ManageTreeNodes {
         {timeout: 10000});
       return true;
     } catch (error) {
-      return ['CONNECTION_LOST', 'SSH_TUNNEL_CONNECTION_LOST']
+      return CONNECTION_LOST_INFO
         .includes(error.response?.data?.info) ? false : null;
     }
   };

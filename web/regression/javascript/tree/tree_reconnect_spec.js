@@ -30,7 +30,7 @@ describe('Connection lost while loading tree nodes', () => {
   const SERVER_URL = '/browser/server/children/1/1';
   const CONNECT_URL = '/browser/server/connect/1/1';
   const LOST = [503, {info: 'CONNECTION_LOST'}];
-  let saved, api, tree, connect, checkServer;
+  let saved, savedServerMode, api, tree, connect, checkServer;
 
   // Runs the action and waits for the tree, which draws its rows on a timer.
   const settle = (action) => act(async () => {
@@ -63,6 +63,7 @@ describe('Connection lost while loading tree nodes', () => {
 
   beforeEach(async () => {
     saved = {...Browser};
+    savedServerMode = pgAdmin.server_mode;
     const plain = {getNodeInfoLabel: () => null};
     // Connects the server when it is opened, as server.js does.
     connect = jest.fn((item, data) => {
@@ -117,6 +118,7 @@ describe('Connection lost while loading tree nodes', () => {
   afterEach(() => {
     api.restore();
     Object.assign(Browser, saved);
+    pgAdmin.server_mode = savedServerMode;
   });
 
   it('shows the server as disconnected', async () => {
@@ -128,6 +130,29 @@ describe('Connection lost while loading tree nodes', () => {
     // Stops the heartbeat.
     expect(disconnectEvents()).toEqual([
       ['pgadmin:server:disconnect', {item: server(), data: tree.itemData(server())}, false]]);
+  });
+
+  it.each([
+    ['server mode', 'True', 'icon-shared-server-not-connected'],
+    ['desktop mode', 'False', 'icon-server-not-connected'],
+  ])('uses the right disconnected icon for a shared server in %s', async (_mode, serverMode, expectedIcon) => {
+    pgAdmin.server_mode = serverMode;
+    tree.itemData(server()).shared = true;
+    await loadDatabases();
+    expect(serverIcon()).toBe(expectedIcon);
+  });
+
+  it('offers to reconnect on a lost SSH tunnel', async () => {
+    const sshLost = [503, {info: 'SSH_TUNNEL_CONNECTION_LOST'}];
+    api.onGet(DATABASES_URL).reply(...sshLost);
+    checkServer = () => sshLost;
+    await loadDatabases();
+
+    expect(Browser.notifier.confirm).toHaveBeenCalledTimes(1);
+    expect(tree.itemData(server()).connected).toBe(false);
+    await answer('Yes');
+    expect(connect).toHaveBeenCalledTimes(1);
+    expect(tree.itemData(server()).connected).toBe(true);
   });
 
   it('connects the server and loads its nodes again on Yes', async () => {
