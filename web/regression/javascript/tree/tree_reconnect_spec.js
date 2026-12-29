@@ -28,6 +28,7 @@ describe('Connection lost while loading tree nodes', () => {
   const DATABASES_URL = '/browser/database/nodes/1/1/';
   const ROLES_URL = '/browser/role/nodes/1/1/';
   const SERVER_URL = '/browser/server/children/1/1';
+  const CONNECT_URL = '/browser/server/connect/1/1';
   const LOST = [503, {info: 'CONNECTION_LOST'}];
   let saved, api, tree, connect, checkServer;
 
@@ -54,7 +55,7 @@ describe('Connection lost while loading tree nodes', () => {
     console.error.mockClear();
   };
   const answer = (choice) => settle(() => {
-    const [, , onYes, onClose] = Browser.notifier.confirm.mock.calls[0];
+    const [, , onYes, onClose] = Browser.notifier.confirm.mock.calls.at(-1);
     // The dialog calls both on Yes.
     if (choice === 'Yes') onYes();
     onClose();
@@ -121,6 +122,7 @@ describe('Connection lost while loading tree nodes', () => {
   it('shows the server as disconnected', async () => {
     await loadDatabases();
     expect(Browser.notifier.confirm).toHaveBeenCalledTimes(1);
+    expect(Browser.notifier.confirm.mock.calls[0][1]).not.toMatch(/Query Tool/i);
     expect(tree.itemData(server()).connected).toBe(false);
     expect(serverIcon()).toBe('icon-server-not-connected');
     // Stops the heartbeat.
@@ -134,6 +136,7 @@ describe('Connection lost while loading tree nodes', () => {
     await settle(() => tree.select(databases()));
     await answer('Yes');
 
+    expect(api.history.delete).toHaveLength(0);
     expect(connect).toHaveBeenCalled();
     expect(disconnectEvents()).toHaveLength(1);
     expect(tree.selected()).toBe(server());
@@ -177,19 +180,66 @@ describe('Connection lost while loading tree nodes', () => {
       await loadDatabases();
     });
 
-    it('keeps the nodes on No', async () => {
+    it('warns that Query Tool connections will close and keeps the nodes on No', async () => {
       expect(Browser.notifier.confirm).toHaveBeenCalledTimes(1);
+      expect(Browser.notifier.confirm.mock.calls[0][1]).toMatch(/Query Tool/i);
       await answer('No');
+      expect(api.history.delete).toHaveLength(0);
       expect(tree.itemData(server()).connected).toBe(true);
       expect(databases()).toBeDefined();
       expect(disconnectEvents()).toHaveLength(0);
     });
 
-    it('connects the server again on Yes', async () => {
+    it('disconnects before connecting again on Yes', async () => {
+      let finishDisconnect;
+      const order = [];
+      api.onDelete(CONNECT_URL).reply(() => new Promise((resolve) => {
+        order.push('disconnect');
+        finishDisconnect = resolve;
+      }));
+      const baseConnect = connect.getMockImplementation();
+      connect.mockImplementation((item, data) => {
+        order.push('connect');
+        return baseConnect(item, data);
+      });
+
       await answer('Yes');
-      expect(disconnectEvents()).toHaveLength(1);
-      expect(connect).toHaveBeenCalled();
+      expect(order).toEqual(['disconnect']);
+      expect(connect).not.toHaveBeenCalled();
+      expect(disconnectEvents()).toHaveLength(0);
       expect(tree.itemData(server()).connected).toBe(true);
+
+      await settle(() => finishDisconnect([200, {success: 1}]));
+      expect(order).toEqual(['disconnect', 'connect']);
+      expect(disconnectEvents()).toHaveLength(1);
+      expect(connect).toHaveBeenCalledTimes(1);
+      expect(tree.itemData(server()).connected).toBe(true);
+      expect(tree.isOpen(server())).toBe(true);
+    });
+
+    it.each([
+      ['an HTTP error', (url) => url.reply(
+        401, {success: 0, errormsg: 'Server could not be disconnected.'},
+        {'content-type': 'application/json'}), /could not be disconnected/i],
+      ['an unsuccessful response', (url) => url.reply(
+        200, {success: 0, errormsg: 'Server could not be disconnected.'}), /could not be disconnected/i],
+      ['a timeout', (url) => url.timeout(), /timeout/i],
+    ])('does not connect and reports the error if disconnect fails with %s', async (_name, fail, expectedError) => {
+      fail(api.onDelete(CONNECT_URL));
+      await answer('Yes');
+
+      expect(api.history.delete).toHaveLength(1);
+      expect(Browser.notifier.error).toHaveBeenCalledTimes(1);
+      expect(Browser.notifier.error).toHaveBeenCalledWith(expect.stringMatching(expectedError));
+      expect(connect).not.toHaveBeenCalled();
+      expect(disconnectEvents()).toHaveLength(0);
+      expect(tree.itemData(server()).connected).toBe(true);
+      expect(databases()).toBeDefined();
+
+      // Reconnect prompt can still be triggered again afterwards.
+      await settle(() => tree.refresh(databases()));
+      console.error.mockClear();
+      expect(Browser.notifier.confirm).toHaveBeenCalledTimes(2);
     });
   });
 

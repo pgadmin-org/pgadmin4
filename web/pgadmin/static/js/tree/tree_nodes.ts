@@ -188,22 +188,55 @@ export class ManageTreeNodes {
             await pgAdmin.Browser.tree.select(serverItem);
             await pgAdmin.Browser.tree.unload(serverItem);
           };
+          const message = serverConnected === null
+            ? gettext('The connection to the server may have been lost. Would you like to reconnect? Reconnecting will close any Query Tool connections to this server.')
+            : gettext('The connection to the server has been lost. Would you like to reconnect?');
+          let confirmed = false;
           pgAdmin.Browser.notifier.confirm(
             gettext('Connection lost'),
-            gettext('The connection to the server has been lost. Would you like to reconnect?'),
-            async function() {
+            message,
+            async () => {
+              confirmed = true;
               if (!serverItem) return;
-              sData._reconnectPending = false;
-              if (sData.connected) setDisconnected();
-              await closeServer();
-              // Re-open (connect) the server node in the tree which
-              // will trigger the standard connect-to-server flow
-              // including any password prompts.
-              await pgAdmin.Browser.tree.toggle(serverItem);
+              try {
+                if (this.findNode(serverNode.path) !== serverNode) return;
+                // When the check was inconclusive, the backend may still hold
+                // a hung connection that connect() would reuse; disconnect
+                // first so the new connect opens a fresh connection.
+                if (serverConnected === null && sData.connected) {
+                  const res = await getApiInstance().delete(
+                    pgAdmin.Browser.Nodes['server'].generate_url(
+                      serverItem, 'connect', sData, true
+                    ),
+                    {timeout: 30000}
+                  );
+                  if (res.data?.success !== undefined && !res.data.success) {
+                    pgAdmin.Browser.notifier.error(
+                      res.data.errormsg || gettext('Server could not be disconnected.')
+                    );
+                    return;
+                  }
+                  if (this.findNode(serverNode.path) !== serverNode) return;
+                }
+                if (sData.connected) setDisconnected();
+                await closeServer();
+                // Re-open (connect) the server node in the tree which
+                // will trigger the standard connect-to-server flow
+                // including any password prompts.
+                await pgAdmin.Browser.tree.toggle(serverItem);
+              } catch (err) {
+                pgAdmin.Browser.notifier.error(
+                  (err.response ? parseApiError(err) : null) ||
+                    err.message ||
+                    gettext('Server could not be disconnected.')
+                );
+              } finally {
+                sData._reconnectPending = false;
+              }
             },
-            function() {
+            () => {
               // This is also called when the dialog closes after a Yes.
-              if (!sData?._reconnectPending) return;
+              if (confirmed || !sData?._reconnectPending) return;
               sData._reconnectPending = false;
               // Keep the nodes if it is not known that the connection is lost.
               if (!sData.connected) closeServer();
@@ -238,8 +271,10 @@ export class ManageTreeNodes {
   // the user is only asked once.
   isServerConnected = (item, data) => {
     if (!this.serverChecks.has(item)) {
-      this.serverChecks.set(item, this.checkServer(item, data)
-        .finally(() => this.serverChecks.delete(item)));
+      const check = this.checkServer(item, data);
+      this.serverChecks.set(item, check);
+      // Remove after awaiting callers have resumed and set _reconnectPending.
+      check.then(() => {}, () => {}).finally(() => this.serverChecks.delete(item));
     }
     return this.serverChecks.get(item);
   };
