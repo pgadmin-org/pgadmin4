@@ -237,7 +237,9 @@ describe('Connection lost while loading tree nodes', () => {
       await settle(() => finishDisconnect([200, {success: 1}]));
       expect(order).toEqual(['disconnect', 'connect']);
       expect(disconnectEvents()).toHaveLength(1);
+      expect(disconnectEvents()[0][1].data).toBe(tree.itemData(server()));
       expect(connect).toHaveBeenCalledTimes(1);
+      expect(connect.mock.results[0].value).toBe(false);
       expect(tree.itemData(server()).connected).toBe(true);
       expect(tree.isOpen(server())).toBe(true);
     });
@@ -266,6 +268,40 @@ describe('Connection lost while loading tree nodes', () => {
       console.error.mockClear();
       expect(Browser.notifier.confirm).toHaveBeenCalledTimes(2);
     });
+
+    it('clears pending state and updates current metadata if the server refreshes during disconnect', async () => {
+      let finishDisconnect;
+      api.onDelete(CONNECT_URL).reply(() => new Promise((resolve) => {
+        finishDisconnect = resolve;
+      }));
+
+      await answer('Yes');
+      // Mimic onRefreshTreeNode replacing the server metadata object in place.
+      await settle(() => tree.update(server(), {...tree.itemData(server())}));
+
+      await settle(() => finishDisconnect([500, {}]));
+      expect(Browser.notifier.error).toHaveBeenCalledTimes(1);
+      expect(connect).not.toHaveBeenCalled();
+
+      // Reconnect prompt must still open after the refresh + failed disconnect,
+      // and succeeding after another refresh must disconnect the current metadata.
+      await settle(() => tree.refresh(databases()));
+      console.error.mockClear();
+      expect(Browser.notifier.confirm).toHaveBeenCalledTimes(2);
+
+      api.onDelete(CONNECT_URL).reply(() => new Promise((resolve) => {
+        finishDisconnect = resolve;
+      }));
+      await answer('Yes');
+      await settle(() => tree.update(server(), {...tree.itemData(server())}));
+      await settle(() => finishDisconnect([200, {success: 1}]));
+
+      expect(disconnectEvents()).toHaveLength(1);
+      expect(disconnectEvents()[0][1].data).toBe(tree.itemData(server()));
+      expect(connect).toHaveBeenCalledTimes(1);
+      expect(connect.mock.results[0].value).toBe(false);
+      expect(tree.itemData(server()).connected).toBe(true);
+    });
   });
 
   it('asks once when two nodes fail at the same time', async () => {
@@ -275,28 +311,31 @@ describe('Connection lost while loading tree nodes', () => {
       checks.push(() => resolve([500, {}]));
     });
     // They finish loading once the server has been checked.
-    await settle(() => { tree.open(databases()); });
-    await settle(() => { tree.open(roles()); });
+    const loads = [];
+    await settle(() => { loads.push(tree.open(databases()), tree.open(roles())); });
     console.error.mockClear();
 
     await settle(() => checks[0]());
     await answer('No');
     await settle(() => checks.slice(1).forEach((finish) => finish()));
+    await settle(() => Promise.all(loads));
     expect(Browser.notifier.confirm).toHaveBeenCalledTimes(1);
 
     // It asks again if a node fails later.
-    await settle(() => { tree.refresh(databases()); });
+    let reload;
+    await settle(() => { reload = tree.refresh(databases()); });
     console.error.mockClear();
     await settle(() => checks[checks.length - 1]());
+    await settle(() => reload);
     expect(Browser.notifier.confirm).toHaveBeenCalledTimes(2);
   });
 
   describe('when another node was loading and the server is connected again', () => {
-    let finish;
+    let finish, staleLoad;
     beforeEach(async () => {
       api.onGet(ROLES_URL).replyOnce(() => new Promise((resolve) => { finish = resolve; }));
       // Its item is removed from the tree before it is loaded.
-      await settle(() => { tree.open(roles()).catch(() => {/* not in the tree */}); });
+      await settle(() => { staleLoad = tree.open(roles()).catch(() => {/* not in the tree */}); });
       await loadDatabases();
       await answer('Yes');
       api.onGet(ROLES_URL).reply(() => [200, {data: [node('role', 7, 1, 'new')]}]);
@@ -304,6 +343,7 @@ describe('Connection lost while loading tree nodes', () => {
 
     it('ignores its failure', async () => {
       await settle(() => finish([503, {info: 'CONNECTION_LOST'}]));
+      await settle(() => staleLoad);
       console.error.mockClear();
       expect(Browser.notifier.confirm).toHaveBeenCalledTimes(1);
       expect(tree.itemData(server()).connected).toBe(true);
@@ -312,6 +352,7 @@ describe('Connection lost while loading tree nodes', () => {
 
     it('ignores its nodes', async () => {
       await settle(() => finish([200, {data: [node('role', 7, 1, 'old')]}]));
+      await settle(() => staleLoad);
       await settle(() => tree.open(roles()));
       expect(tree.children(roles()).map((c) => tree.itemData(c)._label)).toEqual(['new']);
     });

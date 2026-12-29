@@ -24,6 +24,7 @@ export class ManageTreeNodes {
     this.tree = {};
     this.tempTree = new TreeNode(undefined, {});
     this.serverChecks = new Map();
+    this.reconnectPending = new WeakSet();
   }
 
   public init = (_root: string) => new Promise((res) => {
@@ -150,40 +151,43 @@ export class ManageTreeNodes {
             if (d?._type === 'server') break;
             serverNode = serverNode.parentNode ?? null;
           }
-          const sData = serverNode
+          const getServerData = () => serverNode
             ? (serverNode.metadata?.data ?? serverNode.data)
             : null;
-          // When a server has multiple expanded children, every in-flight
-          // child-load request will fail independently.  Guard with a
-          // per-server flag so we only show one reconnect dialog at a
-          // time instead of stacking them.
-          if (sData?._reconnectPending) return [];
           // The tree functions need the item shown for the node.
           const serverItem = serverNode?.domNode;
+          // When a server has multiple expanded children, every in-flight
+          // child-load request will fail independently.  Guard per server
+          // item so we only show one reconnect dialog at a time instead of
+          // stacking them.
+          if (serverItem && this.reconnectPending.has(serverItem)) return [];
           // Only this node, or its database, may have failed.
           const serverConnected = serverItem ?
-            await this.isServerConnected(serverItem, sData) : null;
+            await this.isServerConnected(serverItem, getServerData()) : null;
           // The prompt may have been shown, or answered, in the meantime.
-          if (this.findNode(_path) !== node || sData?._reconnectPending) return [];
+          if (this.findNode(_path) !== node ||
+              (serverItem && this.reconnectPending.has(serverItem))) return [];
           if (serverConnected) {
             pgAdmin.Browser.notifier.error(
               error.response ? parseApiError(error) : error.message);
             return [];
           }
           const setDisconnected = () => {
-            sData.connected = false;
+            const data = getServerData();
+            if (!data) return;
+            data.connected = false;
             pgAdmin.Browser.tree.addIcon(serverItem, {
-              icon: sData.shared && pgAdmin.server_mode == 'True'
+              icon: data.shared && pgAdmin.server_mode == 'True'
                 ? 'icon-shared-server-not-connected'
                 : 'icon-server-not-connected',
             });
             // This stops the heartbeat of the server.
             pgAdmin.Browser.Events.trigger(
-              'pgadmin:server:disconnect', {item: serverItem, data: sData}, false
+              'pgadmin:server:disconnect', {item: serverItem, data}, false
             );
           };
           if (serverItem) {
-            sData._reconnectPending = true;
+            this.reconnectPending.add(serverItem);
             if (serverConnected === false) setDisconnected();
           }
           // Closing the server has to wait for the answer: a node expands its
@@ -209,10 +213,11 @@ export class ManageTreeNodes {
                 // When the check was inconclusive, the backend may still hold
                 // a hung connection that connect() would reuse; disconnect
                 // first so the new connect opens a fresh connection.
-                if (serverConnected === null && sData.connected) {
+                const currentData = getServerData();
+                if (serverConnected === null && currentData?.connected) {
                   const res = await getApiInstance().delete(
                     pgAdmin.Browser.Nodes['server'].generate_url(
-                      serverItem, 'connect', sData, true
+                      serverItem, 'connect', currentData, true
                     ),
                     {timeout: 30000}
                   );
@@ -224,7 +229,7 @@ export class ManageTreeNodes {
                   }
                   if (this.findNode(serverNode.path) !== serverNode) return;
                 }
-                if (sData.connected) setDisconnected();
+                if (getServerData()?.connected) setDisconnected();
                 await closeServer();
                 // Re-open (connect) the server node in the tree which
                 // will trigger the standard connect-to-server flow
@@ -237,15 +242,17 @@ export class ManageTreeNodes {
                     gettext('Server could not be disconnected.')
                 );
               } finally {
-                sData._reconnectPending = false;
+                this.reconnectPending.delete(serverItem);
               }
             },
             () => {
               // This is also called when the dialog closes after a Yes.
-              if (confirmed || !sData?._reconnectPending) return;
-              sData._reconnectPending = false;
+              if (confirmed || !serverItem || !this.reconnectPending.has(serverItem)) return;
+              this.reconnectPending.delete(serverItem);
               // Keep the nodes if it is not known that the connection is lost.
-              if (!sData.connected) closeServer();
+              if (!getServerData()?.connected && this.findNode(serverNode.path) === serverNode) {
+                closeServer();
+              }
             },
           );
         } else {
@@ -279,7 +286,7 @@ export class ManageTreeNodes {
     if (!this.serverChecks.has(item)) {
       const check = this.checkServer(item, data);
       this.serverChecks.set(item, check);
-      // Remove after awaiting callers have resumed and set _reconnectPending.
+      // Remove after awaiting callers have resumed and marked reconnectPending.
       check.then(() => {}, () => {}).finally(() => this.serverChecks.delete(item));
     }
     return this.serverChecks.get(item);
