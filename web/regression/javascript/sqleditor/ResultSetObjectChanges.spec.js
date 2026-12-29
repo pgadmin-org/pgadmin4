@@ -147,6 +147,45 @@ describe('ResultSetUtils object changes', () => {
     ]);
   });
 
+  it('forgets pending changes when reconnecting with the same transaction id', async () => {
+    await poll(['CREATE TABLE'], INTRANS);
+    expect(rsu.objectChanges).not.toBeNull();
+
+    api.post.mockResolvedValue({data: {data: {status: true}}});
+    await rsu.startExecution('SELECT 1', null, '', jest.fn(), {isQueryTool: true, reconnect: true});
+    expect(rsu.objectChanges).toBeNull();
+
+    await poll(null, IDLE);
+    expect(trigger).not.toHaveBeenCalled();
+  });
+
+  it('forgets pending changes and ignores stale polls after a lost connection with the same transaction id', async () => {
+    await poll(['CREATE TABLE'], INTRANS);
+    let pollStarted, resolveStale;
+    const started = new Promise((resolve) => { pollStarted = resolve; });
+    api.get.mockImplementationOnce(() => {
+      pollStarted();
+      return new Promise((resolve) => { resolveStale = resolve; });
+    });
+    const stalePoll = rsu.pollForResult(jest.fn(), jest.fn(), jest.fn(), null, {});
+    await started;
+
+    rsu.handlePollError({response: {
+      status: 503,
+      headers: {'content-type': 'application/json'},
+      data: {info: 'CONNECTION_LOST', errormsg: 'Connection lost'},
+    }}, null, {});
+    expect(rsu.objectChanges).toBeNull();
+
+    resolveStale({data: {success: 1, data: {
+      status: 'Success', result: 'DONE', colinfo: null, transaction_status: IDLE,
+      object_changes: {sid: 1, did: 5, commands: ['CREATE TABLE'], committed: null},
+    }}});
+    await stalePoll;
+    expect(rsu.objectChanges).toBeNull();
+    expect(trigger).not.toHaveBeenCalled();
+  });
+
   it('ignores object changes from a stale poll after the connection is changed', async () => {
     let pollStarted, resolveStale;
     const started = new Promise((resolve) => { pollStarted = resolve; });
