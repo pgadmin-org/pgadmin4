@@ -1,3 +1,4 @@
+import { useEffect } from 'react';
 import PropTypes from 'prop-types';
 import gettext from 'sources/gettext';
 import { LAYOUT_EVENTS } from './helpers/Layout';
@@ -5,6 +6,7 @@ import { styled } from '@mui/material/styles';
 import { FormHelperText } from '@mui/material';
 import { SafeMessage } from './components/SafeMessage';
 import { useApplicationState } from '../../settings/static/ApplicationStateProvider';
+import { registerMainWindowListener } from './utils';
 
 const StyledBox = styled('div')(({theme}) => ({
   color: theme.palette.text.primary,
@@ -17,12 +19,14 @@ const StyledBox = styled('div')(({theme}) => ({
 
 export default function ToolErrorView({error, panelId, panelDocker}){
   const { deleteToolData } = useApplicationState();
-  panelDocker.eventBus.registerListener(LAYOUT_EVENTS.CLOSING, (id)=>{
-    if(panelId == id) {
-      panelDocker.close(panelId, true);
-      deleteToolData(panelId);
-    }
-  });
+  useEffect(()=>{
+    return registerMainWindowListener(panelDocker.eventBus, LAYOUT_EVENTS.CLOSING, (id)=>{
+      if(panelId == id) {
+        panelDocker.close(panelId, true);
+        deleteToolData(panelId);
+      }
+    });
+  }, []);
 
   let err_msg = gettext('An error occurred while opening the tool: %s', error ?? '');
   return  (<StyledBox>
