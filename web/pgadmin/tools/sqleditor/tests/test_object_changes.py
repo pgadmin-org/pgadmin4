@@ -209,6 +209,9 @@ class ObjectChangesUnitTest(BaseTestGenerator):
                          'CREATE RESOURCE GROUP')
         self.assertEqual(_get_object_command('CREATE DIRECTORY', False),
                          'CREATE DIRECTORY')
+        self.assertEqual(_get_object_command('COMMIT PREPARED', False),
+                         'COMMIT PREPARED')
+        self.assertIsNone(_get_object_command('ROLLBACK PREPARED', False))
         self.assertEqual(_get_object_command('SELECT 3', False),
                          'CREATE TABLE AS')
         self.assertIsNone(_get_object_command('SELECT 3', True))

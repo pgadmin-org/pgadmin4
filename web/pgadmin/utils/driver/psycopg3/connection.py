@@ -103,7 +103,8 @@ def _get_object_command(tag, returns_rows):
     if not isinstance(tag, str) or tag in _IGNORED_OBJECT_COMMANDS:
         return None
 
-    if tag.startswith(('CREATE ', 'ALTER ', 'DROP ', 'IMPORT FOREIGN ')):
+    if tag == 'COMMIT PREPARED' or tag.startswith((
+            'CREATE ', 'ALTER ', 'DROP ', 'IMPORT FOREIGN ')):
         return tag
 
     # CREATE TABLE AS, CREATE MATERIALIZED VIEW and SELECT INTO report the
