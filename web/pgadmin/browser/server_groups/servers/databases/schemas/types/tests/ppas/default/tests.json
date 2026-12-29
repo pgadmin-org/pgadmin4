@@ -314,10 +314,24 @@
       "expected_msql_file": "create_multi_range_type.msql"
     },
     {
+      "type": "alter",
+      "name": "alter Multi RANGE type with the multirange type in another schema",
+      "endpoint": "NODE-type.obj_id",
+      "sql_endpoint": "NODE-type.sql_id",
+      "msql_endpoint": "NODE-type.msql_id",
+      "pre_scenario_sql": "CREATE SCHEMA \"multirange schema\"; ALTER TYPE public.multirange_type SET SCHEMA \"multirange schema\";",
+      "data": {
+        "description": "multirange type in another schema"
+      },
+      "expected_sql_file": "alter_multi_range_type_other_schema.sql",
+      "expected_msql_file": "alter_multi_range_type_other_schema.msql"
+    },
+    {
       "type": "delete",
       "name": "Drop RANGE type",
       "endpoint": "NODE-type.obj_id",
       "sql_endpoint": "NODE-type.sql_id",
+      "post_scenario_sql": "DROP SCHEMA \"multirange schema\";",
       "data": {}
     }
   ]

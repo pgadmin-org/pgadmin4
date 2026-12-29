@@ -165,7 +165,8 @@ disabled.
   user-defined subtype_diff function.
 * Specify the optional *Multirange type name* parameter to specify the
   name of the corresponding multirange type. If not specified, this name is
-  chosen automatically.
+  chosen automatically. The multirange type is created in the same schema as
+  the range type, so enter the name without a schema or quotes.
 
 If you select *Shell* in the *Type* field, the *Definition* tab displays the
 *Shell* panel:

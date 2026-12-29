@@ -222,7 +222,7 @@ class TypeView(PGChildNodeView, DataTypeReader, SchemaDiffObjectCompare):
 
     keys_to_ignore = ['oid', 'typnamespace', 'typrelid', 'typarray', 'alias',
                       'schema', 'oid-2', 'type_acl', 'rngcollation', 'attnum',
-                      'typowner']
+                      'typowner', 'rngmultirangeschema']
 
     # A range type carries its subtype, collation and support functions as
     # plain values, which types of every other kind have no equivalent of at
@@ -1478,6 +1478,7 @@ class TypeView(PGChildNodeView, DataTypeReader, SchemaDiffObjectCompare):
             )
         # Making copy of output for future use
         data = dict(res['rows'][0])
+        source_schema = data['schema']
         if target_schema:
             data['schema'] = target_schema
 
@@ -1504,6 +1505,12 @@ class TypeView(PGChildNodeView, DataTypeReader, SchemaDiffObjectCompare):
 
         # Calling function to check and additional properties if available
         data.update(self.additional_properties(data, tid))
+
+        # Schema Diff moves the type to the target schema. Move its
+        # multirange type with it, unless that lives in a schema of its own.
+        if target_schema and \
+                data.get('rngmultirangeschema') == source_schema:
+            data['rngmultirangeschema'] = target_schema
 
         # We do not want to display table which has '-' value
         # setting them to None so that jinja avoid displaying them

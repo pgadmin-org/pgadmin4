@@ -1,0 +1,2 @@
+COMMENT ON TYPE public."range_type_$%{}[]()&*^!@""'`\/#"
+    IS 'multirange type in another schema';
