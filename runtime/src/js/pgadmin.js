@@ -175,10 +175,10 @@ function openConfigure() {
 }
 
 function showErrorDialog(timeoutID) {
-  if(!splashWindow.isVisible()) {
+  clearTimeout(timeoutID);
+  if(splashWindow.isDestroyed()) {
     return;
   }
-  clearTimeout(timeoutID);
   splashWindow.close();
 
   new BrowserWindow({
@@ -382,10 +382,8 @@ function startDesktopMode() {
       // and stop pinging the server.
       if (startupTimer.expired) {
         misc.writeServerLog(`The pgAdmin4 server did not respond within ${connectionTimeout / 1000} seconds.`);
-        // The server is otherwise only stopped on exit once the main window has
-        // been opened. Don't stop it before then, as it may just be slow and
-        // still be upgrading the configuration database.
-        app.once('quit', () => pgadminServerProcess.kill());
+        // Leave the server running, as it may just be slow and still be
+        // upgrading the configuration database.
         failStartup();
         return;
       }
