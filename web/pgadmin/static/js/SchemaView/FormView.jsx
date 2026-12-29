@@ -79,10 +79,17 @@ export default function FormView({
 
   if (!schema) schema = field.schema;
 
-  // Set focus on the first focusable element.
+  const finalGroups = useMemo(
+    () => createFieldControls({
+      schema, schemaState, accessPath, viewHelperProps, dataDispatch
+    }),
+    [schema, schemaState, accessPath, viewHelperProps, dataDispatch]
+  );
+
+  // Set focus on the first focusable element, or a field marked initialFocus.
   useEffect(() => {
     if (!focusOnFirstInput) return;
-    setTimeout(() => {
+    const timer = setTimeout(() => {
       const formEle = formRef.current;
       if (!formEle) return;
       const activeTabElement = formEle.querySelector(
@@ -95,7 +102,7 @@ export default function FormView({
       // * A select element, which is not disabled.
       // * An href element.
       // * Any element with 'tabindex', but - tabindex is not set to '-1'.
-      const firstFocussableElement = activeTabElement.querySelector([
+      const focusableSelector = [
         'button:not([role="tab"])',
         '[href]',
         'input:not(disabled)',
@@ -103,10 +110,40 @@ export default function FormView({
         'textarea',
         '[tabindex]:not([tabindex="-1"]):not([data-test="tabpanel"])',
         'div[class="cm-content"]:not([aria-readonly="true"])',
-      ].join(', '));
+      ].join(', ');
+
+      const activeControls = isTabView
+        ? finalGroups[tabValue]?.controls || []
+        : finalGroups.flatMap((g) => g.controls || []);
+      const preferredIds = activeControls
+        .filter((item) => item.controlProps?.field?.initialFocus)
+        .map((item) => item.controlProps?.id)
+        .filter(Boolean)
+        .map(String);
+
+      let firstFocussableElement = null;
+      if (preferredIds.length > 0) {
+        const focusableElements = Array.from(
+          activeTabElement.querySelectorAll(focusableSelector)
+        );
+        for (const id of preferredIds) {
+          const match = focusableElements.find(
+            (el) => el.getAttribute('name') === id && !el.disabled
+          );
+          if (match) {
+            firstFocussableElement = match;
+            break;
+          }
+        }
+      }
+
+      if (!firstFocussableElement) {
+        firstFocussableElement = activeTabElement.querySelector(focusableSelector);
+      }
 
       if (firstFocussableElement) firstFocussableElement.focus();
     }, 200);
+    return () => clearTimeout(timer);
   }, [tabValue]);
 
   useEffect(() => {
@@ -146,13 +183,6 @@ export default function FormView({
       setTabValue(0);
     }
   }, [resetKey]);
-
-  const finalGroups = useMemo(
-    () => createFieldControls({
-      schema, schemaState, accessPath, viewHelperProps, dataDispatch
-    }),
-    [schema, schemaState, accessPath, viewHelperProps, dataDispatch]
-  );
 
   // Check whether form is kept hidden by visible prop.
   if(!finalGroups || (!_.isUndefined(visible) && !visible)) {

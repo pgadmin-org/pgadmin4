@@ -83,6 +83,26 @@ Click the *Connection* tab to continue.
 
 Use the fields in the *Connection* tab to configure a connection:
 
+* When registering a new server, use the *Connect using* switch to choose how to
+  enter the connection details:
+
+  * Select *Fields* to enter them in the fields described below.
+  * Select *Connection string* to paste a connection string instead. Both forms
+    that libpq accepts can be used: a URI, such as
+    ``postgresql://user:password@host:5432/database``, or keyword and value
+    pairs, such as ``host=localhost dbname=postgres``. For more information, see
+    `Connection Strings <https://www.postgresql.org/docs/current/libpq-connect.html#LIBPQ-CONNSTRING>`_
+    in the Postgres documentation.
+
+  The server is saved with the values of the connection string, not with the
+  string itself. Select *Fields* to view or change them. Applying a connection
+  string replaces what is already in the connection fields and resets any field
+  it leaves out, including a password that has already been typed, to its
+  default; if the string omits ``dbname``, the maintenance database defaults to
+  ``postgres`` rather than the username. Parameters that do not have a field in
+  the *Connection* tab, such as *sslmode*, are added to the *Parameters* tab if
+  they are offered for the selected authentication method; any unavailable
+  parameters are ignored with a warning.
 * Specify the IP address of the server host, or the fully qualified domain
   name in the *Host name/address* field. If you provide a unix domain socket,
   the directory name must begin with a "/".
