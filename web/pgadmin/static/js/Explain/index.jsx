@@ -136,6 +136,12 @@ export function nodeExplainTableData(_planData, _ctx) {
     tooltip.push(actual);
   }
 
+  if ('One-Time Filter' in _planData) {
+    node_extra_info.push(
+      '<strong>' + gettext('One-Time Filter') + '</strong>: ' + _.escape(_planData['One-Time Filter'])
+    );
+  }
+
   if ('Join Filter' in _planData) {
     node_extra_info.push(
       '<strong>' + gettext('Join Filter') + '</strong>: ' + _.escape(_planData['Join Filter'])
