@@ -319,7 +319,7 @@
           },
           {
             "name": "search_path",
-            "value": "'', pg_temp",
+            "value": "pg_catalog, '', \"x, \"\", y\"",
             "database": "postgres"
           }
         ]

@@ -12,4 +12,4 @@ CREATE ROLE "Role3_$%{}[]()&*^!@""'`\/#" WITH
 
 ALTER ROLE "Role3_$%{}[]()&*^!@""'`\/#" SET search_path TO '';
 
-ALTER ROLE "Role3_$%{}[]()&*^!@""'`\/#" IN DATABASE postgres SET search_path TO '', pg_temp;
+ALTER ROLE "Role3_$%{}[]()&*^!@""'`\/#" IN DATABASE postgres SET search_path TO pg_catalog, '', "x, "", y";
