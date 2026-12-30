@@ -168,6 +168,12 @@ CROSS_ORIGIN_OPENER_POLICY = "same-origin"
 #    to tighten this -- per the CSP spec a nonce silently DISABLES
 #    'unsafe-inline', which blocks all of MUI's runtime styles and leaves the
 #    UI unstyled.
+#  - The bundles that every page loads carry the nonce only if script-src has
+#    'strict-dynamic', as the browser cannot share their compiled code between
+#    tabs otherwise. Any other policy has to allow them by their source, for
+#    example with 'self'. One that lists single files needs these five in
+#    /static/js/generated/: vendor.react.js, vendor.main.js, vendor.others.js,
+#    vendor.sqleditor.js and pgadmin_commons.js.
 #  - 'unsafe-eval' is NOT listed: production bundles do not need it. This holds
 #    only because JsonEditor.jsx passes neither 'queryLanguages' nor a
 #    'validator' to vanilla-jsoneditor: its default query language (JSONQuery)
