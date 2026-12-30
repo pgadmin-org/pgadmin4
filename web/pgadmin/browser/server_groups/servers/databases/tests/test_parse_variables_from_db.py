@@ -42,6 +42,10 @@ class ParseVariablesFromDbTestCase(BaseTestGenerator):
             'rows': [{'setconfig': ['search_path=']}],
             'expected': [{'name': 'search_path', 'value': "''"}]
         }),
+        ('Blank search_path', {
+            'rows': [{'setconfig': ['search_path=   ']}],
+            'expected': [{'name': 'search_path', 'value': "''"}]
+        }),
         ('search_path with an empty schema name in the list', {
             'rows': [{'setconfig': ['search_path="", pg_temp']}],
             'expected': [{'name': 'search_path', 'value': "'', pg_temp"}]

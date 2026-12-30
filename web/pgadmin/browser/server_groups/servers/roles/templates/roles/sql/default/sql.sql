@@ -51,7 +51,7 @@ UNION ALL
 	pg_catalog.array_to_string(array_agg(sql), E'\n') AS sql
 FROM
 (SELECT
-	'ALTER ROLE ' || pg_catalog.quote_ident(rolname) || ' SET ' || param || ' TO ' || CASE WHEN param IN ('search_path', 'temp_tablespaces') THEN COALESCE((SELECT pg_catalog.string_agg(CASE WHEN m[1] = '""' THEN '''''' ELSE m[1] END, '') FROM pg_catalog.regexp_matches(value, '"(?:[^"]|"")*"|[^"]+', 'g') m), '''''') ELSE pg_catalog.quote_literal(value) END || ';' AS sql
+	'ALTER ROLE ' || pg_catalog.quote_ident(rolname) || ' SET ' || param || ' TO ' || CASE WHEN param IN ('search_path', 'temp_tablespaces') THEN COALESCE((SELECT pg_catalog.string_agg(CASE WHEN m[1] = '""' THEN '''''' ELSE m[1] END, '') FROM pg_catalog.regexp_matches(pg_catalog.btrim(value), '"(?:[^"]|"")*"|[^"]+|"', 'g') m), '''''') ELSE pg_catalog.quote_literal(value) END || ';' AS sql
 FROM
 (SELECT
 	rolcanlogin, rolname, pg_catalog.split_part(rolconfig, '=', 1) AS param, pg_catalog.replace(rolconfig, pg_catalog.split_part(rolconfig, '=', 1) || '=', '') AS value
@@ -74,7 +74,7 @@ FROM
 		' IN DATABASE ' || pg_catalog.quote_ident(datname) ||
 		' SET ' || param|| ' TO ' ||
 		CASE
-		WHEN param IN ('search_path', 'temp_tablespaces') THEN COALESCE((SELECT pg_catalog.string_agg(CASE WHEN m[1] = '""' THEN '''''' ELSE m[1] END, '') FROM pg_catalog.regexp_matches(value, '"(?:[^"]|"")*"|[^"]+', 'g') m), '''''')
+		WHEN param IN ('search_path', 'temp_tablespaces') THEN COALESCE((SELECT pg_catalog.string_agg(CASE WHEN m[1] = '""' THEN '''''' ELSE m[1] END, '') FROM pg_catalog.regexp_matches(pg_catalog.btrim(value), '"(?:[^"]|"")*"|[^"]+|"', 'g') m), '''''')
 		ELSE pg_catalog.quote_literal(value)
 		END || ';' AS sql
 	FROM

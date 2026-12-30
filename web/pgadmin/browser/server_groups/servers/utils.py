@@ -59,7 +59,7 @@ def normalize_search_path(value):
     PostgreSQL stores an empty schema name as "", which it doesn't accept
     as an identifier, so it has to be written as an empty string literal.
     """
-    if not value:
+    if not value or not value.strip():
         return "''"
 
     return re.sub(r'"(?:[^"]|"")*"',
