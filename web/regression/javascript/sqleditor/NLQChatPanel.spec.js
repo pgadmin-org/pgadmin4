@@ -61,6 +61,7 @@ import {
   QueryToolContext,
   QueryToolEventsContext,
 } from '../../../pgadmin/tools/sqleditor/static/js/components/QueryToolComponent.jsx';
+import { LayoutDockerContext } from '../../../pgadmin/static/js/helpers/Layout';
 
 // Mock the EventBus
 const createMockEventBus = () => ({
@@ -291,10 +292,24 @@ describe('NLQChatPanel Component', () => {
       expect(screen.queryByText('Querying the database...')).not.toBeInTheDocument();
     });
 
-    it('should focus the input when an answer is complete, not when it is opened', async () => {
+    it('should focus the input when it is opened without the SQL editor on screen', () => {
+      renderWithContexts(
+        <LayoutDockerContext.Provider value={{ isTabVisible: () => false }}>
+          <ThemedNLQChatPanel />
+        </LayoutDockerContext.Provider>
+      );
+      act(() => jest.advanceTimersByTime(100));
+      expect(screen.getByPlaceholderText(/describe the SQL you need/i)).toHaveFocus();
+    });
+
+    it('should focus the input when an answer is complete, not when it is opened next to the SQL editor', async () => {
       const stream = createStreamingFetch();
       global.fetch = stream.fetchMock;
-      renderWithContexts(<ThemedNLQChatPanel />);
+      renderWithContexts(
+        <LayoutDockerContext.Provider value={{ isTabVisible: () => true }}>
+          <ThemedNLQChatPanel />
+        </LayoutDockerContext.Provider>
+      );
       const input = screen.getByPlaceholderText(/describe the SQL you need/i);
       act(() => jest.advanceTimersByTime(100));
       expect(input).not.toHaveFocus();

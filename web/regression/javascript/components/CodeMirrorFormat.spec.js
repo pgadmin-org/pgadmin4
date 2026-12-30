@@ -56,7 +56,7 @@ describe('CodeMirror SQL format', ()=>{
 
   it.each([
     ['another selection', {selection: {anchor: 20}}],
-    ['an edit', {changes: {from: 0, insert: '-- '}}],
+    ['an edit', {changes: {from: sql.length, insert: '\n'}}],
   ])('does nothing after %s while the formatter is loading', async (_desc, change)=>{
     pressFormat();
     editor.dispatch(change);
