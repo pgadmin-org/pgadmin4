@@ -118,15 +118,15 @@ describe('Query Tool listeners on the main window', () => {
       jest.useRealTimers();
     });
 
-    const statusRequests = async () => {
+    const statusRequests = async ({fromStart=false}={}) => {
       const { get } = getApiInstance();
-      get.mockClear();
+      !fromStart && get.mockClear();
       await act(async () => jest.advanceTimersByTimeAsync(10000));
       return get.mock.calls.filter(([url]) => url == '/mock/sqleditor.connection_status').length;
     };
-    const layoutChanged = async (visible) => {
+    const layoutChanged = async (visible, event=LAYOUT_EVENTS.CHANGE) => {
       mainDocker.isTabVisible = () => visible;
-      mainDocker.eventBus.fireEvent(LAYOUT_EVENTS.CHANGE, 'id-query-tool_2');
+      mainDocker.eventBus.fireEvent(event, 'id-query-tool_2');
       await act(async () => jest.advanceTimersByTimeAsync(200));
     };
     const showWindow = async (visible) => {
@@ -148,11 +148,18 @@ describe('Query Tool listeners on the main window', () => {
       expect(await statusRequests()).toBe(0);
     });
 
-    it('stop in a tab that is behind another one from the start', async () => {
+    it('go on if the tab that is selected is next to this one, not in front of it', async () => {
+      await renderQueryTool();
+      await layoutChanged(true, LAYOUT_EVENTS.ACTIVE);
+      expect(await statusRequests()).toBeGreaterThan(0);
+      await layoutChanged(false, LAYOUT_EVENTS.ACTIVE);
+      expect(await statusRequests()).toBe(0);
+    });
+
+    it('do not start in a tab that is behind another one from the start', async () => {
       mainDocker.isTabVisible = () => false;
       await renderQueryTool();
-      await act(async () => jest.advanceTimersByTimeAsync(200));
-      expect(await statusRequests()).toBe(0);
+      expect(await statusRequests({fromStart: true})).toBe(0);
     });
 
     it('stop in a browser tab of its own only while that is hidden', async () => {
@@ -160,7 +167,7 @@ describe('Query Tool listeners on the main window', () => {
       hidden.mockReturnValue(true);
       await renderQueryTool();
       await layoutChanged(true);
-      expect(await statusRequests()).toBe(0);
+      expect(await statusRequests({fromStart: true})).toBe(0);
       await showWindow(true);
       expect(await statusRequests()).toBeGreaterThan(0);
     });

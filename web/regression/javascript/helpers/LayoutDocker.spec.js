@@ -20,7 +20,7 @@ jest.mock('../../../pgadmin/static/js/ToolView', () => ({
   getToolTabParams: jest.fn(),
 }));
 
-import { LayoutDocker } from '../../../pgadmin/static/js/helpers/Layout';
+import { LAYOUT_EVENTS, LayoutDocker } from '../../../pgadmin/static/js/helpers/Layout';
 
 describe('LayoutDocker.addMissingDefaultPanels', () => {
   // The default Query Tool layout: Query, AI Assistant, Query History.
@@ -213,6 +213,22 @@ const createCloseablePanelDocker = () => {
   jest.spyOn(docker.eventBus, 'fireEvent');
   return {docker, panel};
 };
+
+describe('LayoutDocker.openTab', () => {
+  it('tells the other tabs when it brings an open one to the front', () => {
+    const docker = new LayoutDocker('Browser/Layout', {});
+    const panel = {activeId: 'id-query-tool_1'};
+    docker.layoutObj = {find: (id) => ({id, parent: panel}), updateTab: (id) => { panel.activeId = id; }};
+    const fired = jest.spyOn(docker.eventBus, 'fireEvent');
+
+    docker.openTab({id: 'id-processes'}, 'id-main', 'middle', true);
+    expect(fired).toHaveBeenCalledWith(LAYOUT_EVENTS.ACTIVE, 'id-processes');
+
+    fired.mockClear();
+    docker.openTab({id: 'id-processes'}, 'id-main', 'middle', true);
+    expect(fired).not.toHaveBeenCalled();
+  });
+});
 
 describe('LayoutDocker.close', () => {
   let docker, panel;

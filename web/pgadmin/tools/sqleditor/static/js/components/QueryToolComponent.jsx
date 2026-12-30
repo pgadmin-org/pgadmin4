@@ -164,6 +164,8 @@ export default function QueryToolComponent({params, pgWindow, pgAdmin, selectedN
   const containerRef = React.useRef(null);
   const preferencesStore = usePreferences();
   const isQueryTool = params.is_query_tool === true || params.is_query_tool === 'true';
+  // A tool in its own browser tab is not in the layout, which then says visible.
+  const isOnScreen = ()=>!document.hidden && qtPanelDocker.isTabVisible(qtPanelId);
   const [qtState, setQtState] = useState({
     preferences: {
       browser: preferencesStore.getPreferencesForModule('browser'),
@@ -173,7 +175,7 @@ export default function QueryToolComponent({params, pgWindow, pgAdmin, selectedN
       editor: preferencesStore.getPreferencesForModule('editor'),
     },
     is_new_tab: window.location == window.parent?.location,
-    is_visible: true,
+    is_visible: isOnScreen(),
     current_file: null,
     obtaining_conn: true,
     connected: false,
@@ -566,18 +568,16 @@ export default function QueryToolComponent({params, pgWindow, pgAdmin, selectedN
 
         eventBus.current.fireEvent(QUERY_TOOL_EVENTS.GOTO_LAST_SCROLL);
       } else {
-        setQtStatePartial({is_visible: false});
+        setQtStatePartial({is_visible: isOnScreen()});
       }
     }, 100);
     const deregisterActive = registerMainWindowListener(qtPanelDocker.eventBus, LAYOUT_EVENTS.ACTIVE, onLayoutActive);
 
     /* Opening another tab in front of this one is a change, not an active event */
     const onLayoutChange = _.debounce(()=>{
-      setQtStatePartial({is_visible: !document.hidden && qtPanelDocker.isTabVisible(qtPanelId)});
+      setQtStatePartial({is_visible: isOnScreen()});
     }, 100);
     const deregisterChange = registerMainWindowListener(qtPanelDocker.eventBus, LAYOUT_EVENTS.CHANGE, onLayoutChange);
-    // Another tab can be in front from the start, e.g. when tabs are restored.
-    onLayoutChange();
 
     /* If the tab or window is not visible, applicable for open in new tab */
     const onVisibilityChange = function() {
@@ -585,7 +585,7 @@ export default function QueryToolComponent({params, pgWindow, pgAdmin, selectedN
         setQtStatePartial({is_visible: false});
       } else {
         // Only the instance in front refreshes on return.
-        if(!qtPanelDocker.isTabVisible(qtPanelId)) return;
+        if(!isOnScreen()) return;
         setQtStatePartial({is_visible: true});
         // When the tab becomes visible again after being hidden (e.g. user
         // switched away on Linux Desktop), immediately check the connection
