@@ -31,6 +31,7 @@ import url_for from 'sources/url_for';
 import getApiInstance from '../../../../../../static/js/api_instance';
 import { getRandomThinkingMessage } from '../../../../../../static/js/ai_thinking_messages';
 import usePreferences from '../../../../../../preferences/static/js/store';
+import { LayoutDockerContext } from '../../../../../../static/js/helpers/Layout';
 import {
   QueryToolContext,
   QueryToolEventsContext,
@@ -657,14 +658,18 @@ export function NLQChatPanel() {
     messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
   }, [messages]);
 
-  // Auto-focus the input when loading completes
+  // Auto-focus the input when loading completes. When the panel is opened, only
+  // if the SQL editor is not on screen, as that is where the user starts to type.
+  const layoutDocker = useContext(LayoutDockerContext);
+  const wasLoadingRef = useRef(false);
   useEffect(() => {
-    if (!isLoading) {
+    if ((wasLoadingRef.current || !layoutDocker.isTabVisible(PANELS.QUERY)) && !isLoading) {
       // Defer focus to ensure the DOM has updated (disabled=false)
       setTimeout(() => {
         inputRef.current?.focus();
       }, 0);
     }
+    wasLoadingRef.current = isLoading;
   }, [isLoading]);
 
   // Force CodeMirror re-render when panel becomes visible (fixes tab switching issue)

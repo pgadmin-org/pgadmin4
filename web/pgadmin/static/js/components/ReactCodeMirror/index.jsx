@@ -15,6 +15,7 @@ import PropTypes from 'prop-types';
 import { startCompletion } from '@codemirror/autocomplete';
 
 import gettext from 'sources/gettext';
+import pgAdmin from 'sources/pgadmin';
 import { PgIconButton } from '../Buttons';
 import { copyToClipboard } from '../../clipboard';
 import { useDelayedCaller } from '../../custom_hooks';
@@ -25,7 +26,6 @@ import FindDialog, { findMatchKeyBinding } from './components/FindDialog';
 import GotoDialog from './components/GotoDialog';
 import usePreferences from '../../../../preferences/static/js/store';
 import { parseKeyEventValue, parseShortcutValue } from '../../utils';
-import formatSQLText from './formatSQL';
 
 const Root = styled('div')(() => ({
   position: 'relative',
@@ -74,7 +74,18 @@ export default function CodeMirror({className, currEditor, showCopyBtn=false, cu
   const preferences = usePreferences().getPreferencesForModule('sqleditor');
   const editorPrefs = usePreferences().getPreferencesForModule('editor');
 
-  const formatSQL = (view)=>{
+  const formatSQL = async (view)=>{
+    const { doc, selection: ranges } = view.state;
+    let formatSQLText;
+    try {
+      ({ default: formatSQLText } = await import(/* webpackChunkName: 'format_sql' */ './formatSQL'));
+    } catch {
+      pgAdmin.Browser.notifier.error(gettext('Failed to load the SQL formatter.'));
+      return;
+    }
+    // Leave the editor alone if it was used while the formatter was loading.
+    if(view.state.doc !== doc || !view.state.selection.eq(ranges)) return;
+
     let selection = true, sql = view.getSelection();
     if(sql == '') {
       sql = view.getValue();

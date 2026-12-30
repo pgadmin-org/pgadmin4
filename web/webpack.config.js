@@ -58,7 +58,8 @@ const providePlugin = new webpack.ProvidePlugin({
 // Reference: https://webpack.js.org/plugins/source-map-dev-tool-plugin/#components/sidebar/sidebar.jsx
 const sourceMapDevToolPlugin = new webpack.SourceMapDevToolPlugin({
   filename: '[name].js.map',
-  exclude: /(vendor|codemirror|pgadmin\.js|pgadmin.theme|pgadmin.static|style\.js|popper)/,
+  // Chunks with a number for a name are libraries loaded through import().
+  exclude: /(vendor|codemirror|pgadmin\.js|pgadmin.theme|pgadmin.static|style\.js|popper|\d+\.chunk\.js)/,
   columns: false,
 });
 
@@ -143,7 +144,8 @@ module.exports = [{
       use: {
         loader: 'babel-loader',
         options: {
-          presets: [['@babel/preset-env', {'modules': 'commonjs', 'useBuiltIns': 'usage', 'corejs': 3}], ['@babel/preset-react', {
+          // import() is left to webpack, as a require() would not split the code.
+          presets: [['@babel/preset-env', {'modules': 'commonjs', 'exclude': ['transform-dynamic-import'], 'useBuiltIns': 'usage', 'corejs': 3}], ['@babel/preset-react', {
             'runtime': 'automatic'
           }], '@babel/preset-typescript'],
           plugins: ['@babel/plugin-transform-class-properties', '@babel/plugin-transform-object-rest-spread'],
@@ -388,23 +390,13 @@ module.exports = [{
       }),
     ] : []) : [],
     splitChunks: {
+      // The vendor files are loaded by every page. They take the initial chunks
+      // only, so that a library used through import() stays out of them.
       cacheGroups: {
-        vendor_sqleditor: {
-          name: 'vendor_sqleditor',
-          filename: 'vendor.sqleditor.js',
-          chunks: 'all',
-          reuseExistingChunk: true,
-          priority: 9,
-          minChunks: 2,
-          enforce: true,
-          test(module) {
-            return webpackShimConfig.matchModules(module, ['jsoneditor', 'leaflet']);
-          },
-        },
         vendor_react: {
           name: 'vendor_react',
           filename: 'vendor.react.js',
-          chunks: 'all',
+          chunks: 'initial',
           reuseExistingChunk: true,
           priority: 8,
           minChunks: 2,
@@ -416,7 +408,7 @@ module.exports = [{
         vendor_main: {
           name: 'vendor_main',
           filename: 'vendor.main.js',
-          chunks: 'all',
+          chunks: 'initial',
           reuseExistingChunk: true,
           priority: 7,
           minChunks: 2,
@@ -428,7 +420,7 @@ module.exports = [{
         vendor_others: {
           name: 'vendor_others',
           filename: 'vendor.others.js',
-          chunks: 'all',
+          chunks: 'initial',
           reuseExistingChunk: true,
           priority: 6,
           minChunks: 2,

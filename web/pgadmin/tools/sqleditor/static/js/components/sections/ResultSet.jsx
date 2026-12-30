@@ -19,7 +19,7 @@ import Loader from 'sources/components/Loader';
 import { Box } from '@mui/material';
 import { ResultSetToolbar } from './ResultSetToolbar';
 import { LayoutDockerContext } from '../../../../../../static/js/helpers/Layout';
-import { GeometryViewer } from './GeometryViewer';
+import lazyComponent from '../../../../../../static/js/helpers/lazyComponent';
 import Explain from '../../../../../../static/js/Explain';
 import { QuerySources } from './QueryHistory';
 import DownloadUtils from '../../../../../../static/js/DownloadUtils';
@@ -34,6 +34,9 @@ import pgAdmin from 'sources/pgadmin';
 import { connectServer, connectServerModal } from '../connectServer';
 import { useLatestFunc } from '../../../../../../static/js/custom_hooks';
 import { getClipboardExtra } from '../../../../../../static/js/clipboard';
+
+const GeometryViewer = lazyComponent(()=>import(/* webpackChunkName: 'geometry_viewer' */ './GeometryViewer')
+  .then((module)=>({ default: module.GeometryViewer })));
 
 const StyledBox = styled('div')(({theme}) => ({
   display: 'flex',

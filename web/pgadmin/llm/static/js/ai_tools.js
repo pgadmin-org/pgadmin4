@@ -7,13 +7,15 @@
 //
 //////////////////////////////////////////////////////////////
 
-import AIReport from './AIReport';
+import lazyComponent from '../../../static/js/helpers/lazyComponent';
 import { AllPermissionTypes, BROWSER_PANELS } from '../../../browser/static/js/constants';
 import getApiInstance from '../../../static/js/api_instance';
 import MainMenuFactory from '../../../browser/static/js/MainMenuFactory';
 import usePreferences from '../../../preferences/static/js/store';
 import pgAdmin from 'sources/pgadmin';
 import url_for from 'sources/url_for';
+
+const AIReport = lazyComponent(()=>import(/* webpackChunkName: 'ai_report' */ './AIReport'));
 
 // AI Reports Module
 define([

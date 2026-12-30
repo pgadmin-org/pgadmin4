@@ -16,7 +16,7 @@ import 'pgadmin.browser.keyboard';
 import pgWindow from 'sources/window';
 import pgAdmin from 'sources/pgadmin';
 import pgBrowser from 'pgadmin.browser';
-import PsqlComponent from './components/PsqlComponent';
+import lazyComponent from '../../../../static/js/helpers/lazyComponent';
 import { PgAdminProvider } from '../../../../static/js/PgAdminProvider';
 import getApiInstance from '../../../../static/js/api_instance';
 import gettext from 'sources/gettext';
@@ -29,6 +29,7 @@ import { ApplicationStateProvider } from '../../../../settings/static/Applicatio
 import ToolErrorView from '../../../../static/js/ToolErrorView';
 import ReactDOM from 'react-dom/client';
 
+const PsqlComponent = lazyComponent(()=>import(/* webpackChunkName: 'psql_component' */ './components/PsqlComponent'));
 
 export default class Psql {
   static instance;

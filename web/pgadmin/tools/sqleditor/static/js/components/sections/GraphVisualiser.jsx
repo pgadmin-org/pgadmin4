@@ -379,6 +379,7 @@ export function GraphVisualiser({initColumns}) {
 
   // Download button callback
   const onDownloadGraph = async ()=> {
+    if(!chartObjRef.current) return;
     let downloadUrl = chartObjRef.current.toBase64Image(),
       fileName = 'graph_visualiser-' + new Date().getTime() + '.png';
     DownloadUtils.downloadBase64UrlData(downloadUrl, fileName);
