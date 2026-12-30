@@ -8,6 +8,7 @@
 ##########################################################################
 
 """Server helper utilities"""
+import re
 import config
 from ipaddress import ip_address
 import keyring
@@ -48,6 +49,21 @@ def parse_seclabels_from_db(seclabels):
         provider, label = seclbls.split('=', 1)
         result.append({'provider': provider, 'label': label})
     return result
+
+
+def normalize_search_path(value):
+    """
+    Return a search_path read from the catalogs in a form that can be used
+    in a SET clause.
+
+    PostgreSQL stores an empty schema name as "", which it doesn't accept
+    as an identifier, so it has to be written as an empty string literal.
+    """
+    if not value:
+        return "''"
+
+    return re.sub(r'"(?:[^"]|"")*"',
+                  lambda m: "''" if m.group() == '""' else m.group(), value)
 
 
 def parse_priv_from_db(db_privileges):

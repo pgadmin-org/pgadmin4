@@ -34,6 +34,28 @@ class ParseVariablesFromDbTestCase(BaseTestGenerator):
             'expected': [{'name': 'enable_seqscan', 'value': False,
                           'role': 'role1', 'database': 'db1'}]
         }),
+        ('Empty search_path', {
+            'rows': [{'setconfig': ['search_path=""']}],
+            'expected': [{'name': 'search_path', 'value': "''"}]
+        }),
+        ('Empty search_path set from the current value', {
+            'rows': [{'setconfig': ['search_path=']}],
+            'expected': [{'name': 'search_path', 'value': "''"}]
+        }),
+        ('search_path with an empty schema name in the list', {
+            'rows': [{'setconfig': ['search_path="", pg_temp']}],
+            'expected': [{'name': 'search_path', 'value': "'', pg_temp"}]
+        }),
+        ('search_path with quoted schema names', {
+            'rows': [{'setconfig': [
+                'search_path="$user", "a""b", """", "x, "", y"']}],
+            'expected': [{'name': 'search_path',
+                          'value': '"$user", "a""b", """", "x, "", y"'}]
+        }),
+        ('Empty quotes in another parameter', {
+            'rows': [{'setconfig': ['application_name=""']}],
+            'expected': [{'name': 'application_name', 'value': '""'}]
+        }),
         ('No variables', {
             'rows': [{'setconfig': None}],
             'expected': []

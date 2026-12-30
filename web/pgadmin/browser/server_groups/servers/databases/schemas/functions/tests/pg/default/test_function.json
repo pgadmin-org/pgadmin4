@@ -482,6 +482,56 @@
       "name": "Drop function",
       "endpoint": "NODE-function.delete_id",
       "data": {}
+    },
+    {
+      "type": "create",
+      "name": "Create function with an empty search_path.",
+      "endpoint": "NODE-function.obj",
+      "sql_endpoint": "NODE-function.sql_id",
+      "data": {
+        "name": "Function5_$%{}[]()&*^!@\"'`\\/#",
+        "funcowner": "<OWNER>",
+        "pronamespace": 2200,
+        "prorettypename": "integer",
+        "lanname": "sql",
+        "provolatile": "v",
+        "proretset": false,
+        "prosecdef": true,
+        "proparallel": "u",
+        "procost": "100",
+        "arguments": [],
+        "prosrc": "select 1;",
+        "probin": "$libdir/",
+        "options": [],
+        "variables": [
+          {
+            "name": "search_path",
+            "value": "''"
+          }
+        ],
+        "seclabels": [],
+        "acl": [],
+        "schema": "public"
+      },
+      "expected_sql_file": "create_function_empty_search_path.sql"
+    },
+    {
+      "type": "alter",
+      "name": "Alter the code of a function with an empty search_path.",
+      "endpoint": "NODE-function.obj_id",
+      "sql_endpoint": "NODE-function.sql_id",
+      "msql_endpoint": "NODE-function.msql_id",
+      "data": {
+        "prosrc": "select 2;"
+      },
+      "expected_sql_file": "alter_function_empty_search_path.sql",
+      "expected_msql_file": "alter_function_empty_search_path.msql"
+    },
+    {
+      "type": "delete",
+      "name": "Drop function",
+      "endpoint": "NODE-function.delete_id",
+      "data": {}
     }
   ]
 }
