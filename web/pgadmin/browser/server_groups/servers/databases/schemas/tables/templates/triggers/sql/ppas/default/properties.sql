@@ -14,6 +14,10 @@ SELECT t.oid,t.tgname AS name, t.xmin, t.tgenabled AS is_enable_trigger, t.*, re
     tgoldtable,
     tgnewtable,
     p.pronamespace = cl.relnamespace AS is_function_in_table_schema,
+    -- Schema of the trigger function, unless that is the schema of the
+    -- trigger's own table
+    (SELECT fn.nspname FROM pg_catalog.pg_namespace fn
+        WHERE fn.oid = p.pronamespace AND fn.oid != cl.relnamespace) AS function_schema,
     -- Table named by FROM in a constraint trigger, and its schema unless that
     -- is the schema of the trigger's own table
     (SELECT relname FROM pg_catalog.pg_class WHERE oid = tgconstrrelid) AS constraint_table,

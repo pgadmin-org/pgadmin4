@@ -68,29 +68,41 @@ CASES = [
     ('view_trigger', 'INSTEAD OF INSERT ON {table}' + ROW,
      'INSTEAD OF UPDATE ON {table}' + ROW),
     ('external_fn', UPDATE, INSERT),
+    ('external_schema', UPDATE, UPDATE),
+    ('target_schema', CONSTRAINT + ' FROM {target}.other_table' + ROW,
+     CONSTRAINT + ' FROM {target}.other_table' + ROW),
+    ('view_external', 'INSTEAD OF INSERT ON {table}' + ROW,
+     'INSTEAD OF INSERT ON {table}' + ROW),
+    ('view_target', 'INSTEAD OF INSERT ON {table}' + ROW,
+     'INSTEAD OF INSERT ON {table}' + ROW),
     ('function_only', UPDATE, UPDATE),
     ('source_only', UPDATE, None),
     ('target_only', None, UPDATE),
     ('new_table', UPDATE, None),
     ('tgattr', UPDATE, None),
 ]
-IDENTICAL = {'dropped', 'reordered'}
+IDENTICAL = {'dropped', 'reordered', 'target_schema', 'view_target'}
 METADATA = {'turned_off', 'turned_on', 'replica', 'always_on',
             'added_comment', 'changed_comment', 'removed_comment'}
 
 
-def trigger_ddl(schema, source):
+def trigger_ddl(schema, target, source):
     """
     Build the DDL of one schema with a relation and a trigger for every case.
 
     :param schema: Quoted name of the schema
+    :param target: Quoted name of the target schema of the comparison
     :param source: True for the source of the comparison
     :return: The DDL
     """
-    statements = [f'CREATE SCHEMA {schema}', 'CREATE SCHEMA shared',
-                  f'CREATE TABLE {schema}.other_table (a int, b int)']
-    for function in (f'{schema}.{FUNCTION}', f'{schema}.{OTHER_FUNCTION}',
-                     f'shared.{FUNCTION}'):
+    statements = ['CREATE SCHEMA shared', 'CREATE SCHEMA other_shared']
+    functions = [f'shared.{FUNCTION}', f'other_shared.{FUNCTION}']
+    # The source also has the target schema, for triggers that use it.
+    for name in sorted({schema, target}):
+        statements += [f'CREATE SCHEMA {name}',
+                       f'CREATE TABLE {name}.other_table (a int, b int)']
+        functions += [f'{name}.{FUNCTION}', f'{name}.{OTHER_FUNCTION}']
+    for function in functions:
         statements.append(
             f'CREATE FUNCTION {function}() RETURNS trigger '
             'LANGUAGE plpgsql AS $$BEGIN RETURN NEW; END$$')
@@ -110,7 +122,7 @@ def trigger_ddl(schema, source):
             columns = 'b int, a int'
         if name == 'dropped' and source:
             columns = 'gone int, ' + columns
-        if name == 'view_trigger':
+        if name.startswith('view_'):
             statements.append(f'CREATE VIEW {table} AS SELECT 1 AS a')
         else:
             partition = (' PARTITION BY RANGE (a)'
@@ -125,11 +137,15 @@ def trigger_ddl(schema, source):
         clause = src if source else tgt
         if clause is None:
             continue
-        clause = clause.format(table=table, schema=schema)
+        clause = clause.format(table=table, schema=schema, target=target)
         kind = 'CONSTRAINT ' if clause.startswith('CONSTRAINT ') else ''
         function = f'{schema}.{FUNCTION}'
         if name == 'external_fn':
             function = f'shared.{FUNCTION}'
+        elif name in ('external_schema', 'view_external'):
+            function = f"{'shared' if source else 'other_shared'}.{FUNCTION}"
+        elif name in ('target_schema', 'view_target'):
+            function = f'{target}.{FUNCTION}'
         elif name == 'function_only' and source:
             function = f'{schema}.{OTHER_FUNCTION}'
         args = "'keep'" if name == 'disabled' else ''
@@ -175,7 +191,7 @@ class SchemaDiffTriggersTestCase(BaseSocketTestGenerator):
         self.tgt_id = self.setup_schema(self.tar_database, self.tgt, False)
 
     def setup_schema(self, database, schema, source):
-        self.execute_sql(database, trigger_ddl(schema, source))
+        self.execute_sql(database, trigger_ddl(schema, self.tgt, source))
         return self.execute_sql(database, f"SELECT '{schema}'::regnamespace"
                                 "::oid")[0][0]
 

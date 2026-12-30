@@ -114,6 +114,7 @@ class SchemaDiffTableCompare(SchemaDiffObjectCompare):
 
         self._add_fk_referenced_schema(source_tables, target_schema)
         self._add_fk_referenced_schema(target_tables)
+        self._clear_trigger_target_schema(source_tables, target_schema)
 
         # If both the dict have no items then return None.
         if not (source_tables or target_tables) or (

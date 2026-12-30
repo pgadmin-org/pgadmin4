@@ -255,7 +255,8 @@ class TriggerView(PGChildNodeView, SchemaDiffObjectCompare):
     # them differs then the trigger has to be dropped and created again.
     definition_keys = ['fires', 'is_row_trigger', 'evnt_insert',
                        'evnt_delete', 'evnt_update', 'evnt_truncate',
-                       'columns', 'whenclause', 'tfunction', 'tgargs',
+                       'columns', 'whenclause', 'tfunction',
+                       'function_schema', 'tgargs',
                        'prosrc', 'is_constraint_trigger', 'tgdeferrable',
                        'tginitdeferred', 'tgoldtable', 'tgnewtable',
                        'constraint_table', 'constraint_schema']
