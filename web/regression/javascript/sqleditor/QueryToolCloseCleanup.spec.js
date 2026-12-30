@@ -36,6 +36,8 @@ import ModalProvider from '../../../pgadmin/static/js/helpers/ModalProvider';
 import getApiInstance, { callFetch } from '../../../pgadmin/static/js/api_instance';
 import { ApplicationStateProvider } from '../../../pgadmin/settings/static/ApplicationStateProvider';
 import QueryToolComponent from '../../../pgadmin/tools/sqleditor/static/js/components/QueryToolComponent.jsx';
+import { LAYOUT_EVENTS } from '../../../pgadmin/static/js/helpers/Layout';
+import usePreferences from '../../../pgadmin/preferences/static/js/store';
 
 describe('Query Tool listeners on the main window', () => {
   const ThemedQueryTool = withTheme(QueryToolComponent);
@@ -67,7 +69,7 @@ describe('Query Tool listeners on the main window', () => {
     pgAdmin.qt_default_placeholder = '%DATABASE%/%USERNAME%@%SERVER%';
     mainEvents = new EventBus();
     window.pgAdmin = {...pgAdmin, Browser: {...pgAdmin.Browser, Events: mainEvents}};
-    mainDocker = {eventBus: new EventBus(), find: jest.fn()};
+    mainDocker = {eventBus: new EventBus(), find: jest.fn(), isTabVisible: () => true};
     getApiInstance.mockReturnValue({
       get: jest.fn().mockResolvedValue({data: {}}),
       post: jest.fn().mockResolvedValue({data: {}}),
@@ -81,7 +83,7 @@ describe('Query Tool listeners on the main window', () => {
 
   it('are removed when the tab or window is closed', async () => {
     await renderQueryTool();
-    expect(mainDocker.eventBus._eventListeners).toHaveLength(2);
+    expect(mainDocker.eventBus._eventListeners).toHaveLength(3);
     expect(mainEvents._eventListeners.length).toBeGreaterThan(0);
 
     window.dispatchEvent(new Event('pagehide'));
@@ -97,5 +99,77 @@ describe('Query Tool listeners on the main window', () => {
     ctrl.unmount();
     expect(mainDocker.eventBus._eventListeners).toHaveLength(0);
     expect(mainEvents._eventListeners).toHaveLength(0);
+  });
+
+  describe('and the connection status requests', () => {
+    let hidden;
+
+    beforeEach(() => {
+      jest.useFakeTimers();
+      hidden = jest.spyOn(document, 'hidden', 'get').mockReturnValue(false);
+      usePreferences.setState({version: 1, data: [
+        {module: 'sqleditor', name: 'connection_status', value: true},
+        {module: 'sqleditor', name: 'connection_status_fetch_time', value: 2},
+      ]});
+    });
+
+    afterEach(() => {
+      hidden.mockRestore();
+      jest.useRealTimers();
+    });
+
+    const statusRequests = async ({fromStart=false}={}) => {
+      const { get } = getApiInstance();
+      !fromStart && get.mockClear();
+      await act(async () => jest.advanceTimersByTimeAsync(10000));
+      return get.mock.calls.filter(([url]) => url == '/mock/sqleditor.connection_status').length;
+    };
+    const layoutChanged = async (visible, event=LAYOUT_EVENTS.CHANGE) => {
+      mainDocker.isTabVisible = () => visible;
+      mainDocker.eventBus.fireEvent(event, 'id-query-tool_2');
+      await act(async () => jest.advanceTimersByTimeAsync(200));
+    };
+    const showWindow = async (visible) => {
+      hidden.mockReturnValue(!visible);
+      await act(async () => document.dispatchEvent(new Event('visibilitychange')));
+    };
+
+    it('stop while another tab is in front', async () => {
+      await renderQueryTool();
+      expect(await statusRequests()).toBeGreaterThan(0);
+      await layoutChanged(false);
+      expect(await statusRequests()).toBe(0);
+      await layoutChanged(true);
+      expect(await statusRequests()).toBeGreaterThan(0);
+      // Also if the other tab was opened while the window was hidden.
+      await showWindow(false);
+      await layoutChanged(false);
+      await showWindow(true);
+      expect(await statusRequests()).toBe(0);
+    });
+
+    it('go on if the tab that is selected is next to this one, not in front of it', async () => {
+      await renderQueryTool();
+      await layoutChanged(true, LAYOUT_EVENTS.ACTIVE);
+      expect(await statusRequests()).toBeGreaterThan(0);
+      await layoutChanged(false, LAYOUT_EVENTS.ACTIVE);
+      expect(await statusRequests()).toBe(0);
+    });
+
+    it('do not start in a tab that is behind another one from the start', async () => {
+      mainDocker.isTabVisible = () => false;
+      await renderQueryTool();
+      expect(await statusRequests({fromStart: true})).toBe(0);
+    });
+
+    it('stop in a browser tab of its own only while that is hidden', async () => {
+      // The main window has no tab for this tool, and it is loaded in the background.
+      hidden.mockReturnValue(true);
+      await renderQueryTool();
+      await layoutChanged(true);
+      expect(await statusRequests({fromStart: true})).toBe(0);
+      await showWindow(true);
+      expect(await statusRequests()).toBeGreaterThan(0);
+    });
   });
 });

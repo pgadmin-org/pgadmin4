@@ -467,10 +467,15 @@ export class LayoutDocker {
   openTab(panelData, refTabId, direction='middle', forceRerender=false) {
     let panel = this.layoutObj.find(panelData.id);
     if(panel) {
+      const alreadyVisible = this.isTabVisible(panelData.id);
       if(forceRerender) {
         this.layoutObj.updateTab(panelData.id, LayoutDocker.getPanel(panelData), true);
       } else {
         this.focus(panelData.id);
+      }
+      // rc-dock is not firing the "active" event for this either
+      if(!alreadyVisible) {
+        this.eventBus.fireEvent(LAYOUT_EVENTS.ACTIVE, panelData.id);
       }
     } else {
       let tgtPanel = this.layoutObj.find(refTabId);
