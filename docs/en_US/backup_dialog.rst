@@ -23,7 +23,8 @@ Use the fields in the *General* tab to specify parameters for the backup:
 
 * Enter the name of the backup file in the *Filename* field. Optionally, select
   the *Browser* icon (...) to the right to navigate into a directory and select
-  a file that will contain the archive.
+  a file that will contain the archive. The file dialog suggests the name of the
+  object being backed up, with an extension that matches the *Format*.
 
 * Use the drop-down listbox in the *Format* field to select the format that is
   best suited for your application.  Each format has advantages and

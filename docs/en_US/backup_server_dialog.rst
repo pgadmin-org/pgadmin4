@@ -16,7 +16,8 @@ Use the fields in the *General* tab to specify the following:
 
 * Enter the name of the backup file in the *Filename* field.  Optionally, select
   the *Browser* icon (ellipsis) to the right to navigate into a directory and
-  select a file that will contain the archive.
+  select a file that will contain the archive. The file dialog suggests the name
+  of the server, with the *.sql* extension.
 * Use the *Encoding* drop-down listbox to select the character encoding method
   that should be used for the archive. **Note:** This option is visible only for
   database server greater than or equal to 11.

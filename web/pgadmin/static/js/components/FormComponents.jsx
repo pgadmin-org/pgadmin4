@@ -571,6 +571,7 @@ export function InputFileSelect({ controlProps, onChange, disabled, readonly, is
       dialog_title: controlProps.dialogTitle || '',
       btn_primary: controlProps.btnPrimary || '',
       purpose: controlProps.dialogPurpose,
+      default_file_name: controlProps.defaultFileName || '',
     };
     showFileManager(params, (fileName, dir)=>{
       if (dir && dir != MY_STORAGE){

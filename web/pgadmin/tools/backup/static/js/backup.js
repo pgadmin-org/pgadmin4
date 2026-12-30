@@ -264,7 +264,8 @@ define([
                 reject(err instanceof Error ? err : Error(gettext('Something went wrong')));
               });
             });
-          }}
+          }},
+        itemNodeData._label
       );
     },
     getGlobalUISchema: function(treeItem) {

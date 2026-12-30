@@ -98,6 +98,9 @@ export default class FileManagerModule {
     // The purpose lets the desktop runtime remember the last used folder
     // separately for each kind of dialog (e.g. backups vs ERD diagrams).
     if(params.dialog_type == 'create_file') {
+      if(params.default_file_name) {
+        options['defaultPath'] = params.default_file_name;
+      }
       res = await window.electronUI.showSaveDialog(options, params.purpose);
     } else {
       options['properties'] = ['openFile'];

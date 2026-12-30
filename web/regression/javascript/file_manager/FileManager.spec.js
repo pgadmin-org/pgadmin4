@@ -151,6 +151,64 @@ describe('FileManger', ()=>{
       expect(ctrl.container.querySelector('[id="grid"]')).not.toBeNull();
     });
 
+    describe('default_file_name', ()=>{
+      const mountWith = async (default_file_name, last_selected_format)=>{
+        networkMock.onPost('/file_manager/init').reply(200, {'data': {
+          ...configData, options: {...configData.options, last_selected_format},
+        }});
+        networkMock.onPost(`/file_manager/save_last_dir/${transId}`).reply(200, {'success':1,'errormsg':'','info':'','result':null,'data':null});
+        let ctrl;
+        await act(async ()=>{
+          ctrl = ctrlMount({params: {dialog_type: 'create_file', default_file_name}});
+        });
+        return {
+          saveAs: ctrl.container.querySelector('.FileManager-footerSaveAs input').value,
+          fileType: ctrl.container.querySelector('.FileManager-formatSelect select').value,
+        };
+      };
+
+      it('fills in Save As and selects its format', async ()=>{
+        expect(await mountWith('sales.backup', 'sql')).toEqual({saveAs: 'sales.backup', fileType: 'backup'});
+      });
+
+      it('shows all files when the extension is not in the list', async ()=>{
+        expect(await mountWith('sales.tar', 'sql')).toEqual({saveAs: 'sales.tar', fileType: '*'});
+      });
+
+      it('shows all files when there is no extension', async ()=>{
+        expect(await mountWith('sql', 'sql')).toEqual({saveAs: 'sql', fileType: '*'});
+      });
+
+      it('changes nothing when it is not given', async ()=>{
+        expect(await mountWith(undefined, 'sql')).toEqual({saveAs: '', fileType: 'sql'});
+      });
+
+      it('keeps All Files when it was the last used format', async ()=>{
+        expect(await mountWith('sales.backup', '*')).toEqual({saveAs: 'sales.backup', fileType: '*'});
+      });
+
+      it('adds no extension to an edited name under All Files', async ()=>{
+        networkMock.onPost(`/file_manager/filemanager/${transId}/`).reply((config)=>{
+          const mode = JSON.parse(config.data).mode;
+          if(mode == 'permission') {
+            return [200, {data: {result: {Code: 1}}}];
+          } else if(mode == 'is_file_exist') {
+            return [200, {data: {result: {Code: 0}}}];
+          }
+          return [200, {data: {result: files}}];
+        });
+        onOK.mockClear();
+        await mountWith('sales.backup', '*');
+        const user = userEvent.setup();
+        const saveAs = document.querySelector('.FileManager-footerSaveAs input');
+        await user.clear(saveAs);
+        await user.type(saveAs, 'sales.dump');
+        await user.click(document.querySelector('button[data-test="save"]'));
+        expect(onOK).toHaveBeenCalledWith('/home/current/sales.dump', expect.anything());
+        networkMock.onPost(`/file_manager/filemanager/${transId}/`).reply(200, {data: {result: files}});
+      });
+    });
+
     it('Change Shared Storage', async ()=>{
       networkMock.onPost('/file_manager/init').reply(200, {'data': configData});
       networkMock.onPost(`/file_manager/save_last_dir/${transId}`).reply(200, {'success':1,'errormsg':'','info':'','result':null,'data':null});
