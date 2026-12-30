@@ -347,11 +347,14 @@ class SchemaDiffTableCompare(SchemaDiffObjectCompare):
         return foreign_key
 
     @staticmethod
-    def table_constraint_comp(source_table, target_table):
+    def table_constraint_comp(source_table, target_table,
+                              ignore_tablespace=False):
         """
         Table Constraint DDL comparison
         :param source_table: Source Table
         :param target_table: Target Table
+        :param ignore_tablespace: Leave the tablespace of the constraints
+            out of the comparison and the changes
         :return: Difference of constraints
         """
         different = {}
@@ -406,8 +409,13 @@ class SchemaDiffTableCompare(SchemaDiffObjectCompare):
                                 tmp = copy.deepcopy(item)
                                 if 'oid' in tmp_tar:
                                     tmp_tar.pop('oid')
+                        if ignore_tablespace and tmp_tar:
+                            tmp_src.pop('spcname', None)
+                            tmp_tar.pop('spcname', None)
                         if tmp_tar and tmp_src != tmp_tar:
                             tmp_updated = copy.deepcopy(source)
+                            if ignore_tablespace:
+                                tmp_updated.pop('spcname', None)
                             ref_schema = \
                                 SchemaDiffTableCompare._fk_referenced_schema
                             for key in non_editable_keys[constraint]:
@@ -486,7 +494,8 @@ class SchemaDiffTableCompare(SchemaDiffObjectCompare):
         diff_dict.update(col_diff)
 
         # Get the difference result for source and target constraints
-        pk_diff = self.table_constraint_comp(source, target)
+        pk_diff = self.table_constraint_comp(source, target,
+                                             ignore_tablespace)
         diff_dict.update(pk_diff)
 
         # When both the source and target tables are partitioned and
