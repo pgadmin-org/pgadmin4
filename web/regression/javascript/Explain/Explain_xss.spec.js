@@ -84,10 +84,12 @@ describe('Explain nodeExplainTableData escaping', () => {
       'Index Cond': '<i>icond</i>',
       'Hash Cond': '<i>hcond</i>',
       'Join Filter': '<i>jfilter</i>',
+      'One-Time Filter': '<i>ofilter</i>',
     }, ctx);
     const extra = lastRow(ctx).node_extra_info.join('|');
     expect(extra).not.toContain('<i>');
     expect(extra).toContain('&lt;i&gt;');
+    expect(extra).toContain('<strong>One-Time Filter</strong>: &lt;i&gt;ofilter');
   });
 });
 

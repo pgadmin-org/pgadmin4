@@ -69,6 +69,8 @@ let MIN_ZOOM_FACTOR = 0.3,
   MAX_ZOOM_FACTOR = 2,
   INIT_ZOOM_FACTOR = 1;
 let ZOOM_RATIO = 0.05;
+let LINE_HEIGHT = 18,
+  ONE_TIME_FILTER_LENGTH = 30;
 
 const AUXILIARY_KEYS = ['image', 'Plans', 'level', 'image_text', 'xpos', 'ypos', 'width', 'height', 'total_time', 'parent_node', '_serial', 'arr_id'];
 
@@ -151,11 +153,12 @@ export function Multitext({currentXpos, currentYpos, label, maxWidth}) {
       } else {
         if (leading)
           res.push(leading);
-        if (line.length > wordBreakIndex + 1)
+        if (line.length > wordBreakIndex + 1) {
           res.push(line.slice(0, wordBreakIndex) + '-');
-        else
+          res = res.concat(splitTextInMultiLine('', 0, line.slice(wordBreakIndex)));
+        } else {
           res.push(line);
-        res = res.concat(splitTextInMultiLine('', 0, line.slice(wordBreakIndex)));
+        }
       }
 
       return res;
@@ -257,6 +260,7 @@ function PlanContent({plan, pXpos, pYpos, ...props}) {
   let currentXpos = props.xpos + plan.xpos,
     currentYpos = props.ypos + plan.ypos,
     isSubPlan = (plan['Parent Relationship'] === 'SubPlan');
+  const oneTimeFilter = plan['One-Time Filter'];
   const nodeLabel = plan.Schema == undefined ?
     plan.image_text : plan.Schema + '.' + plan.image_text;
 
@@ -312,6 +316,10 @@ function PlanContent({plan, pXpos, pYpos, ...props}) {
           download={props.download}
           onNodeClick={()=>props.onNodeClick(nodeLabel, plan)}
         />
+        {/* PostgreSQL has one-time filters on Result nodes only, so the label above takes one line. */}
+        {oneTimeFilter && <Multitext currentXpos={currentXpos + (pWIDTH / 2) + TXT_ALIGN}
+          currentYpos={currentYpos + pHEIGHT - TXT_ALIGN + LINE_HEIGHT} maxWidth={130}
+          label={`${gettext('One-Time Filter')}: ${_.truncate(oneTimeFilter, {length: ONE_TIME_FILTER_LENGTH})}`} />}
         {polylineProps && <PolyLine {...polylineProps} />}
       </g>
       {plan['Plans'].map((p, i)=>(

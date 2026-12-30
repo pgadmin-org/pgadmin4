@@ -343,6 +343,10 @@ window will display on the right side with the information about the selected
 object. For information on JIT statistics, triggers and a summary, click on the
 button on top-right corner; a similar popup window will be displayed when appropriate.
 
+If a node has a *One-Time Filter*, it is shown below the node name. PostgreSQL evaluates
+this filter only once. If it is *false*, the node returns no rows and nothing below it is
+executed.
+
 Use the download button on top left corner of the *Explain* canvas to download
 the plan as an SVG file.
 
