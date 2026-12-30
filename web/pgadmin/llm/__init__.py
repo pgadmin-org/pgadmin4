@@ -408,8 +408,18 @@ def get_anthropic_models():
     """
     from pgadmin.llm.utils import get_anthropic_api_key, get_anthropic_api_url
 
-    api_key = get_anthropic_api_key()
     api_url = get_anthropic_api_url()
+    if api_url is None:
+        return make_json_response(
+            data={'models': [],
+                  'error': 'API URL is not in the allowed list. '
+                           'Contact your administrator to update '
+                           'ALLOWED_LLM_API_URLS in the server '
+                           'configuration.'},
+            status=200
+        )
+
+    api_key = get_anthropic_api_key(api_url)
     if not api_key and not api_url:
         return make_json_response(
             data={'models': [], 'error': 'No API key configured'},
@@ -446,7 +456,8 @@ def refresh_anthropic_models():
     Used by the preferences refresh button to load models before saving.
     """
     from pgadmin.llm.utils import (
-        read_api_key_file, validate_api_key_path, validate_api_url
+        is_admin_api_key_file, read_admin_api_key, read_api_key_file,
+        validate_api_key_path, validate_api_url
     )
 
     data = request.get_json(force=True, silent=True) or {}
@@ -464,7 +475,9 @@ def refresh_anthropic_models():
         )
 
     api_key = None
-    if api_key_file:
+    if is_admin_api_key_file('anthropic', api_key_file):
+        api_key = read_admin_api_key('anthropic', api_url)
+    elif api_key_file:
         # Capture the resolved canonical path and pass it forward so
         # the file we open is the one we just validated (avoids a
         # symlink-swap TOCTOU between validation and read).
@@ -514,8 +527,18 @@ def get_openai_models():
     """
     from pgadmin.llm.utils import get_openai_api_key, get_openai_api_url
 
-    api_key = get_openai_api_key()
     api_url = get_openai_api_url()
+    if api_url is None:
+        return make_json_response(
+            data={'models': [],
+                  'error': 'API URL is not in the allowed list. '
+                           'Contact your administrator to update '
+                           'ALLOWED_LLM_API_URLS in the server '
+                           'configuration.'},
+            status=200
+        )
+
+    api_key = get_openai_api_key(api_url)
     if not api_key and not api_url:
         return make_json_response(
             data={'models': [], 'error': 'No API key configured'},
@@ -552,7 +575,8 @@ def refresh_openai_models():
     Used by the preferences refresh button to load models before saving.
     """
     from pgadmin.llm.utils import (
-        read_api_key_file, validate_api_key_path, validate_api_url
+        is_admin_api_key_file, read_admin_api_key, read_api_key_file,
+        validate_api_key_path, validate_api_url
     )
 
     data = request.get_json(force=True, silent=True) or {}
@@ -570,7 +594,9 @@ def refresh_openai_models():
         )
 
     api_key = None
-    if api_key_file:
+    if is_admin_api_key_file('openai', api_key_file):
+        api_key = read_admin_api_key('openai', api_url)
+    elif api_key_file:
         # Capture the resolved canonical path and pass it forward so
         # the file we open is the one we just validated (avoids a
         # symlink-swap TOCTOU between validation and read).

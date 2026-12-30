@@ -75,6 +75,44 @@ class ReadApiKeyFileTestCase(BaseTestGenerator):
                 os.unlink(tmp.name)
 
 
+class ReadApiKeyFileUndecodableTestCase(BaseTestGenerator):
+    """Test that a file which cannot be decoded is treated as unreadable,
+    for both the user's and the administrator's file"""
+
+    scenarios = [
+        ('User file saved as UTF-16', dict(
+            file_content='sk-abc123'.encode('utf-16'), trusted=False,
+        )),
+        ('User file with invalid UTF-8', dict(
+            file_content=b'sk-abc123\xff', trusted=False,
+        )),
+        ('Admin file saved as UTF-16', dict(
+            file_content='sk-abc123'.encode('utf-16'), trusted=True,
+        )),
+        ('Admin file with invalid UTF-8', dict(
+            file_content=b'sk-abc123\xff', trusted=True,
+        )),
+    ]
+
+    def setUp(self):
+        fd, self.key_file = tempfile.mkstemp(suffix='.key')
+        with os.fdopen(fd, 'wb') as f:
+            f.write(self.file_content)
+
+    def runTest(self):
+        from pgadmin.llm.utils import _read_api_key_from_file
+
+        with patch(
+            'pgadmin.llm.utils.validate_api_key_path',
+            return_value=os.path.realpath(self.key_file)
+        ):
+            self.assertIsNone(_read_api_key_from_file(
+                self.key_file, _trusted=self.trusted))
+
+    def tearDown(self):
+        os.unlink(self.key_file)
+
+
 class ReadApiKeyFileNonExistentTestCase(BaseTestGenerator):
     """Test that _read_api_key_from_file returns None for missing files"""
 

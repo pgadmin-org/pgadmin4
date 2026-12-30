@@ -7,6 +7,8 @@
 #
 ##########################################################################
 
+import os
+import tempfile
 from unittest.mock import patch
 from pgadmin.utils.route import BaseTestGenerator
 
@@ -216,7 +218,7 @@ class GetApiUrlResolutionTestCase(BaseTestGenerator):
 
     Contract (post-#9936):
       - Pref URL set and allowed   -> pref URL returned
-      - Pref URL set but rejected  -> '' returned (NO fallback to
+      - Pref URL set but rejected  -> None returned (NO fallback to
         admin default; otherwise the user's request would be
         silently routed to a different provider)
       - Pref URL unset             -> admin's config URL returned
@@ -233,7 +235,7 @@ class GetApiUrlResolutionTestCase(BaseTestGenerator):
             ],
             expect='https://api.anthropic.com/v1',
         )),
-        ('Anthropic: rejected pref returns "" (no fallback)', dict(
+        ('Anthropic: rejected pref returns None (no fallback)', dict(
             getter='get_anthropic_api_url',
             pref_value='http://169.254.169.254/',
             config_attr='ANTHROPIC_API_URL',
@@ -241,7 +243,7 @@ class GetApiUrlResolutionTestCase(BaseTestGenerator):
             allowed_urls=[
                 'https://api.anthropic.com:443',
             ],
-            expect='',
+            expect=None,
         )),
         ('Anthropic: unset pref returns admin config', dict(
             getter='get_anthropic_api_url',
@@ -253,7 +255,17 @@ class GetApiUrlResolutionTestCase(BaseTestGenerator):
             ],
             expect='https://fallback.example.com/v1',
         )),
-        ('Ollama: rejected pref returns "" (no fallback)', dict(
+        ('Anthropic: unset pref and config return ""', dict(
+            getter='get_anthropic_api_url',
+            pref_value=None,
+            config_attr='ANTHROPIC_API_URL',
+            config_value='',
+            allowed_urls=[
+                'https://api.anthropic.com:443',
+            ],
+            expect='',
+        )),
+        ('Ollama: rejected pref returns None (no fallback)', dict(
             getter='get_ollama_api_url',
             pref_value='http://10.0.0.1:8080/',
             config_attr='OLLAMA_API_URL',
@@ -261,9 +273,9 @@ class GetApiUrlResolutionTestCase(BaseTestGenerator):
             allowed_urls=[
                 'http://localhost:11434',
             ],
-            expect='',
+            expect=None,
         )),
-        ('OpenAI: rejected pref returns "" (no fallback)', dict(
+        ('OpenAI: rejected pref returns None (no fallback)', dict(
             getter='get_openai_api_url',
             pref_value='http://evil.com:9999/',
             config_attr='OPENAI_API_URL',
@@ -271,9 +283,9 @@ class GetApiUrlResolutionTestCase(BaseTestGenerator):
             allowed_urls=[
                 'https://api.openai.com:443',
             ],
-            expect='',
+            expect=None,
         )),
-        ('Docker: rejected pref returns "" (no fallback)', dict(
+        ('Docker: rejected pref returns None (no fallback)', dict(
             getter='get_docker_api_url',
             pref_value='http://192.168.1.1:12434/',
             config_attr='DOCKER_API_URL',
@@ -281,7 +293,7 @@ class GetApiUrlResolutionTestCase(BaseTestGenerator):
             allowed_urls=[
                 'http://localhost:12434',
             ],
-            expect='',
+            expect=None,
         )),
         ('LiteLLM-style pref on localhost:* allowlist', dict(
             getter='get_openai_api_url',
@@ -442,7 +454,7 @@ class GetApiKeyResolutionTestCase(BaseTestGenerator):
         ), patch(
             'config.' + self.config_attr, self.config_value
         ):
-            result = getter_fn()
+            result = getter_fn('')
             self.assertEqual(result, self.expect)
 
 
@@ -487,6 +499,88 @@ class IsPrefApiKeyPathRejectedTestCase(BaseTestGenerator):
                 ),
                 self.expect,
             )
+
+
+class AdminApiKeyFileTestCase(BaseTestGenerator):
+    """An unset preference returns the config value as its default. The
+    admin's key file must still be read then, although it is not in the
+    user's storage, but in server mode the key may only be sent to the
+    admin's URL."""
+
+    scenarios = [
+        ('Anthropic: default URL', dict(
+            provider='anthropic', server_mode=True,
+            config_url='', api_url='', expect='sk-admin',
+        )),
+        ('OpenAI: default URL', dict(
+            provider='openai', server_mode=True,
+            config_url='', api_url='', expect='sk-admin',
+        )),
+        ('Anthropic: default URL entered explicitly', dict(
+            provider='anthropic', server_mode=True,
+            config_url='', api_url='https://api.anthropic.com/v1/',
+            expect='sk-admin',
+        )),
+        ('OpenAI: custom URL of the admin', dict(
+            provider='openai', server_mode=True,
+            config_url='https://llm.example.com/v1',
+            api_url='https://llm.example.com/v1', expect='sk-admin',
+        )),
+        ('OpenAI: other path on the host of the admin URL', dict(
+            provider='openai', server_mode=True,
+            config_url='https://llm.example.com/v1',
+            api_url='https://llm.example.com/other', expect=None,
+        )),
+        ('Anthropic: URL of the user', dict(
+            provider='anthropic', server_mode=True,
+            config_url='', api_url='http://localhost:4000', expect=None,
+        )),
+        ('Anthropic: rejected URL', dict(
+            provider='anthropic', server_mode=True,
+            config_url='', api_url=None, expect=None,
+        )),
+        ('OpenAI: rejected URL', dict(
+            provider='openai', server_mode=True,
+            config_url='', api_url=None, expect=None,
+        )),
+        ('OpenAI: default URL, not the custom one of the admin', dict(
+            provider='openai', server_mode=True,
+            config_url='https://llm.example.com/v1', api_url='',
+            expect=None,
+        )),
+        ('OpenAI: other URL in desktop mode', dict(
+            provider='openai', server_mode=False,
+            config_url='', api_url='http://localhost:4000',
+            expect='sk-admin',
+        )),
+    ]
+
+    def setUp(self):
+        fd, self.key_file = tempfile.mkstemp()
+        with os.fdopen(fd, 'w') as f:
+            f.write('sk-admin')
+
+    def runTest(self):
+        import pgadmin.llm.utils as llm_utils
+        key_pref = self.provider + '_api_key_file'
+
+        with patch.object(
+            llm_utils, '_get_preference_value', return_value=self.key_file
+        ), patch(
+            'config.SERVER_MODE', self.server_mode
+        ), patch(
+            'config.' + key_pref.upper(), self.key_file
+        ), patch(
+            'config.' + self.provider.upper() + '_API_URL', self.config_url
+        ):
+            get_key = getattr(
+                llm_utils, 'get_{}_api_key'.format(self.provider))
+            self.assertEqual(get_key(self.api_url), self.expect)
+            self.assertFalse(
+                llm_utils.is_pref_api_key_path_rejected(key_pref))
+
+    def tearDown(self):
+        os.unlink(self.key_file)
 
 
 class GetLLMClientRejectedKeyFileTestCase(BaseTestGenerator):
