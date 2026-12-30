@@ -82,11 +82,35 @@ describe('Query: focus of the SQL editor', ()=>{
     parent.mockRestore();
   });
 
-  it('is left in a field of the main window', ()=>{
-    const parent = jest.spyOn(window, 'parent', 'get').mockReturnValue({document: {activeElement: document.createElement('input')}});
-    rerender(getQuery({editor_disabled: false}));
-    expect(editor).not.toHaveFocus();
-    parent.mockRestore();
+  describe('with the focus elsewhere in the main window', ()=>{
+    let parent;
+    const setMainFocus = (tag, offsetWidth)=>{
+      const activeElement = document.createElement(tag);
+      Object.defineProperty(activeElement, 'offsetWidth', {value: offsetWidth});
+      parent = jest.spyOn(window, 'parent', 'get').mockReturnValue({document: {activeElement}});
+      return activeElement;
+    };
+
+    afterEach(()=>parent.mockRestore());
+
+    it.each(['input', 'iframe'])('is left in a visible %s', (tag)=>{
+      setMainFocus(tag, 100);
+      rerender(getQuery({editor_disabled: false}));
+      expect(editor).not.toHaveFocus();
+    });
+
+    it('is taken from the tool in a tab that is now behind this one', ()=>{
+      setMainFocus('iframe', 0);
+      rerender(getQuery({editor_disabled: false}));
+      expect(editor).toHaveFocus();
+    });
+
+    it('is set if it is in this tool, but not in one of its panels', ()=>{
+      const frame = jest.spyOn(window, 'frameElement', 'get').mockReturnValue(setMainFocus('iframe', 100));
+      rerender(getQuery({editor_disabled: false}));
+      expect(editor).toHaveFocus();
+      frame.mockRestore();
+    });
   });
 
   it('is not set in a tab behind another one', ()=>{

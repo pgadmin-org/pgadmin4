@@ -329,10 +329,11 @@ export default function Query({onTextSelect, setQtStatePartial}) {
 
   useEffect(()=>{
     // An editor that is enabled late must not take the focus from another panel,
-    // from a field of the main window, or from another tab: a tab behind one is
-    // an iframe without a size.
+    // from a field or another tool in the main window, or from another tab. A tab
+    // behind one is an iframe without a size, but can still have the focus.
+    const mainFocus = window.parent.document.activeElement;
     if(queryToolCtx.editor_disabled || !window.innerWidth || document.activeElement != document.body
-      || window.parent.document.activeElement.matches('input, textarea, [contenteditable]')) return;
+      || (mainFocus != window.frameElement && mainFocus.offsetWidth && mainFocus.matches('input, textarea, [contenteditable], iframe'))) return;
     (queryToolCtx.params.is_query_tool|| queryToolCtx.preferences.view_edit_promotion_warning) && editor.current.focus();
   }, [queryToolCtx.editor_disabled]);
 
