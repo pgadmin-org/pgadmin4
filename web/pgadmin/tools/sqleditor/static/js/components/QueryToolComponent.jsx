@@ -29,7 +29,7 @@ import { Notifications } from './sections/Notifications';
 import MacrosDialog from './dialogs/MacrosDialog';
 import FilterDialog from './dialogs/FilterDialog';
 import { QueryHistory } from './sections/QueryHistory';
-import { NLQChatPanel } from './sections/NLQChatPanel';
+import lazyComponent from '../../../../../static/js/helpers/lazyComponent';
 import * as showQueryTool from '../show_query_tool';
 import * as commonUtils from 'sources/utils';
 import * as Kerberos from 'pgadmin.authenticate.kerberos';
@@ -40,6 +40,8 @@ import usePreferences from '../../../../../preferences/static/js/store';
 import { useApplicationState } from '../../../../../settings/static/ApplicationStateProvider';
 import { connectServer, connectServerModal, connectionCancelledError, ensureServerConnected } from './connectServer';
 import { FileManagerUtils  } from '../../../../../misc/file_manager/static/js/components/FileManager';
+
+const NLQChatPanel = lazyComponent(()=>import(/* webpackChunkName: 'nlq_chat_panel' */ './sections/NLQChatPanel'));
 
 export const QueryToolContext = React.createContext();
 export const QueryToolConnectionContext = React.createContext();

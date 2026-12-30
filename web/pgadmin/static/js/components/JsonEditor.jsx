@@ -7,9 +7,9 @@
 //
 //////////////////////////////////////////////////////////////
 
-import { useEffect, useMemo, useRef } from 'react';
-import { createJSONEditor } from 'vanilla-jsoneditor';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import PropTypes from 'prop-types';
+import gettext from 'sources/gettext';
 import CustomPropTypes from '../custom_prop_types';
 
 /* React wrapper for JsonEditor */
@@ -20,9 +20,18 @@ export default function JsonEditor({setJsonEditorSize, value, options, className
     mode: 'text',
   };
   const currentMode = useRef(defaultOptions.mode);
-
+  const [createJSONEditor, setCreateJSONEditor] = useState();
+  const [loadFailed, setLoadFailed] = useState(false);
 
   useEffect(()=>{
+    import('vanilla-jsoneditor').then(
+      (module)=>setCreateJSONEditor(()=>module.createJSONEditor),
+      ()=>setLoadFailed(true)
+    );
+  }, []);
+
+  useEffect(()=>{
+    if(!createJSONEditor) return;
     /* Create the object only once on mount */
     editor.current = createJSONEditor({
       target: eleRef.current,
@@ -54,7 +63,7 @@ export default function JsonEditor({setJsonEditorSize, value, options, className
         editor.current = null;
       }
     };
-  }, []);
+  }, [createJSONEditor]);
 
   useMemo(() => {
     if(editor.current) {
@@ -65,7 +74,7 @@ export default function JsonEditor({setJsonEditorSize, value, options, className
   }, [value]);
 
   return (
-    <div ref={eleRef} className={className}></div>
+    <div ref={eleRef} className={className}>{loadFailed && gettext('Failed to load the JSON editor.')}</div>
   );
 }
 

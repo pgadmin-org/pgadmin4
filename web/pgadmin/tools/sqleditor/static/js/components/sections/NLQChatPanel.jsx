@@ -657,14 +657,17 @@ export function NLQChatPanel() {
     messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
   }, [messages]);
 
-  // Auto-focus the input when loading completes
+  // Auto-focus the input when loading completes, not when the panel is opened:
+  // it may be next to the SQL editor, where the user starts to type.
+  const wasLoadingRef = useRef(false);
   useEffect(() => {
-    if (!isLoading) {
+    if (wasLoadingRef.current && !isLoading) {
       // Defer focus to ensure the DOM has updated (disabled=false)
       setTimeout(() => {
         inputRef.current?.focus();
       }, 0);
     }
+    wasLoadingRef.current = isLoading;
   }, [isLoading]);
 
   // Force CodeMirror re-render when panel becomes visible (fixes tab switching issue)

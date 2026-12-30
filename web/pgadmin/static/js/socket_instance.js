@@ -6,11 +6,11 @@
 // This software is released under the PostgreSQL Licence
 //
 //////////////////////////////////////////////////////////////
-import { io } from 'socketio';
 import gettext from 'sources/gettext';
 import url_for from 'sources/url_for';
 import { parseApiError } from './api_instance';
-export function openSocket(namespace, options) {
+export async function openSocket(namespace, options) {
+  const { io } = await import('socketio');
   return new Promise((resolve, reject)=>{
     const socketObj = io(namespace, {
       path: `${url_for('pgadmin.root')}/socket.io`,
