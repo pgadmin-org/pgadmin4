@@ -181,3 +181,13 @@ class TestParseSecLabelsFromDb(BaseTestGenerator):
         with patch(LANGUAGES + '.render_template', return_value='SELECT 1;'):
             _, language = LanguageView._fetch_properties(view, 1, 2)
         self.assertEqual(language['seclabels'], expected)
+
+        # The SQL tab of a language parses the labels separately.
+        view.conn.execute_dict.side_effect = [
+            (True, {'rows': [dict(oid=1, seclabels=labels)]}),
+            (True, {'rows': []})]
+        with patch(LANGUAGES + '.render_template',
+                   return_value='SELECT 1;') as mock_render:
+            LanguageView.sql.__wrapped__(view, 1, 1, 1, 2, json_resp=False)
+        self.assertEqual(
+            mock_render.call_args.kwargs['data']['seclabels'], expected)
