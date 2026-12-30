@@ -28,6 +28,7 @@ MODULE = 'test_preference_queries'
 
 @contextmanager
 def recorded_queries():
+    """Collect the SQL statements that are run inside the block."""
     statements = []
 
     def record(_conn, _cursor, statement, *_args):
@@ -56,12 +57,14 @@ class PreferenceQueriesTestCase(BaseTestGenerator):
                                         None) for name in ('list', *names)]
 
     def values(self):
+        """Return the values of the test module, as the browser gets them."""
         module = next(m for m in Preferences.preferences()
                       if m['name'] == MODULE)
         return [p['value'] for p in module['categories'][0]['preferences']
                 if p['name'] != 'pref_new']
 
     def runTest(self):
+        """Register and read the preferences, and count the queries."""
         user = SimpleNamespace(id=1)
         other_user = add_user(self, 'preferences@example.com', INTERNAL)
         with patch('pgadmin.utils.preferences.current_user', user):
@@ -85,6 +88,8 @@ class PreferenceQueriesTestCase(BaseTestGenerator):
                 db.session.add(row)
                 db.session.commit()
                 self.assertEqual(self.register('pref_new')[-1].pid, row.id)
+                self.assertEqual(PrefTable.query.filter_by(
+                    cid=row.cid, name=row.name).count(), 1)
 
                 prefs[1].set(42)
                 prefs[2].set(43, user_id=other_user)
@@ -97,6 +102,7 @@ class PreferenceQueriesTestCase(BaseTestGenerator):
                 self.assertEqual(prefs[1].get(), 42)
 
     def tearDown(self):
+        """Delete the rows of the test module."""
         Preferences.modules.pop(MODULE, None)
         with self.app.app_context():
             module = ModulePreference.query.filter_by(name=MODULE).one()
