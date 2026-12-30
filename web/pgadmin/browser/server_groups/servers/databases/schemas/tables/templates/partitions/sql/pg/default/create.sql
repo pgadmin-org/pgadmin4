@@ -48,7 +48,8 @@ WITH (
 {% endfor %}{% endif %}
 {% if data.toast_autovacuum and data.vacuum_toast|length > 0 %}
 {% for opt in data.vacuum_toast %}{% if opt.name and opt.value is defined %}
-,
+{% if ns.add_comma %},
+{% endif %}
     toast.{{opt.name}} = {{opt.value}}{% endif %}{% if opt.name and opt.value is defined %}{% set ns.add_comma = true%}{% endif %}
 {% endfor %}{% endif %}
 

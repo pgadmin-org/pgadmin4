@@ -825,8 +825,10 @@ class BaseTableView(PGChildNodeView, BasePartitionTable, VacuumSettings):
         # Reverse engineered sql for TRIGGERS
         ########################################
         """
+        # Creating a partition also creates the triggers it inherits.
         sql = render_template("/".join([self.trigger_template_path,
-                                        self._NODES_SQL]), tid=tid)
+                                        self._NODES_SQL]), tid=tid,
+                              exclude_inherited=True)
         status, rset = self.conn.execute_2darray(sql)
         if not status:
             return internal_server_error(errormsg=rset)
@@ -925,11 +927,8 @@ class BaseTableView(PGChildNodeView, BasePartitionTable, VacuumSettings):
         ##########################################
         """
 
-        sql_header = ''
         partition_sql_arr = []
         if len(rset['rows']):
-            if json_resp:
-                sql_header = "\n-- Partitions SQL"
             partition_sql = ''
             for row in rset['rows']:
                 part_data = dict()
@@ -1049,9 +1048,30 @@ class BaseTableView(PGChildNodeView, BasePartitionTable, VacuumSettings):
                 self._get_resql_for_rules(row['oid'], partition_sql_arr, table,
                                           json_resp)
 
+                # Get Reverse engineered sql for the partitions of a
+                # partition that is itself partitioned
+                if row['is_partitioned']:
+                    status, sub_rset = self._get_partition_nodes(
+                        did, row['schema_id'], row['oid'])
+                    if not status:
+                        return False, sub_rset
+
+                    status, res = self._get_resql_for_partitions(
+                        part_data, sub_rset, json_resp, diff_partition_sql,
+                        partition_sql_arr, did)
+                    if not status:
+                        return False, res
+
             if not diff_partition_sql:
-                main_sql.append(sql_header + '\n')
                 main_sql += partition_sql_arr
+
+        return True, None
+
+    def _get_partition_nodes(self, did, scid, tid):
+        sql = render_template("/".join([self.partition_template_path,
+                                        self._NODES_SQL]),
+                              scid=scid, tid=tid, did=did)
+        return self.conn.execute_2darray(sql)
 
     def get_reverse_engineered_sql(self, **kwargs):
         """
@@ -1098,15 +1118,18 @@ class BaseTableView(PGChildNodeView, BasePartitionTable, VacuumSettings):
         # Get Reverse engineered sql for Partitions
         partition_main_sql = ""
         if is_partitioned:
-            sql = render_template("/".join([self.partition_template_path,
-                                            self._NODES_SQL]),
-                                  scid=scid, tid=tid, did=did)
-            status, rset = self.conn.execute_2darray(sql)
+            status, rset = self._get_partition_nodes(did, scid, tid)
             if not status:
                 return internal_server_error(errormsg=rset)
 
-            self._get_resql_for_partitions(data, rset, json_resp,
-                                           diff_partition_sql, main_sql, did)
+            if len(rset['rows']) and not diff_partition_sql:
+                sql_header = "\n-- Partitions SQL" if json_resp else ''
+                main_sql.append(sql_header + '\n')
+
+            status, res = self._get_resql_for_partitions(
+                data, rset, json_resp, diff_partition_sql, main_sql, did)
+            if not status:
+                return internal_server_error(errormsg=res)
 
         sql = '\n'.join(main_sql)
 
