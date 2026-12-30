@@ -47,7 +47,8 @@ export class FileTreeItem extends React.Component<IItemRendererXProps & IItemRen
   // ensure this syncs up with what goes in CSS, (em, px, % etc.) and what ultimately renders on the page
   public static readonly renderHeight: number = 24;
   private static readonly itemIdToRefMap: Map<number, HTMLDivElement> = new Map();
-  private static readonly refToItemIdMap: Map<number, HTMLDivElement> = new Map();
+  // Weak, so that rows which are scrolled away or removed can be freed.
+  private static readonly refToItemIdMap: WeakMap<HTMLDivElement, FileOrDir> = new WeakMap();
   private readonly fileTreeEvent: IFileTreeXTriggerEvents;
 
   constructor(props) {
