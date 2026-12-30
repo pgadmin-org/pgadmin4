@@ -469,7 +469,8 @@ class _InlineTagCollector(HTMLParser):
             return
         attr = dict(attrs)
         if tag == 'script' and attr.get('src') is not None:
-            self.file_nonces.add(attr.get('nonce'))
+            if '/generated/' in attr['src']:
+                self.file_nonces.add(attr.get('nonce'))
             return
         self.inline_tags.append({'tag': tag, 'nonce': attr.get('nonce')})
 
@@ -530,7 +531,7 @@ class TestRenderedPageInlineTagsCarryNonce(BaseTestGenerator):
 
 
 class TestRenderedPageScriptFilesNonce(BaseTestGenerator):
-    """Script files carry the nonce only if the policy needs it there. The
+    """The bundles carry the nonce only if the policy needs it there. The
     browser does not share their compiled code between tabs otherwise."""
 
     scenarios = [
@@ -538,6 +539,9 @@ class TestRenderedPageScriptFilesNonce(BaseTestGenerator):
             policy=NONCE_POLICY, needs_nonce=False)),
         ("'strict-dynamic' ignores 'self'", dict(
             policy="script-src 'nonce-{nonce}' 'strict-dynamic';",
+            needs_nonce=True)),
+        ('keywords are not case-sensitive', dict(
+            policy="script-src 'nonce-{nonce}' 'Strict-Dynamic';",
             needs_nonce=True)),
         ('no policy', dict(policy=None, needs_nonce=False)),
     ]
