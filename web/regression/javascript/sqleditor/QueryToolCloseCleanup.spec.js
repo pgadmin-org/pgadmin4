@@ -36,6 +36,8 @@ import ModalProvider from '../../../pgadmin/static/js/helpers/ModalProvider';
 import getApiInstance, { callFetch } from '../../../pgadmin/static/js/api_instance';
 import { ApplicationStateProvider } from '../../../pgadmin/settings/static/ApplicationStateProvider';
 import QueryToolComponent from '../../../pgadmin/tools/sqleditor/static/js/components/QueryToolComponent.jsx';
+import { LAYOUT_EVENTS } from '../../../pgadmin/static/js/helpers/Layout';
+import usePreferences from '../../../pgadmin/preferences/static/js/store';
 
 describe('Query Tool listeners on the main window', () => {
   const ThemedQueryTool = withTheme(QueryToolComponent);
@@ -81,7 +83,7 @@ describe('Query Tool listeners on the main window', () => {
 
   it('are removed when the tab or window is closed', async () => {
     await renderQueryTool();
-    expect(mainDocker.eventBus._eventListeners).toHaveLength(2);
+    expect(mainDocker.eventBus._eventListeners).toHaveLength(3);
     expect(mainEvents._eventListeners.length).toBeGreaterThan(0);
 
     window.dispatchEvent(new Event('pagehide'));
@@ -97,5 +99,38 @@ describe('Query Tool listeners on the main window', () => {
     ctrl.unmount();
     expect(mainDocker.eventBus._eventListeners).toHaveLength(0);
     expect(mainEvents._eventListeners).toHaveLength(0);
+  });
+
+  it('stop the connection status requests while another tab is in front', async () => {
+    jest.useFakeTimers();
+    usePreferences.setState({version: 1, data: [
+      {module: 'sqleditor', name: 'connection_status', value: true},
+      {module: 'sqleditor', name: 'connection_status_fetch_time', value: 2},
+    ]});
+    const api = getApiInstance();
+    const statusRequests = async () => {
+      api.get.mockClear();
+      await act(async () => jest.advanceTimersByTimeAsync(10000));
+      return api.get.mock.calls.filter(([url]) => url == '/mock/sqleditor.connection_status').length;
+    };
+    const layoutChanged = async (visible) => {
+      mainDocker.isTabVisible = () => visible;
+      mainDocker.eventBus.fireEvent(LAYOUT_EVENTS.CHANGE, 'id-query-tool_2');
+      await act(async () => jest.advanceTimersByTimeAsync(200));
+    };
+
+    await renderQueryTool();
+    expect(await statusRequests()).toBeGreaterThan(0);
+    await layoutChanged(false);
+    expect(await statusRequests()).toBe(0);
+    await layoutChanged(true);
+    expect(await statusRequests()).toBeGreaterThan(0);
+
+    // In a browser tab of its own, the main window has no tab for the tool.
+    const hidden = jest.spyOn(document, 'hidden', 'get').mockReturnValue(true);
+    await layoutChanged(true);
+    expect(await statusRequests()).toBe(0);
+    hidden.mockRestore();
+    jest.useRealTimers();
   });
 });

@@ -571,6 +571,12 @@ export default function QueryToolComponent({params, pgWindow, pgAdmin, selectedN
     }, 100);
     const deregisterActive = registerMainWindowListener(qtPanelDocker.eventBus, LAYOUT_EVENTS.ACTIVE, onLayoutActive);
 
+    /* Opening another tab in front of this one is a change, not an active event */
+    const onLayoutChange = _.debounce(()=>{
+      setQtStatePartial({is_visible: !document.hidden && qtPanelDocker.isTabVisible(qtPanelId)});
+    }, 100);
+    const deregisterChange = registerMainWindowListener(qtPanelDocker.eventBus, LAYOUT_EVENTS.CHANGE, onLayoutChange);
+
     /* If the tab or window is not visible, applicable for open in new tab */
     // Track whether this panel was active before the window was hidden,
     // so only the active instance refreshes on return.
@@ -597,8 +603,10 @@ export default function QueryToolComponent({params, pgWindow, pgAdmin, selectedN
     return ()=>{
       document.removeEventListener('visibilitychange', onVisibilityChange);
       onLayoutActive.cancel();
+      onLayoutChange.cancel();
       deregisterClosing();
       deregisterActive();
+      deregisterChange();
     };
   }, []);
 
