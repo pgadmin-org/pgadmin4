@@ -43,11 +43,14 @@
      <!--View specified stylesheets-->
     {% block css_link %}{% endblock %}
 
+    {# With a nonce, which differs on each page, the browser compiles these files again for
+       every tab. 'self' already allows them, unless 'strict-dynamic' switches it off. #}
+    {% set file_nonce = csp_nonce if "'strict-dynamic'" in (config.CONTENT_SECURITY_POLICY or '') else '' %}
     <script type="application/javascript" nonce="{{ csp_nonce }}">
         /* This is used to change publicPath of webpack at runtime */
         window.resourceBasePath = "{{ url_for('static', filename='js') }}/generated/";
     </script>
-    <script type="application/javascript" nonce="{{ csp_nonce }}"
+    <script type="application/javascript" nonce="{{ file_nonce }}"
         src="{{ url_for('static', filename='vendor/require/require.js' if config.DEBUG else 'vendor/require/require.min.js') }}"></script>
     <!-- Base template scripts -->
     <script type="application/javascript" nonce="{{ csp_nonce }}">
@@ -73,11 +76,11 @@
             });
 
     </script>
-    <script type="application/javascript" nonce="{{ csp_nonce }}" src="{{ url_for('static', filename='js/generated/vendor.react.js') }}" ></script>
-    <script type="application/javascript" nonce="{{ csp_nonce }}" src="{{ url_for('static', filename='js/generated/vendor.main.js') }}" ></script>
-    <script type="application/javascript" nonce="{{ csp_nonce }}" src="{{ url_for('static', filename='js/generated/vendor.others.js') }}" ></script>
-    <script type="application/javascript" nonce="{{ csp_nonce }}" src="{{ url_for('static', filename='js/generated/vendor.sqleditor.js') }}"></script>
-    <script type="application/javascript" nonce="{{ csp_nonce }}" src="{{ url_for('static', filename='js/generated/pgadmin_commons.js') }}" ></script>
+    <script type="application/javascript" nonce="{{ file_nonce }}" src="{{ url_for('static', filename='js/generated/vendor.react.js') }}" ></script>
+    <script type="application/javascript" nonce="{{ file_nonce }}" src="{{ url_for('static', filename='js/generated/vendor.main.js') }}" ></script>
+    <script type="application/javascript" nonce="{{ file_nonce }}" src="{{ url_for('static', filename='js/generated/vendor.others.js') }}" ></script>
+    <script type="application/javascript" nonce="{{ file_nonce }}" src="{{ url_for('static', filename='js/generated/vendor.sqleditor.js') }}"></script>
+    <script type="application/javascript" nonce="{{ file_nonce }}" src="{{ url_for('static', filename='js/generated/pgadmin_commons.js') }}" ></script>
 
 </head>
 <body>

@@ -455,19 +455,21 @@ class _InlineTagCollector(HTMLParser):
     """Collect inline <script> (no src) and <style> tags with their nonce.
 
     Records one dict per inline tag: {'tag': ..., 'nonce': <value|None>}.
-    External <script src=...> is ignored - the nonce requirement is about
+    External <script src=...> is kept apart - the nonce requirement is about
     inline content only (external scripts are governed by the source list).
     """
 
     def __init__(self):
         super().__init__()
         self.inline_tags = []
+        self.file_nonces = set()
 
     def handle_starttag(self, tag, attrs):
         if tag not in ('script', 'style'):
             return
         attr = dict(attrs)
         if tag == 'script' and attr.get('src') is not None:
+            self.file_nonces.add(attr.get('nonce'))
             return
         self.inline_tags.append({'tag': tag, 'nonce': attr.get('nonce')})
 
@@ -525,3 +527,31 @@ class TestRenderedPageInlineTagsCarryNonce(BaseTestGenerator):
             mismatched, [],
             "Inline tag nonce(s) do not match CSP header nonce %r: %r"
             % (header_nonce, mismatched))
+
+
+class TestRenderedPageScriptFilesNonce(BaseTestGenerator):
+    """Script files carry the nonce only if the policy needs it there. The
+    browser does not share their compiled code between tabs otherwise."""
+
+    scenarios = [
+        ("'self' allows the files", dict(
+            policy=NONCE_POLICY, needs_nonce=False)),
+        ("'strict-dynamic' ignores 'self'", dict(
+            policy="script-src 'nonce-{nonce}' 'strict-dynamic';",
+            needs_nonce=True)),
+        ('no policy', dict(policy=None, needs_nonce=False)),
+    ]
+
+    def runTest(self):
+        # The header comes from the config module, the page from the app.
+        with patch.object(security_headers.config,
+                          'CONTENT_SECURITY_POLICY', self.policy), \
+                patch.dict(self.app.config,
+                           CONTENT_SECURITY_POLICY=self.policy):
+            res = self.tester.get('/login', follow_redirects=True)
+
+        collector = _InlineTagCollector()
+        collector.feed(res.data.decode('utf-8', 'replace'))
+        self.assertEqual(
+            collector.file_nonces,
+            {collector.inline_tags[0]['nonce'] if self.needs_nonce else ''})
