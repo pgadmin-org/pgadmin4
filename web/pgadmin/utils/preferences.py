@@ -16,13 +16,48 @@ import decimal
 import json
 
 import dateutil.parser as dateutil_parser
-from flask import current_app
+from flask import current_app, g
 from flask_babel import gettext
 from flask_security import current_user
 
 from pgadmin.model import db, Preferences as PrefTable, \
     ModulePreference as ModulePrefTable, UserPreference as UserPrefTable, \
     PreferenceCategory as PrefCategoryTbl
+
+
+def _get_or_create_id(model, **values):
+    """
+    Return the id of the row of a preference table that has the given column
+    values, adding the row if it does not exist.
+
+    Every module, category and preference is looked up when the application
+    starts, so the ids of a table are read once for the application context
+    rather than one at a time.
+
+    :param model: ModulePrefTable, PrefCategoryTbl or PrefTable
+    :param values: The column values that identify the row
+    :returns: the id of the row
+    """
+    tables = g.setdefault('preference_ids', {})
+    if model not in tables:
+        columns = [getattr(model, name) for name in values]
+        # In reverse, to use the first of any duplicates as first() does.
+        tables[model] = {
+            tuple(key): row_id for row_id, *key in
+            reversed(db.session.query(model.id, *columns).all())
+        }
+
+    ids = tables[model]
+    key = tuple(values.values())
+    if key not in ids:
+        # Another process may have added the row since the ids were read.
+        query = model.query.filter_by(**values)
+        if query.first() is None:
+            db.session.add(model(**values))
+            db.session.commit()
+        ids[key] = query.first().id
+
+    return ids[key]
 
 
 class _Preference():
@@ -77,37 +112,26 @@ class _Preference():
         self.disabled = kwargs.get('disabled', False)
         self.dependents = kwargs.get('dependents', None)
 
-        # Look into the configuration table to find out the id of the specific
-        # preference.
-        res = PrefTable.query.filter_by(
-            name=name, cid=cid
-        ).first()
-
-        if res is None:
-            # Could not find in the configuration table, we will create new
-            # entry for it.
-            res = PrefTable(name=self.name, cid=cid)
-            db.session.add(res)
-            db.session.commit()
-            res = PrefTable.query.filter_by(
-                name=name, cid=cid
-            ).first()
-
         # Save this id for letter use.
-        self.pid = res.id
+        self.pid = _get_or_create_id(PrefTable, cid=cid, name=name)
 
-    def get(self):
+    def get(self, user_prefs=None):
         """
         get
         Fetch the value from the server for the current user from the
         configuration table (if available), otherwise returns the default value
         for it.
 
+        :param user_prefs: The stored preferences of the current user by
+                           preference id, if they have already been fetched.
         :returns: value for this preference.
         """
-        res = UserPrefTable.query.filter_by(
-            pid=self.pid
-        ).filter_by(uid=current_user.id).first()
+        if user_prefs is None:
+            res = UserPrefTable.query.filter_by(
+                pid=self.pid
+            ).filter_by(uid=current_user.id).first()
+        else:
+            res = user_prefs.get(self.pid)
 
         # Could not find any preference for this user, return default value.
         if res is None:
@@ -157,10 +181,11 @@ class _Preference():
             return True, self.default
         if self._type == 'select':
             if res.value:
-                res.value = res.value.replace('[', '')
-                res.value = res.value.replace(']', '')
-                res.value = res.value.replace('\'', '')
-                return True, [val.strip() for val in res.value.split(',')]
+                # Not assigned to res.value, which would save it.
+                value = res.value.replace('[', '')
+                value = value.replace(']', '')
+                value = value.replace('\'', '')
+                return True, [val.strip() for val in value.split(',')]
             return True, None
 
         return False, None
@@ -246,11 +271,12 @@ class _Preference():
 
         return ret_val
 
-    def to_json(self):
+    def to_json(self, user_prefs=None):
         """
         to_json
         Returns the JSON object representing this preferences.
 
+        :param user_prefs: See get().
         :returns: the JSON representation for this preferences
         """
         res = {
@@ -265,7 +291,7 @@ class _Preference():
             'max_val': self.max_val,
             'options': self.options,
             'select': self.select,
-            'value': self.get(),
+            'value': self.get(user_prefs),
             'fields': self.fields,
             'hidden': self.hidden,
             'disabled': self.disabled,
@@ -317,18 +343,7 @@ class Preferences():
         self.label = label
         self.categories = dict()
 
-        # Find the entry for this module in the configuration database.
-        module = ModulePrefTable.query.filter_by(name=name).first()
-
-        # Can't find the reference for it in the configuration database,
-        # create on for it.
-        if module is None:
-            module = ModulePrefTable(name=name)
-            db.session.add(module)
-            db.session.commit()
-            module = ModulePrefTable.query.filter_by(name=name).first()
-
-        self.mid = module.id
+        self.mid = _get_or_create_id(ModulePrefTable, name=name)
 
         if name in Preferences.modules:
             m = Preferences.modules[name]
@@ -336,11 +351,13 @@ class Preferences():
         else:
             Preferences.modules[name] = self
 
-    def to_json(self):
+    def to_json(self, user_prefs):
         """
         to_json
         Converts the preference object to the JSON Format.
 
+        :param user_prefs: The stored preferences of the current user by
+                           preference id.
         :returns: a JSON object contains information.
         """
         res = {
@@ -361,7 +378,7 @@ class Preferences():
             res['categories'].append(interm)
 
             for p in cat['preferences']:
-                pref = (cat['preferences'][p]).to_json().copy()
+                pref = (cat['preferences'][p]).to_json(user_prefs).copy()
                 pref.update({'mid': self.mid, 'cid': cat['id']})
                 interm['preferences'].append(pref)
 
@@ -386,20 +403,8 @@ class Preferences():
 
             return res
 
-        cat = PrefCategoryTbl.query.filter_by(
-            mid=self.mid
-        ).filter_by(name=name).first()
-
-        if cat is None:
-            cat = PrefCategoryTbl(name=name, mid=self.mid)
-            db.session.add(cat)
-            db.session.commit()
-            cat = PrefCategoryTbl.query.filter_by(
-                mid=self.mid
-            ).filter_by(name=name).first()
-
         self.categories[name] = res = {
-            'id': cat.id,
+            'id': _get_or_create_id(PrefCategoryTbl, mid=self.mid, name=name),
             'name': name,
             'label': label,
             'preferences': dict()
@@ -492,12 +497,12 @@ class Preferences():
 
         :returns: a list of the preferences for each of the modules.
         """
-        res = []
+        user_prefs = {
+            p.pid: p for p in
+            UserPrefTable.query.filter_by(uid=current_user.id)
+        }
 
-        for m in Preferences.modules:
-            res.append(Preferences.modules[m].to_json())
-
-        return res
+        return [m.to_json(user_prefs) for m in Preferences.modules.values()]
 
     @classmethod
     def register_preference(
