@@ -19,8 +19,9 @@ from pgadmin.tools.schema_diff.node_registry import SchemaDiffRegistry
 
 
 class SchemaDiffViewCompare(SchemaDiffObjectCompare):
+    # Tablespace OIDs are local to a cluster. Compare their names instead.
     view_keys_to_ignore = ['oid', 'schema', 'xmin', 'oid-2', 'setting',
-                           'indrelid']
+                           'indrelid', 'spcoid']
 
     trigger_keys_to_ignore = ['xmin', 'tgrelid', 'tgfoid', 'tfunction',
                               'tgqual', 'tgconstraint', 'nspname']
