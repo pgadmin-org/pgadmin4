@@ -564,9 +564,11 @@ class TriggerView(PGChildNodeView, SchemaDiffObjectCompare):
 
         # Making copy of output for future use
         data = dict(res['rows'][0])
+        # Only a function in the schema of the trigger's table moves with that
+        # schema. The schema of any other function is part of the definition.
         data = trigger_utils.get_trigger_function_and_columns(
             self.conn, data, tid, self.blueprint.show_system_objects,
-            without_schema)
+            without_schema and data['is_function_in_table_schema'])
 
         data = trigger_definition(data)
 

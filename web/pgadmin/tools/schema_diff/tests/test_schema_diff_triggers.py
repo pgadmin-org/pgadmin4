@@ -68,6 +68,7 @@ CASES = [
     ('view_trigger', 'INSTEAD OF INSERT ON {table}' + ROW,
      'INSTEAD OF UPDATE ON {table}' + ROW),
     ('external_fn', UPDATE, INSERT),
+    ('external_schema', UPDATE, UPDATE),
     ('function_only', UPDATE, UPDATE),
     ('source_only', UPDATE, None),
     ('target_only', None, UPDATE),
@@ -88,9 +89,10 @@ def trigger_ddl(schema, source):
     :return: The DDL
     """
     statements = [f'CREATE SCHEMA {schema}', 'CREATE SCHEMA shared',
+                  'CREATE SCHEMA other_shared',
                   f'CREATE TABLE {schema}.other_table (a int, b int)']
     for function in (f'{schema}.{FUNCTION}', f'{schema}.{OTHER_FUNCTION}',
-                     f'shared.{FUNCTION}'):
+                     f'shared.{FUNCTION}', f'other_shared.{FUNCTION}'):
         statements.append(
             f'CREATE FUNCTION {function}() RETURNS trigger '
             'LANGUAGE plpgsql AS $$BEGIN RETURN NEW; END$$')
@@ -130,6 +132,8 @@ def trigger_ddl(schema, source):
         function = f'{schema}.{FUNCTION}'
         if name == 'external_fn':
             function = f'shared.{FUNCTION}'
+        elif name == 'external_schema':
+            function = f"{'shared' if source else 'other_shared'}.{FUNCTION}"
         elif name == 'function_only' and source:
             function = f'{schema}.{OTHER_FUNCTION}'
         args = "'keep'" if name == 'disabled' else ''
