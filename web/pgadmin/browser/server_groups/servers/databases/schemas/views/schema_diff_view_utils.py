@@ -23,8 +23,7 @@ class SchemaDiffViewCompare(SchemaDiffObjectCompare):
                            'indrelid']
 
     trigger_keys_to_ignore = ['xmin', 'tgrelid', 'tgfoid', 'tfunction',
-                              'function_schema', 'tgqual', 'tgconstraint',
-                              'nspname']
+                              'tgqual', 'tgconstraint', 'nspname']
 
     keys_to_ignore = view_keys_to_ignore + trigger_keys_to_ignore
 
@@ -61,6 +60,8 @@ class SchemaDiffViewCompare(SchemaDiffObjectCompare):
 
         if 'scid' in target_params and target_params['scid'] is not None:
             target_views = self.fetch_objects_to_compare(**target_params)
+
+        self._clear_trigger_target_schema(source_views, target_schema)
 
         # If both the dict have no items then return None.
         if not (source_views or target_views) or (

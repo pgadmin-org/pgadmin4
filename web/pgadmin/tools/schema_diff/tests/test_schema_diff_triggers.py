@@ -71,13 +71,17 @@ CASES = [
     ('external_schema', UPDATE, UPDATE),
     ('target_schema', CONSTRAINT + ' FROM {target}.other_table' + ROW,
      CONSTRAINT + ' FROM {target}.other_table' + ROW),
+    ('view_external', 'INSTEAD OF INSERT ON {table}' + ROW,
+     'INSTEAD OF INSERT ON {table}' + ROW),
+    ('view_target', 'INSTEAD OF INSERT ON {table}' + ROW,
+     'INSTEAD OF INSERT ON {table}' + ROW),
     ('function_only', UPDATE, UPDATE),
     ('source_only', UPDATE, None),
     ('target_only', None, UPDATE),
     ('new_table', UPDATE, None),
     ('tgattr', UPDATE, None),
 ]
-IDENTICAL = {'dropped', 'reordered', 'target_schema'}
+IDENTICAL = {'dropped', 'reordered', 'target_schema', 'view_target'}
 METADATA = {'turned_off', 'turned_on', 'replica', 'always_on',
             'added_comment', 'changed_comment', 'removed_comment'}
 
@@ -118,7 +122,7 @@ def trigger_ddl(schema, target, source):
             columns = 'b int, a int'
         if name == 'dropped' and source:
             columns = 'gone int, ' + columns
-        if name == 'view_trigger':
+        if name.startswith('view_'):
             statements.append(f'CREATE VIEW {table} AS SELECT 1 AS a')
         else:
             partition = (' PARTITION BY RANGE (a)'
@@ -138,9 +142,9 @@ def trigger_ddl(schema, target, source):
         function = f'{schema}.{FUNCTION}'
         if name == 'external_fn':
             function = f'shared.{FUNCTION}'
-        elif name == 'external_schema':
+        elif name in ('external_schema', 'view_external'):
             function = f"{'shared' if source else 'other_shared'}.{FUNCTION}"
-        elif name == 'target_schema':
+        elif name in ('target_schema', 'view_target'):
             function = f'{target}.{FUNCTION}'
         elif name == 'function_only' and source:
             function = f'{schema}.{OTHER_FUNCTION}'
