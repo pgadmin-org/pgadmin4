@@ -1,0 +1,11 @@
+CREATE OR REPLACE FUNCTION public."Function5_$%{}[]()&*^!@""'`\/#"()
+    RETURNS integer
+    LANGUAGE 'sql'
+    VOLATILE SECURITY DEFINER
+    PARALLEL UNSAFE
+    COST 100
+    
+    SET search_path=''
+AS $BODY$
+select 2;
+$BODY$;

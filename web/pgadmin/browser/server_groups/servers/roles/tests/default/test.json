@@ -294,6 +294,43 @@
       "name": "Drop Login Role",
       "endpoint": "NODE-role.obj_id",
       "data": {}
+    },
+    {
+      "type": "create",
+      "name": "Create role with an empty search_path",
+      "endpoint": "NODE-role.obj",
+      "sql_endpoint": "NODE-role.sql_id",
+      "data": {
+        "rolname": "Role3_$%{}[]()&*^!@\"'`\\/#",
+        "rolcanlogin": false,
+        "rolpassword": null,
+        "rolconnlimit": -1,
+        "rolsuper": false,
+        "rolcreaterole": false,
+        "rolcreatedb": false,
+        "rolinherit": true,
+        "rolreplication": false,
+        "rolmembership": [],
+        "seclabels": [],
+        "variables": [
+          {
+            "name": "search_path",
+            "value": "''"
+          },
+          {
+            "name": "search_path",
+            "value": "pg_catalog, '', \"x, \"\", y\"",
+            "database": "postgres"
+          }
+        ]
+      },
+      "expected_sql_file": "create_role_empty_search_path.sql"
+    },
+    {
+      "type": "delete",
+      "name": "Drop role with an empty search_path",
+      "endpoint": "NODE-role.obj_id",
+      "data": {}
     }
   ]
 }

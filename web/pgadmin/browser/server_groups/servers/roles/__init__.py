@@ -16,6 +16,7 @@ from flask_babel import gettext as _
 import dateutil.parser as dateutil_parser
 from pgadmin.browser.collection import CollectionNodeModule
 from pgadmin.browser.utils import PGChildNodeView
+from pgadmin.browser.server_groups.servers.utils import normalize_search_path
 from pgadmin.utils.ajax import make_json_response, \
     make_response as ajax_response, precondition_required, \
     internal_server_error, forbidden, success_return, gone
@@ -1352,6 +1353,11 @@ rolmembership:{
                     "Error retrieving variable information for the role.\n{0}"
                 ).format(rset)
             )
+
+        for row in rset['rows']:
+            if row['name'] == 'search_path':
+                row['value'] = normalize_search_path(row['value'])
+
         if not as_json:
             return rset
         return make_json_response(
