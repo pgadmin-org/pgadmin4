@@ -23,7 +23,8 @@ class SchemaDiffViewCompare(SchemaDiffObjectCompare):
                            'indrelid']
 
     trigger_keys_to_ignore = ['xmin', 'tgrelid', 'tgfoid', 'tfunction',
-                              'tgqual', 'tgconstraint', 'nspname']
+                              'function_schema', 'tgqual', 'tgconstraint',
+                              'nspname']
 
     keys_to_ignore = view_keys_to_ignore + trigger_keys_to_ignore
 

@@ -114,6 +114,7 @@ class SchemaDiffTableCompare(SchemaDiffObjectCompare):
 
         self._add_fk_referenced_schema(source_tables, target_schema)
         self._add_fk_referenced_schema(target_tables)
+        self._clear_trigger_target_schema(source_tables, target_schema)
 
         # If both the dict have no items then return None.
         if not (source_tables or target_tables) or (
@@ -318,6 +319,27 @@ class SchemaDiffTableCompare(SchemaDiffObjectCompare):
                 foreign_key['referenced_schema'] = \
                     SchemaDiffTableCompare._fk_referenced_schema(
                         foreign_key, target_schema)
+
+    @staticmethod
+    def _clear_trigger_target_schema(source_tables, target_schema):
+        """
+        Clear the schema of each function and constraint table that a source
+        trigger uses in the target schema.
+
+        Those schemas are None when they are the schema of the trigger's own
+        table. In the target, that is the target schema, so a source trigger
+        that uses the same function or table must have None there as well, or
+        the two would always compare as different.
+        """
+        if not isinstance(source_tables, dict):
+            return
+        for table in source_tables.values():
+            triggers = table.get('trigger') if isinstance(table, dict) \
+                else None
+            for trigger in (triggers or {}).values():
+                for key in ('function_schema', 'constraint_schema'):
+                    if trigger.get(key) == target_schema:
+                        trigger[key] = None
 
     @staticmethod
     def _fk_for_target(foreign_key, target_table):
