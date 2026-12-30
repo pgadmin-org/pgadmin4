@@ -69,7 +69,7 @@ describe('Query Tool listeners on the main window', () => {
     pgAdmin.qt_default_placeholder = '%DATABASE%/%USERNAME%@%SERVER%';
     mainEvents = new EventBus();
     window.pgAdmin = {...pgAdmin, Browser: {...pgAdmin.Browser, Events: mainEvents}};
-    mainDocker = {eventBus: new EventBus(), find: jest.fn()};
+    mainDocker = {eventBus: new EventBus(), find: jest.fn(), isTabVisible: () => true};
     getApiInstance.mockReturnValue({
       get: jest.fn().mockResolvedValue({data: {}}),
       post: jest.fn().mockResolvedValue({data: {}}),
@@ -101,36 +101,68 @@ describe('Query Tool listeners on the main window', () => {
     expect(mainEvents._eventListeners).toHaveLength(0);
   });
 
-  it('stop the connection status requests while another tab is in front', async () => {
-    jest.useFakeTimers();
-    usePreferences.setState({version: 1, data: [
-      {module: 'sqleditor', name: 'connection_status', value: true},
-      {module: 'sqleditor', name: 'connection_status_fetch_time', value: 2},
-    ]});
-    const api = getApiInstance();
+  describe('and the connection status requests', () => {
+    let hidden;
+
+    beforeEach(() => {
+      jest.useFakeTimers();
+      hidden = jest.spyOn(document, 'hidden', 'get').mockReturnValue(false);
+      usePreferences.setState({version: 1, data: [
+        {module: 'sqleditor', name: 'connection_status', value: true},
+        {module: 'sqleditor', name: 'connection_status_fetch_time', value: 2},
+      ]});
+    });
+
+    afterEach(() => {
+      hidden.mockRestore();
+      jest.useRealTimers();
+    });
+
     const statusRequests = async () => {
-      api.get.mockClear();
+      const { get } = getApiInstance();
+      get.mockClear();
       await act(async () => jest.advanceTimersByTimeAsync(10000));
-      return api.get.mock.calls.filter(([url]) => url == '/mock/sqleditor.connection_status').length;
+      return get.mock.calls.filter(([url]) => url == '/mock/sqleditor.connection_status').length;
     };
     const layoutChanged = async (visible) => {
       mainDocker.isTabVisible = () => visible;
       mainDocker.eventBus.fireEvent(LAYOUT_EVENTS.CHANGE, 'id-query-tool_2');
       await act(async () => jest.advanceTimersByTimeAsync(200));
     };
+    const showWindow = async (visible) => {
+      hidden.mockReturnValue(!visible);
+      await act(async () => document.dispatchEvent(new Event('visibilitychange')));
+    };
 
-    await renderQueryTool();
-    expect(await statusRequests()).toBeGreaterThan(0);
-    await layoutChanged(false);
-    expect(await statusRequests()).toBe(0);
-    await layoutChanged(true);
-    expect(await statusRequests()).toBeGreaterThan(0);
+    it('stop while another tab is in front', async () => {
+      await renderQueryTool();
+      expect(await statusRequests()).toBeGreaterThan(0);
+      await layoutChanged(false);
+      expect(await statusRequests()).toBe(0);
+      await layoutChanged(true);
+      expect(await statusRequests()).toBeGreaterThan(0);
+      // Also if the other tab was opened while the window was hidden.
+      await showWindow(false);
+      await layoutChanged(false);
+      await showWindow(true);
+      expect(await statusRequests()).toBe(0);
+    });
 
-    // In a browser tab of its own, the main window has no tab for the tool.
-    const hidden = jest.spyOn(document, 'hidden', 'get').mockReturnValue(true);
-    await layoutChanged(true);
-    expect(await statusRequests()).toBe(0);
-    hidden.mockRestore();
-    jest.useRealTimers();
+    it('stop in a tab that is behind another one from the start', async () => {
+      mainDocker.isTabVisible = () => false;
+      await renderQueryTool();
+      await act(async () => jest.advanceTimersByTimeAsync(200));
+      expect(await statusRequests()).toBe(0);
+    });
+
+    it('stop in a browser tab of its own only while that is hidden', async () => {
+      // The main window has no tab for this tool, and it is loaded in the background.
+      hidden.mockReturnValue(true);
+      await renderQueryTool();
+      await layoutChanged(true);
+      expect(await statusRequests()).toBe(0);
+      await showWindow(true);
+      expect(await statusRequests()).toBeGreaterThan(0);
+    });
   });
 });

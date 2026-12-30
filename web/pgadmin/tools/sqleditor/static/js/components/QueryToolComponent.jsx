@@ -576,17 +576,16 @@ export default function QueryToolComponent({params, pgWindow, pgAdmin, selectedN
       setQtStatePartial({is_visible: !document.hidden && qtPanelDocker.isTabVisible(qtPanelId)});
     }, 100);
     const deregisterChange = registerMainWindowListener(qtPanelDocker.eventBus, LAYOUT_EVENTS.CHANGE, onLayoutChange);
+    // Another tab can be in front from the start, e.g. when tabs are restored.
+    onLayoutChange();
 
     /* If the tab or window is not visible, applicable for open in new tab */
-    // Track whether this panel was active before the window was hidden,
-    // so only the active instance refreshes on return.
-    let wasActiveBeforeHide = false;
     const onVisibilityChange = function() {
       if(document.hidden) {
-        wasActiveBeforeHide = qtStateRef.current.is_visible;
         setQtStatePartial({is_visible: false});
       } else {
-        if(!wasActiveBeforeHide) return;
+        // Only the instance in front refreshes on return.
+        if(!qtPanelDocker.isTabVisible(qtPanelId)) return;
         setQtStatePartial({is_visible: true});
         // When the tab becomes visible again after being hidden (e.g. user
         // switched away on Linux Desktop), immediately check the connection
