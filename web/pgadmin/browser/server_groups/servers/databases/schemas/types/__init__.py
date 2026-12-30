@@ -14,14 +14,13 @@ from functools import wraps
 import json
 from flask import render_template, request, jsonify
 from flask_babel import gettext
-import re
 
 import pgadmin.browser.server_groups.servers.databases as database
 from config import PG_DEFAULT_DRIVER
 from pgadmin.browser.server_groups.servers.databases.schemas.utils \
     import SchemaChildModule, DataTypeReader
 from pgadmin.browser.server_groups.servers.utils import parse_priv_from_db, \
-    parse_priv_to_db
+    parse_priv_to_db, parse_seclabels_from_db
 from pgadmin.browser.utils import PGChildNodeView
 from pgadmin.utils.ajax import make_json_response, internal_server_error, \
     make_response as ajax_response, gone
@@ -573,14 +572,8 @@ class TypeView(PGChildNodeView, DataTypeReader, SchemaDiffObjectCompare):
             res.update(range_dict)
 
         if 'seclabels' in copy_dict and copy_dict['seclabels'] is not None:
-            sec_labels = []
-            for sec in copy_dict['seclabels']:
-                sec = re.search(r'([^=]+)=(.*$)', sec)
-                sec_labels.append({
-                    'provider': sec.group(1),
-                    'label': sec.group(2)
-                })
-            res['seclabels'] = sec_labels
+            res['seclabels'] = parse_seclabels_from_db(
+                copy_dict['seclabels'])
 
         # Returning only additional properties only
         return res

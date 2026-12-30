@@ -20,6 +20,8 @@ from pgadmin.browser.server_groups.servers.databases.utils import \
 
 COLUMN_UTILS = ('pgadmin.browser.server_groups.servers.databases.schemas.'
                 'tables.columns.utils')
+SCHEMAS = 'pgadmin.browser.server_groups.servers.databases.schemas'
+LANGUAGES = 'pgadmin.browser.server_groups.servers.databases.languages'
 
 
 class TestParseSecLabelsFromDb(BaseTestGenerator):
@@ -42,6 +44,8 @@ class TestParseSecLabelsFromDb(BaseTestGenerator):
          dict(test_method='test_no_labels')),
         ('Column formatter accepts a label containing equals signs',
          dict(test_method='test_column_formatter')),
+        ('Other nodes accept a label spanning several lines',
+         dict(test_method='test_node_formatters')),
     ]
 
     def setUp(self):
@@ -124,3 +128,66 @@ class TestParseSecLabelsFromDb(BaseTestGenerator):
         self.assertEqual(
             result['seclabels'],
             [{'provider': 'anon', 'label': 'MASKED WITH VALUE $$a=b$$'}])
+
+    def test_node_formatters(self):
+        from pgadmin.browser.server_groups.servers.roles import RoleView
+        from pgadmin.browser.server_groups.servers.databases.event_triggers \
+            import EventTriggerView
+        from pgadmin.browser.server_groups.servers.databases.languages \
+            import LanguageView
+        from pgadmin.browser.server_groups.servers.databases.schemas \
+            import SchemaView
+        from pgadmin.browser.server_groups.servers.databases.schemas.\
+            sequences import SequenceView
+        from pgadmin.browser.server_groups.servers.databases.schemas.types \
+            import TypeView
+        from pgadmin.browser.server_groups.servers.databases.schemas.views \
+            import ViewNode
+
+        labels = ['demo=line one\nline two']
+        expected = [{'provider': 'demo', 'label': 'line one\nline two'}]
+
+        row = dict(seclabels=labels)
+        RoleView._set_seclabels(None, row)
+        self.assertEqual(row['seclabels'], expected)
+
+        row = dict(securities=labels)
+        SequenceView._add_securities_to_row(None, row)
+        self.assertEqual(row['securities'], expected)
+
+        self.assertEqual(
+            EventTriggerView._formatter(
+                None, dict(seclabels=labels))['seclabels'], expected)
+        self.assertEqual(
+            ViewNode.formatter(dict(seclabels=labels))['seclabels'], expected)
+        self.assertEqual(
+            TypeView.additional_properties(
+                None, dict(typtype='b', seclabels=labels), 1)['seclabels'],
+            expected)
+
+        view = MagicMock(
+            template_path='', _PROPERTIES_SQL='', _ACL_SQL='',
+            _DATABASE_LAST_SYSTEM_OID=0, datistemplate=False)
+        view.formatdbacl.return_value = {}
+        view.conn.execute_dict.return_value = (True, {'rows': []})
+        with patch(SCHEMAS + '.render_template', return_value='SELECT 1;'):
+            self.assertEqual(
+                SchemaView._formatter_no_defacl(
+                    view, dict(seclabels=labels))['seclabels'], expected)
+
+        view.conn.execute_dict.side_effect = [
+            (True, {'rows': [dict(oid=1, seclabels=labels)]}),
+            (True, {'rows': []})]
+        with patch(LANGUAGES + '.render_template', return_value='SELECT 1;'):
+            _, language = LanguageView._fetch_properties(view, 1, 2)
+        self.assertEqual(language['seclabels'], expected)
+
+        # The SQL tab of a language parses the labels separately.
+        view.conn.execute_dict.side_effect = [
+            (True, {'rows': [dict(oid=1, seclabels=labels)]}),
+            (True, {'rows': []})]
+        with patch(LANGUAGES + '.render_template',
+                   return_value='SELECT 1;') as mock_render:
+            LanguageView.sql.__wrapped__(view, 1, 1, 1, 2, json_resp=False)
+        self.assertEqual(
+            mock_render.call_args.kwargs['data']['seclabels'], expected)

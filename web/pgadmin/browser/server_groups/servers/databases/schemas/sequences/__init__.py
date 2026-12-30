@@ -365,13 +365,7 @@ class SequenceView(PGChildNodeView, SchemaDiffObjectCompare):
     def _add_securities_to_row(self, row):
         sec_lbls = []
         if 'securities' in row and row['securities'] is not None:
-            for sec in row['securities']:
-                import re
-                sec = re.search(r'([^=]+)=(.*$)', sec)
-                sec_lbls.append({
-                    'provider': sec.group(1),
-                    'label': sec.group(2)
-                })
+            sec_lbls = parse_seclabels_from_db(row['securities'])
         row['securities'] = sec_lbls
 
     @check_precondition(action="create")

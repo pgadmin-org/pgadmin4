@@ -17,7 +17,7 @@ from flask import render_template, request, jsonify
 from flask_babel import gettext
 from pgadmin.browser.collection import CollectionNodeModule
 from pgadmin.browser.server_groups.servers.utils import parse_priv_from_db, \
-    parse_priv_to_db
+    parse_priv_to_db, parse_seclabels_from_db
 from pgadmin.browser.utils import PGChildNodeView
 from pgadmin.utils.ajax import make_json_response, internal_server_error, \
     make_response as ajax_response, gone
@@ -403,13 +403,7 @@ class LanguageView(PGChildNodeView, SchemaDiffObjectCompare):
         seclabels = []
         if 'seclabels' in res['rows'][0] and \
                 res['rows'][0]['seclabels'] is not None:
-            import re
-            for sec in res['rows'][0]['seclabels']:
-                sec = re.search(r'([^=]+)=(.*$)', sec)
-                seclabels.append({
-                    'provider': sec.group(1),
-                    'label': sec.group(2)
-                })
+            seclabels = parse_seclabels_from_db(res['rows'][0]['seclabels'])
 
         res['rows'][0]['seclabels'] = seclabels
 
@@ -773,13 +767,7 @@ class LanguageView(PGChildNodeView, SchemaDiffObjectCompare):
 
         seclabels = []
         if 'seclabels' in old_data and old_data['seclabels'] is not None:
-            import re
-            for sec in old_data['seclabels']:
-                sec = re.search(r'([^=]+)=(.*$)', sec)
-                seclabels.append({
-                    'provider': sec.group(1),
-                    'label': sec.group(2)
-                })
+            seclabels = parse_seclabels_from_db(old_data['seclabels'])
 
         old_data['seclabels'] = seclabels
         sql = render_template(
