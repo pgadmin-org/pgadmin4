@@ -237,18 +237,18 @@ msgstr "登录会话已过期。请重试。"
 
 #: pgadmin/authenticate/oauth2.py:214
 msgid "The login was renewed as a different user."
-msgstr ""
+msgstr "登录状态已以不同用户的身份续期。"
 
 #: pgadmin/authenticate/oauth2.py:248
 msgid ""
 "Your pgAdmin login did not use an OAuth2 provider that is still "
 "configured, so it cannot be renewed here. Log out of pgAdmin and log in "
 "again."
-msgstr ""
+msgstr "您的 pgAdmin 登录没有使用仍在配置中的 OAuth2 提供方，因此无法在此续期。请退出 pgAdmin 后重新登录。"
 
 #: pgadmin/authenticate/oauth2.py:269
 msgid "Your pgAdmin login has been renewed. You can close this window."
-msgstr ""
+msgstr "您的 pgAdmin 登录已续期。可以关闭此窗口。"
 
 #: pgadmin/authenticate/oauth2.py:297
 msgid "You have been logged out."
@@ -397,7 +397,7 @@ msgstr "没有可用的邮箱地址。"
 
 #: pgadmin/authenticate/mfa/email.py:90
 msgid "Email is turned off, so the code cannot be sent."
-msgstr ""
+msgstr "电子邮件功能已关闭，因此无法发送验证码。"
 
 #: pgadmin/authenticate/mfa/email.py:102
 #, python-brace-format
@@ -484,7 +484,7 @@ msgstr "未提供用户支持的认证方法"
 msgid ""
 "Too many failed attempts to verify the code. Please wait a few minutes, "
 "and log in again."
-msgstr ""
+msgstr "验证码验证失败次数过多。请等待几分钟后重新登录。"
 
 #: pgadmin/authenticate/mfa/views.py:243
 #, python-brace-format
@@ -510,14 +510,14 @@ msgstr "请关闭对话框。"
 msgid ""
 "{} can't be used at present. Set up another authentication method to "
 "continue."
-msgstr ""
+msgstr "{} 目前无法使用。请设置另一种身份认证方式以继续。"
 
 #: pgadmin/authenticate/mfa/views.py:378
 #, python-brace-format
 msgid ""
 "{} can't be used at present, and no other authentication method is "
 "available. Contact your administrator."
-msgstr ""
+msgstr "{} 目前无法使用，且没有其他可用的身份认证方式。请联系管理员。"
 
 #: pgadmin/authenticate/mfa/views.py:426
 msgid "Session expired. Please refresh the page."
@@ -527,7 +527,7 @@ msgstr "会话已过期。请刷新页面。"
 msgid ""
 "Complete the authentication process first. If none of your methods is "
 "available, contact your administrator."
-msgstr ""
+msgstr "请先完成身份认证流程。如果您的所有认证方式都不可用，请联系管理员。"
 
 #: pgadmin/authenticate/mfa/views.py:483
 msgid "Can't access this page, when multi factor authentication is disabled."
@@ -1172,14 +1172,14 @@ msgstr "指定使用回车键添加的新行是否应自动缩进"
 
 #: pgadmin/browser/register_editor_preferences.py:253
 msgid "Preserve layout?"
-msgstr ""
+msgstr "保留布局？"
 
 #: pgadmin/browser/register_editor_preferences.py:256
 msgid ""
 "If set to True, formatting SQL only changes the case of keywords, "
 "identifiers, functions and data types, and leaves line breaks, "
 "indentation and spacing as they are."
-msgstr ""
+msgstr "若设为 True，格式化 SQL 时只更改关键字、标识符、函数和数据类型的大小写，换行、缩进和空格保持不变。"
 
 #: pgadmin/browser/register_editor_preferences.py:264
 msgid "Keyword case"
@@ -1289,11 +1289,11 @@ msgstr "是否将查询分隔符 (;) 放在单独的一行。"
 #: pgadmin/browser/server_groups/servers/databases/schemas/tables/constraints/__init__.py:211
 #: pgadmin/browser/utils.py:172 pgadmin/browser/utils.py:396
 msgid "The object identifiers in the request are not valid."
-msgstr ""
+msgstr "请求中的对象标识符无效。"
 
 #: pgadmin/browser/utils.py:183
 msgid "One or more object identifiers in the request are not valid."
-msgstr ""
+msgstr "请求中有一个或多个对象标识符无效。"
 
 #: pgadmin/browser/utils.py:364
 #, python-brace-format
@@ -1302,7 +1302,7 @@ msgstr "此 URL ({1}) 未实现方法 ({0})"
 
 #: pgadmin/browser/utils.py:404 pgadmin/browser/utils.py:408
 msgid "The request body is not valid."
-msgstr ""
+msgstr "请求正文无效。"
 
 #: pgadmin/browser/utils.py:554
 msgid "Required properties are missing."
@@ -1507,7 +1507,7 @@ msgstr "服务"
 #: pgadmin/browser/server_groups/servers/__init__.py:1139
 #: pgadmin/browser/server_groups/servers/static/js/server.ui.js:572
 msgid "Authentication method"
-msgstr ""
+msgstr "身份认证方式"
 
 #: pgadmin/browser/server_groups/servers/__init__.py:1157
 #: pgadmin/browser/server_groups/servers/__init__.py:1781
@@ -1515,7 +1515,7 @@ msgstr ""
 #: pgadmin/misc/cloud/__init__.py:126 pgadmin/misc/workspaces/__init__.py:285
 #: pgadmin/misc/workspaces/__init__.py:349
 msgid "Server group not found."
-msgstr ""
+msgstr "未找到服务器组。"
 
 #: pgadmin/browser/server_groups/servers/__init__.py:1272
 msgid "No parameters were changed."
@@ -1525,7 +1525,7 @@ msgstr "没有参数被更改。"
 msgid ""
 "The owner changed the server while it was being edited. Reload the "
 "server's properties and try again."
-msgstr ""
+msgstr "编辑期间，所有者更改了该服务器。请重新加载服务器属性后重试。"
 
 #: pgadmin/browser/server_groups/servers/__init__.py:1542
 #, python-brace-format
@@ -1598,7 +1598,7 @@ msgstr ""
 
 #: pgadmin/browser/server_groups/servers/__init__.py:2125
 msgid "Connection successful."
-msgstr ""
+msgstr "连接成功。"
 
 #: pgadmin/browser/server_groups/servers/__init__.py:2171
 msgid "Server has no active connection for generating statistics."
@@ -1658,7 +1658,7 @@ msgstr "密码不匹配。"
 msgid ""
 "The current password cannot be verified because no password is held for "
 "this connection. Use ALTER ROLE in the Query Tool to change it."
-msgstr ""
+msgstr "无法验证当前密码，因为此连接没有保存密码。请在查询工具中使用 ALTER ROLE 更改密码。"
 
 #: pgadmin/browser/server_groups/servers/__init__.py:2762
 msgid "Incorrect password."
@@ -3634,17 +3634,17 @@ msgstr "通过根表发布？"
 
 #: pgadmin/browser/server_groups/servers/databases/publications/static/js/publication.ui.js:41
 msgid "Publish generated columns"
-msgstr ""
+msgstr "发布生成列"
 
 #: pgadmin/browser/server_groups/servers/databases/publications/static/js/publication.ui.js:46
 msgid "Stored"
-msgstr ""
+msgstr "已存储"
 
 #: pgadmin/browser/server_groups/servers/databases/publications/static/js/publication.ui.js:50
 msgid ""
 "Specifies whether the stored generated columns present in the tables "
 "associated with the publication should be replicated."
-msgstr ""
+msgstr "指定是否应复制与发布关联的表中存在的已存储生成列。"
 
 #: pgadmin/browser/server_groups/servers/databases/publications/static/js/publication.ui.js:78
 #: pgadmin/browser/server_groups/servers/static/js/variable.ui.js:89
@@ -5836,7 +5836,7 @@ msgstr "系统检查约束？"
 #: pgadmin/browser/server_groups/servers/databases/schemas/tables/constraints/check_constraint/static/js/check_constraint.ui.js:89
 #: pgadmin/browser/server_groups/servers/databases/schemas/tables/constraints/foreign_key/static/js/foreign_key.ui.js:263
 msgid "Enforced?"
-msgstr ""
+msgstr "是否强制执行？"
 
 #: pgadmin/browser/server_groups/servers/databases/schemas/tables/constraints/exclusion_constraint/__init__.py:56
 msgid "Exclusion Constraints"
@@ -6083,13 +6083,13 @@ msgstr "匹配类型"
 
 #: pgadmin/browser/server_groups/servers/databases/schemas/tables/constraints/foreign_key/static/js/foreign_key.ui.js:257
 msgid "Period?"
-msgstr ""
+msgstr "使用 PERIOD？"
 
 #: pgadmin/browser/server_groups/servers/databases/schemas/tables/constraints/foreign_key/static/js/foreign_key.ui.js:260
 msgid ""
 "Make this a temporal foreign key: the last column pair is compared with "
 "PERIOD, and the referenced key must use WITHOUT OVERLAPS."
-msgstr ""
+msgstr "将其设为时态外键：最后一对列与 PERIOD 比较，且被引用的键必须使用 WITHOUT OVERLAPS。"
 
 #: pgadmin/browser/server_groups/servers/databases/schemas/tables/constraints/foreign_key/static/js/foreign_key.ui.js:266
 msgid "Validated?"
@@ -6117,7 +6117,7 @@ msgstr "请为外键指定列。"
 
 #: pgadmin/browser/server_groups/servers/databases/schemas/tables/constraints/foreign_key/static/js/foreign_key.ui.js:468
 msgid "A foreign key using PERIOD needs at least two columns."
-msgstr ""
+msgstr "使用 PERIOD 的外键至少需要两列。"
 
 #: pgadmin/browser/server_groups/servers/databases/schemas/tables/constraints/index_constraint/__init__.py:57
 #: pgadmin/browser/server_groups/servers/databases/schemas/tables/constraints/index_constraint/__init__.py:205
@@ -6192,14 +6192,14 @@ msgstr "索引"
 #: pgadmin/browser/server_groups/servers/databases/schemas/tables/constraints/index_constraint/static/js/primary_key.ui.js:257
 #: pgadmin/browser/server_groups/servers/databases/schemas/tables/constraints/index_constraint/static/js/unique_constraint.ui.js:264
 msgid "Without overlaps?"
-msgstr ""
+msgstr "无重叠？"
 
 #: pgadmin/browser/server_groups/servers/databases/schemas/tables/constraints/index_constraint/static/js/primary_key.ui.js:259
 #: pgadmin/browser/server_groups/servers/databases/schemas/tables/constraints/index_constraint/static/js/unique_constraint.ui.js:266
 msgid ""
 "Apply WITHOUT OVERLAPS to the last column, which must be a range or "
 "multirange type."
-msgstr ""
+msgstr "对最后一列应用 WITHOUT OVERLAPS，该列必须是范围或多范围类型。"
 
 #: pgadmin/browser/server_groups/servers/databases/schemas/tables/constraints/index_constraint/static/js/primary_key.ui.js:280
 #: pgadmin/browser/server_groups/servers/databases/schemas/tables/indexes/static/js/index.ui.js:668
@@ -7556,17 +7556,17 @@ msgstr "触发器..."
 
 #: pgadmin/browser/server_groups/servers/databases/schemas/tables/triggers/static/js/trigger.js:95
 msgid "Go to Trigger Function"
-msgstr ""
+msgstr "转到触发器函数"
 
 #: pgadmin/browser/server_groups/servers/databases/schemas/tables/triggers/static/js/trigger.js:185
 msgid ""
 "The trigger function could not be found in the Object Explorer. Built-in "
 "trigger functions are not shown there."
-msgstr ""
+msgstr "在对象浏览器中找不到该触发器函数。内置触发器函数不会显示在那里。"
 
 #: pgadmin/browser/server_groups/servers/databases/schemas/tables/triggers/static/js/trigger.js:231
 msgid "Unable to locate the trigger function in the Object Explorer."
-msgstr ""
+msgstr "无法在对象浏览器中定位触发器函数。"
 
 #: pgadmin/browser/server_groups/servers/databases/schemas/tables/triggers/static/js/trigger.ui.js:214
 msgid "Row trigger?"
@@ -8172,7 +8172,7 @@ msgstr "数据库的 ERD"
 
 #: pgadmin/browser/server_groups/servers/databases/static/js/database.js:135
 msgid "Copy Connection URL"
-msgstr ""
+msgstr "复制连接 URL"
 
 #: pgadmin/browser/server_groups/servers/databases/static/js/database.js:209
 #: pgadmin/browser/server_groups/servers/static/js/server.js:574
@@ -8228,7 +8228,7 @@ msgstr "取消"
 
 #: pgadmin/browser/server_groups/servers/databases/static/js/database.js:327
 msgid "Connection URL copied to the clipboard."
-msgstr ""
+msgstr "连接 URL 已复制到剪贴板。"
 
 #: pgadmin/browser/server_groups/servers/databases/static/js/database.js:467
 msgid "Connect to database."
@@ -10417,15 +10417,15 @@ msgstr "颜色"
 
 #: pgadmin/browser/server_groups/servers/static/js/server.ui.js:120
 msgid "OAuth: pgAdmin login token"
-msgstr ""
+msgstr "OAuth：pgAdmin 登录令牌"
 
 #: pgadmin/browser/server_groups/servers/static/js/server.ui.js:121
 msgid "OAuth: token exchange"
-msgstr ""
+msgstr "OAuth：令牌交换"
 
 #: pgadmin/browser/server_groups/servers/static/js/server.ui.js:124
 msgid "Microsoft Entra ID"
-msgstr ""
+msgstr "Microsoft Entra ID"
 
 #: pgadmin/browser/server_groups/servers/static/js/server.ui.js:131
 msgid "Host address"
@@ -10570,41 +10570,41 @@ msgstr "OAuth 范围"
 
 #: pgadmin/browser/server_groups/servers/static/js/server.ui.js:356
 msgid "Test Connection"
-msgstr ""
+msgstr "测试连接"
 
 #: pgadmin/browser/server_groups/servers/static/js/server.ui.js:357
 msgid ""
 "Check that a connection can be made with these details, without saving "
 "them."
-msgstr ""
+msgstr "检查能否用这些详细信息建立连接，而不保存它们。"
 
 #: pgadmin/browser/server_groups/servers/static/js/server.ui.js:371
 msgid "Correct the errors in the dialog before testing the connection."
-msgstr ""
+msgstr "测试连接前，请先修正对话框中的错误。"
 
 #: pgadmin/browser/server_groups/servers/static/js/server.ui.js:381
 msgid "Testing connection..."
-msgstr ""
+msgstr "正在测试连接..."
 
 #: pgadmin/browser/server_groups/servers/static/js/server.ui.js:395
 msgid "Connection failed"
-msgstr ""
+msgstr "连接失败"
 
 #: pgadmin/browser/server_groups/servers/static/js/server.ui.js:411
 #: pgadmin/browser/server_groups/servers/static/js/server.ui.js:425
 #: pgadmin/misc/cloud/static/js/StarfleetImportDialog.jsx:220
 #: pgadmin/static/js/Dialogs/ConnectServerContent.jsx:149
 msgid "Sign in again"
-msgstr ""
+msgstr "重新登录"
 
 #: pgadmin/browser/server_groups/servers/static/js/server.ui.js:412
 msgid "You need to sign in again to test this connection."
-msgstr ""
+msgstr "您需要重新登录才能测试此连接。"
 
 #: pgadmin/browser/server_groups/servers/static/js/server.ui.js:421
 #: pgadmin/static/js/Dialogs/ConnectServerContent.jsx:53
 msgid "The sign-in window was blocked. Allow pop-ups for pgAdmin and try again."
-msgstr ""
+msgstr "登录窗口被阻止。请允许 pgAdmin 的弹出窗口后重试。"
 
 #: pgadmin/browser/server_groups/servers/static/js/server.ui.js:440
 msgid "Server group"
@@ -10651,7 +10651,7 @@ msgid ""
 "How pgAdmin authenticates to the server. The OAuth methods use your "
 "pgAdmin OAuth2 login; the OAuth methods other than Microsoft Entra ID "
 "need PostgreSQL 18 or later."
-msgstr ""
+msgstr "pgAdmin 如何向服务器进行身份认证。OAuth 方式使用您的 pgAdmin OAuth2 登录；除 Microsoft Entra ID 外的 OAuth 方式需要 PostgreSQL 18 或更高版本。"
 
 #: pgadmin/browser/server_groups/servers/static/js/server.ui.js:605
 msgid "Kerberos authentication?"
@@ -10843,7 +10843,7 @@ msgstr "必须指定保持连接时间。指定 0 表示不保持连接。"
 msgid ""
 "This authentication method requires the connection parameter SSL mode to "
 "be verify-full."
-msgstr ""
+msgstr "此身份认证方式要求连接参数 SSL 模式为 verify-full。"
 
 #: pgadmin/browser/server_groups/servers/static/js/vacuum.ui.js:66
 #: pgadmin/browser/server_groups/servers/static/js/vacuum.ui.js:112
@@ -10991,12 +10991,12 @@ msgstr "流复制"
 
 #: pgadmin/browser/server_groups/servers/templates/servers/sql/default/stats.sql:60
 msgid "WAL directory"
-msgstr ""
+msgstr "WAL 目录"
 
 #: pgadmin/browser/server_groups/servers/templates/servers/sql/default/stats.sql:63
 #, python-format
 msgid "%s (%s files)"
-msgstr ""
+msgstr "%s（%s 个文件）"
 
 #: pgadmin/browser/server_groups/static/js/server_group.js:21
 msgid "Server Group"
@@ -12164,7 +12164,7 @@ msgstr "仅活动会话"
 #: pgadmin/dashboard/static/js/Dashboard.jsx:294
 #: pgadmin/dashboard/static/js/Dashboard.jsx:302
 msgid "Auto refresh"
-msgstr ""
+msgstr "自动刷新"
 
 #: pgadmin/dashboard/static/js/Dashboard.jsx:363
 msgid "Activity"
@@ -13743,11 +13743,11 @@ msgstr "会话尚未创建。"
 msgid ""
 "Not authenticated to pgEdge Starfleet. Go back to the Credentials step "
 "and sign in again."
-msgstr ""
+msgstr "尚未通过 pgEdge Starfleet 身份认证。请返回“凭据”步骤并重新登录。"
 
 #: pgadmin/misc/cloud/starfleet/__init__.py:183
 msgid "Sign in to pgEdge Starfleet again."
-msgstr ""
+msgstr "请重新登录 pgEdge Starfleet。"
 
 #: pgadmin/misc/cloud/starfleet/__init__.py:190
 #: pgadmin/misc/cloud/starfleet/__init__.py:222
@@ -13759,37 +13759,37 @@ msgstr "pgEdge Starfleet 返回了意外的响应。"
 msgid ""
 "Signing in with a pgEdge account is not available for the configured "
 "pgEdge Starfleet API. Use API client credentials instead."
-msgstr ""
+msgstr "配置的 pgEdge Starfleet API 不支持使用 pgEdge 账户登录。请改用 API 客户端凭据。"
 
 #: pgadmin/misc/cloud/starfleet/__init__.py:303
 msgid "No pgEdge sign-in is in progress. Click the sign-in button to start one."
-msgstr ""
+msgstr "没有正在进行的 pgEdge 登录。点击登录按钮开始登录。"
 
 #: pgadmin/misc/cloud/starfleet/__init__.py:308
 #: pgadmin/misc/cloud/starfleet/__init__.py:321
 msgid ""
 "The sign-in code expired before it was confirmed. Click the sign-in "
 "button to get a new one."
-msgstr ""
+msgstr "登录代码在确认前已过期。点击登录按钮获取新代码。"
 
 #: pgadmin/misc/cloud/starfleet/__init__.py:325
 #, python-brace-format
 msgid "The sign-in was refused: {0}"
-msgstr ""
+msgstr "登录被拒绝：{0}"
 
 #: pgadmin/misc/cloud/starfleet/__init__.py:352
 msgid ""
 "This pgEdge account does not belong to any pgEdge Starfleet tenant. "
 "Accept an invitation to a tenant first."
-msgstr ""
+msgstr "此 pgEdge 账户不属于任何 pgEdge Starfleet 租户。请先接受某个租户的邀请。"
 
 #: pgadmin/misc/cloud/starfleet/__init__.py:398
 msgid "Not signed in to pgEdge Starfleet. Click the sign-in button to sign in."
-msgstr ""
+msgstr "尚未登录 pgEdge Starfleet。点击登录按钮登录。"
 
 #: pgadmin/misc/cloud/starfleet/__init__.py:406
 msgid "Select one of the pgEdge Starfleet tenants this sign-in can use."
-msgstr ""
+msgstr "选择此登录可使用的 pgEdge Starfleet 租户之一。"
 
 #: pgadmin/misc/cloud/starfleet/__init__.py:418
 #, python-brace-format
@@ -13805,24 +13805,24 @@ msgstr ""
 #: pgadmin/misc/cloud/starfleet/__init__.py:492
 #: pgadmin/misc/cloud/starfleet/__init__.py:502
 msgid "The request is not valid."
-msgstr ""
+msgstr "请求无效。"
 
 #: pgadmin/misc/cloud/starfleet/__init__.py:496
 msgid "Choose one of your server groups."
-msgstr ""
+msgstr "选择您的一个服务器组。"
 
 #: pgadmin/misc/cloud/starfleet/__init__.py:499
 msgid "Choose a database role."
-msgstr ""
+msgstr "选择一个数据库角色。"
 
 #: pgadmin/misc/cloud/starfleet/__init__.py:505
 #, python-brace-format
 msgid "Choose between 1 and {0} databases or branches."
-msgstr ""
+msgstr "选择 1 到 {0} 个数据库或分支。"
 
 #: pgadmin/misc/cloud/starfleet/__init__.py:514
 msgid "A database or branch ID is not valid."
-msgstr ""
+msgstr "数据库或分支 ID 无效。"
 
 #: pgadmin/misc/cloud/starfleet/__init__.py:531
 #: pgadmin/misc/cloud/starfleet/__init__.py:648
@@ -13831,7 +13831,7 @@ msgstr "此服务器已禁用密码保存。"
 
 #: pgadmin/misc/cloud/starfleet/__init__.py:553
 msgid "Not signed in to pgEdge Starfleet."
-msgstr ""
+msgstr "尚未登录 pgEdge Starfleet。"
 
 #: pgadmin/misc/cloud/starfleet/__init__.py:655
 msgid "A password is required."
@@ -13847,63 +13847,63 @@ msgstr "未设置主密码。"
 msgid ""
 "pgEdge Starfleet does not give connection details while the status is "
 "{0}. Import it again once it is available."
-msgstr ""
+msgstr "状态为 {0} 时，pgEdge Starfleet 不提供连接详细信息。等其可用后重新导入。"
 
 #: pgadmin/misc/cloud/starfleet/inventory.py:159
 msgid ""
 "pgEdge Starfleet did not give connection details for the chosen Connect "
 "as role, which this database may not have."
-msgstr ""
+msgstr "pgEdge Starfleet 没有为所选的“以此身份连接”角色提供连接详细信息，该数据库可能没有此角色。"
 
 #: pgadmin/misc/cloud/starfleet/inventory.py:178
 #, python-brace-format
 msgid ""
 "Branch allowlists cannot be changed, so recreate this branch in pgEdge "
 "Starfleet with {0} allowed before connecting to it."
-msgstr ""
+msgstr "分支的允许列表无法更改，因此请在 pgEdge Starfleet 中重新创建此分支，并允许 {0}，然后再连接。"
 
 #: pgadmin/misc/cloud/starfleet/inventory.py:182
 #, python-brace-format
 msgid ""
 "The database's allowlist does not include {0}, so pgAdmin cannot connect "
 "to it yet."
-msgstr ""
+msgstr "数据库的允许列表不包含 {0}，因此 pgAdmin 尚无法连接。"
 
 #: pgadmin/misc/cloud/starfleet/inventory.py:189
 #, python-brace-format
 msgid ""
 "pgEdge Starfleet allowlists accept IPv4 addresses only, so {0} was not "
 "added."
-msgstr ""
+msgstr "pgEdge Starfleet 允许列表只接受 IPv4 地址，因此未添加 {0}。"
 
 #: pgadmin/misc/cloud/starfleet/inventory.py:195
 #, python-brace-format
 msgid "The allowlist already has {0} rules, so {1} was not added."
-msgstr ""
+msgstr "允许列表已有 {0} 条规则，因此未添加 {1}。"
 
 #: pgadmin/misc/cloud/starfleet/inventory.py:204
 #, python-brace-format
 msgid "Could not add {0} to the database's allowlist: {1}"
-msgstr ""
+msgstr "无法将 {0} 添加到数据库的允许列表：{1}"
 
 #: pgadmin/misc/cloud/starfleet/inventory.py:206
 #, python-brace-format
 msgid ""
 "Added {0} to the database's allowlist. It takes effect once the database "
 "is available again."
-msgstr ""
+msgstr "已将 {0} 添加到数据库的允许列表。数据库再次可用后生效。"
 
 #: pgadmin/misc/cloud/starfleet/inventory.py:253
 msgid "This server is in another server group and was updated there."
-msgstr ""
+msgstr "此服务器位于另一个服务器组中，已在那里更新。"
 
 #: pgadmin/misc/cloud/starfleet/inventory.py:259
 msgid "The password was not saved because the master password is not set."
-msgstr ""
+msgstr "由于未设置主密码，密码未保存。"
 
 #: pgadmin/misc/cloud/starfleet/inventory.py:268
 msgid "Could not save the server."
-msgstr ""
+msgstr "无法保存服务器。"
 
 #: pgadmin/misc/cloud/static/js/CloudWizard.jsx:35
 msgid "Cloud Provider"
@@ -13975,37 +13975,37 @@ msgstr "创建云实例前请审阅详细信息。"
 
 #: pgadmin/misc/cloud/static/js/StarfleetImportDialog.jsx:30
 msgid "Unable to reach pgEdge Starfleet."
-msgstr ""
+msgstr "无法连接到 pgEdge Starfleet。"
 
 #: pgadmin/misc/cloud/static/js/StarfleetImportDialog.jsx:35
 msgid "Admin"
-msgstr ""
+msgstr "管理员"
 
 #: pgadmin/misc/cloud/static/js/StarfleetImportDialog.jsx:37
 msgid "Application (read only)"
-msgstr ""
+msgstr "应用程序（只读）"
 
 #: pgadmin/misc/cloud/static/js/StarfleetImportDialog.jsx:161
 msgid "Added"
-msgstr ""
+msgstr "已添加"
 
 #: pgadmin/misc/cloud/static/js/StarfleetImportDialog.jsx:161
 msgid "Updated"
-msgstr ""
+msgstr "已更新"
 
 #: pgadmin/misc/cloud/static/js/StarfleetImportDialog.jsx:175
 msgid "No pgEdge Starfleet databases were found for this tenant."
-msgstr ""
+msgstr "未找到此租户的 pgEdge Starfleet 数据库。"
 
 #: pgadmin/misc/cloud/static/js/StarfleetImportDialog.jsx:184
 msgid "not reachable"
-msgstr ""
+msgstr "不可达"
 
 #: pgadmin/misc/cloud/static/js/StarfleetImportDialog.jsx:187
 msgid ""
 "Not reachable from this address. Recreate the branch with this address "
 "allowed."
-msgstr ""
+msgstr "从此地址不可达。请重新创建分支，并允许此地址。"
 
 #: pgadmin/misc/cloud/static/js/StarfleetImportDialog.jsx:193
 #: pgadmin/misc/cloud/static/js/starfleet.js:281
@@ -14021,12 +14021,12 @@ msgstr "保存密码"
 #: pgadmin/misc/cloud/static/js/StarfleetImportDialog.jsx:202
 #, python-format
 msgid "Add my IP address (%s) to the selected databases' allowlists"
-msgstr ""
+msgstr "将我的 IP 地址 (%s) 添加到所选数据库的允许列表"
 
 #: pgadmin/misc/cloud/static/js/StarfleetImportDialog.jsx:205
 #, python-format
 msgid "Select at most %s databases or branches to import at once."
-msgstr ""
+msgstr "一次最多选择 %s 个数据库或分支进行导入。"
 
 #: pgadmin/misc/cloud/static/js/StarfleetImportDialog.jsx:224
 #: pgadmin/static/js/components/ReactCodeMirror/components/FindDialog.jsx:182
@@ -14042,7 +14042,7 @@ msgstr "导入"
 
 #: pgadmin/misc/cloud/static/js/StarfleetImportDialog.jsx:246
 msgid "Import from pgEdge Starfleet"
-msgstr ""
+msgstr "从 pgEdge Starfleet 导入"
 
 #: pgadmin/misc/cloud/static/js/StarfleetPasswordDialog.jsx:60
 msgid ""
@@ -14496,7 +14496,7 @@ msgstr "部署云实例..."
 
 #: pgadmin/misc/cloud/static/js/cloud.js:69
 msgid "Import from pgEdge Starfleet..."
-msgstr ""
+msgstr "从 pgEdge Starfleet 导入..."
 
 #: pgadmin/misc/cloud/static/js/cloud.js:111
 #, python-brace-format
@@ -14605,11 +14605,11 @@ msgstr "名称只能包含小写字母、数字和连字符。应以字母开头
 
 #: pgadmin/misc/cloud/static/js/starfleet.js:114
 msgid "Signed in. Click the Next button to proceed."
-msgstr ""
+msgstr "已登录。点击“下一步”按钮继续。"
 
 #: pgadmin/misc/cloud/static/js/starfleet.js:119
 msgid "Error while signing in to pgEdge Starfleet."
-msgstr ""
+msgstr "登录 pgEdge Starfleet 时出错。"
 
 #: pgadmin/misc/cloud/static/js/starfleet.js:273
 msgid "pgEdge Starfleet"
@@ -14643,7 +14643,7 @@ msgstr "「%s」不是有效的 IPv4 地址或 CIDR 范围。"
 
 #: pgadmin/misc/cloud/static/js/starfleet_schema.ui.js:45
 msgid "Signed in to pgEdge Starfleet."
-msgstr ""
+msgstr "已登录 pgEdge Starfleet。"
 
 #: pgadmin/misc/cloud/static/js/starfleet_schema.ui.js:51
 #, python-format
@@ -14651,37 +14651,37 @@ msgid ""
 "Open %s in a web browser on any device, sign in with your pgEdge account,"
 " and check that the page shows the code <strong>%s</strong> before "
 "confirming it. Only confirm a code that you requested yourself."
-msgstr ""
+msgstr "在任何设备上的网页浏览器中打开 %s，使用您的 pgEdge 账户登录，并在确认前检查页面是否显示代码 <strong>%s</strong>。只确认您自己请求的代码。"
 
 #: pgadmin/misc/cloud/static/js/starfleet_schema.ui.js:103
 msgid "Authenticate with"
-msgstr ""
+msgstr "使用以下方式进行身份认证"
 
 #: pgadmin/misc/cloud/static/js/starfleet_schema.ui.js:106
 msgid "Sign in with pgEdge"
-msgstr ""
+msgstr "使用 pgEdge 登录"
 
 #: pgadmin/misc/cloud/static/js/starfleet_schema.ui.js:107
 msgid "API client credentials"
-msgstr ""
+msgstr "API 客户端凭据"
 
 #: pgadmin/misc/cloud/static/js/starfleet_schema.ui.js:111
 msgid ""
 "Sign in with your pgEdge account in a web browser, or use the credentials"
 " of a pgEdge Starfleet API client."
-msgstr ""
+msgstr "在网页浏览器中使用您的 pgEdge 账户登录，或使用 pgEdge Starfleet API 客户端的凭据。"
 
 #: pgadmin/misc/cloud/static/js/starfleet_schema.ui.js:116
 msgid "Sign in"
-msgstr ""
+msgstr "登录"
 
 #: pgadmin/misc/cloud/static/js/starfleet_schema.ui.js:132
 msgid "Tenant"
-msgstr ""
+msgstr "租户"
 
 #: pgadmin/misc/cloud/static/js/starfleet_schema.ui.js:138
 msgid "The pgEdge Starfleet tenant to create the database in."
-msgstr ""
+msgstr "要在其中创建数据库的 pgEdge Starfleet 租户。"
 
 #: pgadmin/misc/cloud/static/js/starfleet_schema.ui.js:141
 msgid "Auth ID"
@@ -15011,7 +15011,7 @@ msgstr "文件大小限制（每个文件）为 %s MB。"
 msgid ""
 "You do not have permission to connect to a server that is not already "
 "registered."
-msgstr ""
+msgstr "您无权连接尚未注册的服务器。"
 
 #: pgadmin/misc/workspaces/__init__.py:114 pgadmin/tools/__init__.py:87
 #: pgadmin/tools/schema_diff/__init__.py:120
@@ -15025,13 +15025,13 @@ msgstr "现有服务器（可选）"
 
 #: pgadmin/misc/workspaces/static/js/AdHocConnection.jsx:177
 msgid "Existing Server"
-msgstr ""
+msgstr "现有服务器"
 
 #: pgadmin/misc/workspaces/static/js/AdHocConnection.jsx:178
 msgid ""
 "You do not have the Manage Server permission, so you can only connect to "
 "servers that are already registered."
-msgstr ""
+msgstr "您没有“管理服务器”权限，因此只能连接已注册的服务器。"
 
 #: pgadmin/misc/workspaces/static/js/AdHocConnection.jsx:236
 msgid "Server Name"
@@ -15041,7 +15041,7 @@ msgstr "服务器名称"
 msgid ""
 "Select a registered server. Connecting to a server that is not registered"
 " requires the Manage Server permission."
-msgstr ""
+msgstr "选择已注册的服务器。连接未注册的服务器需要“管理服务器”权限。"
 
 #: pgadmin/misc/workspaces/static/js/AdHocConnection.jsx:364
 msgid "Database must be specified."
@@ -15581,7 +15581,7 @@ msgstr "不保存"
 
 #: pgadmin/static/js/Dialogs/ConnectServerContent.jsx:57
 msgid "Waiting for the sign-in to finish..."
-msgstr ""
+msgstr "正在等待登录完成..."
 
 #: pgadmin/static/js/Dialogs/ConnectServerContent.jsx:95
 #, python-format
@@ -15615,7 +15615,7 @@ msgstr "请输入用户密码以连接服务器 - “%s”"
 #: pgadmin/static/js/Dialogs/ConnectServerContent.jsx:135
 #, python-format
 msgid "You need to sign in again to connect the server \"%s\"."
-msgstr ""
+msgstr "您需要重新登录才能连接服务器“%s”。"
 
 #: pgadmin/static/js/Dialogs/ConnectServerContent.jsx:173
 #: pgadmin/static/js/Dialogs/MasterPasswordContent.jsx:129
@@ -16148,7 +16148,7 @@ msgstr "重新输入密码"
 
 #: pgadmin/static/js/components/CheckBoxTree.jsx:86
 msgid "Select all"
-msgstr ""
+msgstr "全选"
 
 #: pgadmin/static/js/components/ContextMenu.jsx:56
 msgid "No options"
@@ -16290,7 +16290,7 @@ msgstr "关闭其他"
 
 #: pgadmin/static/js/helpers/Layout/index.jsx:834
 msgid "Close to the Right"
-msgstr ""
+msgstr "关闭右侧的"
 
 #: pgadmin/static/js/helpers/Layout/index.jsx:842
 msgid "Close All"
@@ -17087,7 +17087,7 @@ msgstr "选择帧时出错。"
 msgid ""
 "The debugging session was closed when this page was left. Please start "
 "the debugger again."
-msgstr ""
+msgstr "离开此页面时调试会话已关闭。请重新启动调试器。"
 
 #: pgadmin/tools/debugger/static/js/components/DebuggerComponent.jsx:486
 #: pgadmin/tools/debugger/static/js/components/DebuggerComponent.jsx:493
@@ -17754,7 +17754,7 @@ msgstr "无效的 log_verbosity 值。"
 
 #: pgadmin/tools/import_export/__init__.py:661
 msgid "Reject limit must be a positive integer."
-msgstr ""
+msgstr "拒绝上限必须是正整数。"
 
 #: pgadmin/tools/import_export/__init__.py:671
 msgid "A schema, table or column name must not contain a backslash or null byte."
@@ -17764,11 +17764,11 @@ msgstr "模式名、表名或列名不能包含反斜杠或空字节。"
 msgid ""
 "On Windows, the query and the schema, table and column names must contain"
 " only ASCII characters."
-msgstr ""
+msgstr "在 Windows 上，查询以及架构、表和列名只能包含 ASCII 字符。"
 
 #: pgadmin/tools/import_export/__init__.py:695
 msgid "On Windows, the file name must not end in a non-ASCII character."
-msgstr ""
+msgstr "在 Windows 上，文件名不得以非 ASCII 字符结尾。"
 
 #: pgadmin/tools/import_export/__init__.py:720
 msgid "Query is required for query-based export."
@@ -17882,7 +17882,7 @@ msgstr ""
 
 #: pgadmin/tools/import_export/static/js/import_export.ui.js:171
 msgid "Reject Limit"
-msgstr ""
+msgstr "拒绝上限"
 
 #: pgadmin/tools/import_export/static/js/import_export.ui.js:184
 msgid ""
@@ -17891,7 +17891,7 @@ msgid ""
 "than this, the import fails. Leave empty to skip every row with an error."
 " This option is allowed only for import, and only when On Error is set to"
 " ignore."
-msgstr ""
+msgstr "指定将列的输入值转换为其数据类型时可容忍的最大错误数。如果输入引起的错误超过此数，导入将失败。留空则跳过每个有错误的行。此选项仅允许用于导入，且仅当“出错时”设为忽略时可用。"
 
 #: pgadmin/tools/import_export/static/js/import_export.ui.js:195
 msgid "Freeze"
@@ -18276,7 +18276,7 @@ msgstr "SKIP LOCKED"
 
 #: pgadmin/tools/maintenance/static/js/maintenance.ui.js:126
 msgid "ONLY"
-msgstr ""
+msgstr "ONLY"
 
 #: pgadmin/tools/maintenance/static/js/maintenance.ui.js:160
 msgid "PROCESS TOAST"
@@ -18418,7 +18418,7 @@ msgid ""
 "because that version of psql lets the file run operating system commands."
 " Configure the binary path for this server to use psql from PostgreSQL "
 "14.24, 15.19, 16.15, 17.11, 18.6 or later."
-msgstr ""
+msgstr "无法使用位于“{0}”的 psql 实用程序还原纯格式文件，因为该版本的 psql 允许文件运行操作系统命令。请为此服务器配置二进制路径，使用 PostgreSQL 14.24、15.19、16.15、17.11、18.6 或更高版本的 psql。"
 
 #: pgadmin/tools/restore/static/js/restore.js:44
 #: pgadmin/tools/restore/static/js/restore.js:64
@@ -18732,7 +18732,7 @@ msgstr "模式差异初始化时出错：${err.response.data}"
 
 #: pgadmin/tools/search_objects/__init__.py:68
 msgid "Default object type"
-msgstr ""
+msgstr "默认对象类型"
 
 #: pgadmin/tools/search_objects/__init__.py:70
 #: pgadmin/tools/search_objects/static/js/SearchObjects.jsx:408
@@ -18744,7 +18744,7 @@ msgid ""
 "The object type selected in the object type drop-down when the Search "
 "Objects dialog is opened. If the database server does not support the "
 "chosen type, All types is selected instead."
-msgstr ""
+msgstr "打开“搜索对象”对话框时在对象类型下拉列表中选择的对象类型。如果数据库服务器不支持所选类型，则改为选择“所有类型”。"
 
 #: pgadmin/tools/search_objects/static/js/SearchObjects.jsx:138
 msgid "Object name"
@@ -18781,7 +18781,7 @@ msgstr "至少输入 3 个字符"
 
 #: pgadmin/tools/search_objects/static/js/SearchObjects.jsx:467
 msgid "Copy results as CSV"
-msgstr ""
+msgstr "将结果复制为 CSV"
 
 #: pgadmin/tools/search_objects/static/js/index.js:47
 msgid ""
@@ -19710,7 +19710,7 @@ msgstr "执行已取消"
 
 #: pgadmin/tools/sqleditor/static/js/components/sections/ResultSet.jsx:421
 msgid "Failed to fetch rows."
-msgstr ""
+msgstr "获取行失败。"
 
 #: pgadmin/tools/sqleditor/static/js/components/sections/ResultSet.jsx:465
 msgid "Server Connected."
@@ -19822,7 +19822,7 @@ msgstr "数据的 SQL 查询"
 
 #: pgadmin/tools/sqleditor/static/js/components/sections/ResultSetToolbar.jsx:201
 msgid "Copy SQL"
-msgstr ""
+msgstr "复制 SQL"
 
 #: pgadmin/tools/sqleditor/static/js/components/sections/ResultSetToolbar.jsx:311
 msgid "Showing rows:"
@@ -19925,7 +19925,7 @@ msgstr "带标题复制"
 
 #: pgadmin/tools/sqleditor/static/js/components/sections/ResultSetToolbar.jsx:630
 msgid "Copy as Markdown"
-msgstr ""
+msgstr "复制为 Markdown"
 
 #: pgadmin/tools/sqleditor/static/js/components/sections/ResultSetToolbar.jsx:636
 msgid "Paste Options Menu"
@@ -20280,13 +20280,13 @@ msgstr "结果复制引用"
 
 #: pgadmin/tools/sqleditor/utils/query_tool_preferences.py:387
 msgid "Result copy quote character"
-msgstr ""
+msgstr "结果复制引号字符"
 
 #: pgadmin/tools/sqleditor/utils/query_tool_preferences.py:389
 msgid ""
 "The quote character used when copying data. It is not applied when "
 "copying a single cell unless Quote single cell copies? is set to True."
-msgstr ""
+msgstr "复制数据时使用的引号字符。除非“是否对单个单元格复制加引号？”设为 True，否则不应用于复制单个单元格。"
 
 #: pgadmin/tools/sqleditor/utils/query_tool_preferences.py:402
 msgid "Result copy field separator"
@@ -20294,7 +20294,7 @@ msgstr "结果复制字段分隔符"
 
 #: pgadmin/tools/sqleditor/utils/query_tool_preferences.py:416
 msgid "Quote single cell copies?"
-msgstr ""
+msgstr "是否对单个单元格复制加引号？"
 
 #: pgadmin/tools/sqleditor/utils/query_tool_preferences.py:418
 msgid ""
@@ -20302,7 +20302,7 @@ msgid ""
 "Result copy quoting and Result copy quote character settings, as when "
 "copying multiple cells. If set to False, a single cell is copied without "
 "quotes."
-msgstr ""
+msgstr "若设为 True，复制单个单元格时会按照“结果复制引号”和“结果复制引号字符”设置对值加引号，就像复制多个单元格一样。若设为 False，复制单个单元格时不加引号。"
 
 #: pgadmin/tools/sqleditor/utils/query_tool_preferences.py:427
 msgid "Copy with headers?"
@@ -20362,7 +20362,7 @@ msgid ""
 " default size, in which 1 is the default. For example, to increase the "
 "font size by 20 percent use a value of 1.2, or to reduce by 20 percent, "
 "use a value of 0.8. Minimum 0.1, maximum 10."
-msgstr ""
+msgstr "结果网格的单元格和列标题所用的字体大小；行高随之缩放。所指定的值是默认大小的倍数，其中 1 为默认大小。例如，要将字体大小增加 20%，请使用 1.2；要减少 20%，请使用 0.8。最小值 0.1，最大值 10。"
 
 #: pgadmin/tools/sqleditor/utils/query_tool_preferences.py:489
 msgid "Striped rows?"
@@ -20384,7 +20384,7 @@ msgstr "数据单元格中显示的最大字符数。"
 
 #: pgadmin/tools/sqleditor/utils/query_tool_preferences.py:505
 msgid "Show binary data as hex?"
-msgstr ""
+msgstr "是否以十六进制显示二进制数据？"
 
 #: pgadmin/tools/sqleditor/utils/query_tool_preferences.py:507
 msgid ""
@@ -20393,7 +20393,7 @@ msgid ""
 " are fetched in full, so this may be slow for large binary values. Binary"
 " data still cannot be edited in the results grid. Takes effect the next "
 "time a query is run."
-msgstr ""
+msgstr "若设为 True，bytea 值在结果网格中以 PostgreSQL 的十六进制格式（\\x...）显示，而不是 [binary data]。值会被完整获取，因此对于大型二进制值可能较慢。结果网格中仍无法编辑二进制数据。下次运行查询时生效。"
 
 #: pgadmin/tools/sqleditor/utils/query_tool_preferences.py:518
 msgid "Connection status"
@@ -20957,7 +20957,7 @@ msgstr "服务器“%s”中未找到“Host”或“Service”属性"
 #: pgadmin/utils/__init__.py:1373
 #, python-format
 msgid "Invalid AuthMethod '%s' for server '%s'. It must be one of: %s."
-msgstr ""
+msgstr "AuthMethod“%s”（服务器“%s”）无效。必须是以下之一：%s。"
 
 #: pgadmin/utils/__init__.py:1378 pgadmin/utils/__init__.py:1386
 #: pgadmin/utils/__init__.py:1392
@@ -21027,7 +21027,7 @@ msgstr "服务不可用"
 msgid ""
 "Kerberos authentication cannot be combined with the {0} authentication "
 "method."
-msgstr ""
+msgstr "Kerberos 身份认证不能与 {0} 身份认证方式组合使用。"
 
 #: pgadmin/utils/auth_method.py:115
 #, python-brace-format
@@ -21035,7 +21035,7 @@ msgid ""
 "The {0} authentication method requires a TCP host name or address, so "
 "that the access token is not sent over a local socket, where SSL is not "
 "used."
-msgstr ""
+msgstr "{0} 身份认证方式要求使用 TCP 主机名或地址，以免访问令牌通过未使用 SSL 的本地套接字发送。"
 
 #: pgadmin/utils/auth_method.py:120
 #, python-brace-format
@@ -21043,22 +21043,22 @@ msgid ""
 "The {0} authentication method requires the connection parameter sslmode "
 "to be set to verify-full, so that the access token is only sent to a "
 "server whose identity is verified."
-msgstr ""
+msgstr "{0} 身份认证方式要求连接参数 sslmode 设为 verify-full，以免访问令牌只发送给身份已验证的服务器。"
 
 #: pgadmin/utils/auth_method.py:137
 msgid "The entra authentication method is only available in server mode."
-msgstr ""
+msgstr "entra 身份认证方式仅在服务器模式下可用。"
 
 #: pgadmin/utils/auth_method.py:141
 msgid ""
 "The entra authentication method is only available when you are logged in "
 "through an OAuth2 provider that has OAUTH2_ENTRA_OBO_ENABLED set."
-msgstr ""
+msgstr "entra 身份认证方式仅在您通过设置了 OAUTH2_ENTRA_OBO_ENABLED 的 OAuth2 提供方登录时可用。"
 
 #: pgadmin/utils/auth_method.py:152
 #, python-brace-format
 msgid "Invalid server authentication method: {0}. It must be one of: {1}."
-msgstr ""
+msgstr "服务器身份认证方式无效：{0}。必须是以下之一：{1}。"
 
 #: pgadmin/utils/constants.py:21
 msgid "Keyboard shortcuts"
@@ -21134,7 +21134,7 @@ msgstr "EDB Advanced Server 18"
 
 #: pgadmin/utils/constants.py:104
 msgid "EDB Advanced Server 19"
-msgstr ""
+msgstr "EDB Advanced Server 19"
 
 #: pgadmin/utils/constants.py:109
 msgid "PostgreSQL 13"
@@ -21162,7 +21162,7 @@ msgstr "PostgreSQL 18"
 
 #: pgadmin/utils/constants.py:127
 msgid "PostgreSQL 19"
-msgstr ""
+msgstr "PostgreSQL 19"
 
 #: pgadmin/utils/constants.py:135
 msgid ""
@@ -21246,7 +21246,7 @@ msgstr "找不到指定的首选项。"
 #: pgadmin/utils/token_auth.py:171
 #, python-brace-format
 msgid "The {0} authentication method is not available in this pgAdmin: {1}."
-msgstr ""
+msgstr "此 pgAdmin 中不提供 {0} 身份认证方式：{1}。"
 
 #: pgadmin/utils/driver/psycopg3/__init__.py:298
 #: pgadmin/utils/driver/psycopg3/__init__.py:301
@@ -21257,7 +21257,7 @@ msgstr "未找到服务器。"
 msgid ""
 "The server settings changed while the connection was being opened; please"
 " connect again."
-msgstr ""
+msgstr "打开连接期间服务器设置已更改；请重新连接。"
 
 #: pgadmin/utils/driver/psycopg3/connection.py:392
 #: pgadmin/utils/driver/psycopg3/server_manager.py:756
@@ -21273,7 +21273,7 @@ msgstr "无法为异步连接找到游标。"
 msgid ""
 "The saved password could not be decrypted; please enter it again.\n"
 "{0}"
-msgstr ""
+msgstr "无法解密已保存的密码；请重新输入。\n{0}"
 
 #: pgadmin/utils/driver/psycopg3/connection.py:908
 #, python-brace-format
@@ -21322,7 +21322,7 @@ msgstr "执行的查询未返回任何数据。"
 
 #: pgadmin/utils/driver/psycopg3/connection.py:1930
 msgid "The connection is not idle, so the query cannot be described."
-msgstr ""
+msgstr "连接不处于空闲状态，因此无法描述查询。"
 
 #: pgadmin/utils/driver/psycopg3/connection.py:2100
 #, python-brace-format
@@ -21398,7 +21398,7 @@ msgid ""
 "token. Ask the pgAdmin administrator to remove the password from the "
 "service, or to set PGSYSCONFDIR to the directory of its service file, or "
 "clear the service in the server's properties."
-msgstr ""
+msgstr "服务“{0}”设置了密码，或不在 pgAdmin 可以检查的服务文件中，实用程序会使用其密码而不是访问令牌。请 pgAdmin 管理员从服务中删除密码，或将 PGSYSCONFDIR 设为其服务文件所在目录，或清除服务器属性中的服务。"
 
 #: pgadmin/utils/driver/psycopg3/server_manager.py:820
 #, python-brace-format
