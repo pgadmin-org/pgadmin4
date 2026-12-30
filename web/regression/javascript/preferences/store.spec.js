@@ -36,7 +36,7 @@ function loadStore() {
   let store;
   jest.isolateModules(()=>{
     store = require('../../../pgadmin/preferences/static/js/store');
-    store.pgAdmin = require('sources/pgadmin');
+    store.pgAdmin = require('sources/pgadmin').default;
   });
   return store;
 }
@@ -72,6 +72,7 @@ describe('preferences of a tool tab', ()=>{
   it('are ready as soon as the main window answers', async ()=>{
     main.setupPreferenceBroadcast();
     main.default.setState(themed('dark', 10));
+    await flush(); // So that the tab gets an answer, not this change.
 
     await tab.listenPreferenceBroadcast();
     expect(theme(tab)).toBe('dark');
@@ -96,6 +97,7 @@ describe('preferences of a tool tab', ()=>{
     other.default.setState(themed('light', 9));
     main.setupPreferenceBroadcast();
     main.default.setState(themed('dark', 10));
+    await flush();
     mainChannel.delay = 5;
 
     expect(await tab.listenPreferenceBroadcast().then(()=>theme(tab))).toBe('dark');

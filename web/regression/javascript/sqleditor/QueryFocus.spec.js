@@ -73,11 +73,13 @@ describe('Query: focus of the SQL editor', ()=>{
   });
 
   it('is left where the user has put it in the meantime', ()=>{
+    const parent = jest.spyOn(window, 'parent', 'get').mockReturnValue({document: {activeElement: document.body}});
     const scratchPad = document.body.appendChild(document.createElement('textarea'));
     scratchPad.focus();
     rerender(getQuery({editor_disabled: false}));
     expect(scratchPad).toHaveFocus();
     scratchPad.remove();
+    parent.mockRestore();
   });
 
   it('is left in a field of the main window', ()=>{
