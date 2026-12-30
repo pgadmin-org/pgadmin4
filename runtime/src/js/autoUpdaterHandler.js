@@ -7,10 +7,29 @@
 //
 //////////////////////////////////////////////////////////////
 
-import { autoUpdater, ipcMain } from 'electron';
+import { app, autoUpdater, ipcMain, net } from 'electron';
+import path from 'path';
 import { refreshMenus } from './menu.js';
 import * as misc from './misc.js';
 import { isAutoUpdateDisabled } from './auto_update_support.js';
+import { WindowsUpdater } from './windows_update.js';
+
+// The environment the app was started with, as it is changed later on for the
+// pgAdmin server.
+const launchEnv = { ...process.env };
+
+const windowsUpdater = process.platform === 'win32' ? new WindowsUpdater({
+  // The app is <install directory>\runtime\pgAdmin4.exe
+  installDir: path.dirname(path.dirname(process.execPath)),
+  downloadRoot: process.env.LOCALAPPDATA || app.getPath('temp'),
+  launchEnv,
+  fetch: (...args) => net.fetch(...args),
+  log: (message) => misc.writeServerLog(`[Auto-Updater]: ${message}`),
+}) : null;
+
+// The details of the update being installed, for the notice that is shown if
+// it cannot be.
+let windowsUpdateData = null;
 
 // This function stores the flags in configStore that are needed
 // for auto-update and refreshes menus
@@ -59,6 +78,78 @@ function registerAutoUpdaterEvents({ pgAdminMainScreen, configStore, menuCallbac
   });
 }
 
+// Whether this copy of the app cannot be updated from within the app, so that
+// the 'new version available' notice should be shown instead.
+export async function isInAppUpdateUnavailable() {
+  return isAutoUpdateDisabled() ||
+    (windowsUpdater !== null && !await windowsUpdater.getInstallScope());
+}
+
+// Shows the 'new version available' notice, with its download link, in place
+// of an in-app update that did not work.
+export function showManualUpdateNotice(pgAdminMainScreen, data) {
+  pgAdminMainScreen.webContents.send('notifyAppAutoUpdate', {
+    manual_update: true,
+    current_version: data.current_version,
+    upgrade_version: data.upgrade_version,
+    product_name: data.product_name,
+    download_url: data.download_url,
+  });
+}
+
+// Downloads an update on Windows, reporting progress as autoUpdater's events
+// do on macOS.
+async function downloadWindowsUpdate({ pgAdminMainScreen, configStore, menuCallbacks }, data) {
+  const report = (event, message) => {
+    if (pgAdminMainScreen.isDestroyed()) return;
+    updateConfigAndMenus(event, configStore, pgAdminMainScreen, menuCallbacks);
+    if (message) pgAdminMainScreen.webContents.send('notifyAppAutoUpdate', message);
+  };
+
+  // The update can be offered again after it was downloaded, or while it is
+  // being, so say where it has got to.
+  if (windowsUpdater.isReady()) {
+    report('update-downloaded', { update_downloaded: true });
+    return;
+  } else if (windowsUpdater.busy) {
+    report('update-available', { update_downloading: true });
+    return;
+  }
+
+  windowsUpdateData = data;
+  misc.writeServerLog('[Auto-Updater]: Update downloading.');
+  report('update-available', { update_downloading: true });
+  try {
+    await windowsUpdater.download(data);
+    misc.writeServerLog('[Auto-Updater]: Update downloaded.');
+    report('update-downloaded', { update_downloaded: true });
+  } catch (err) {
+    misc.writeServerLog(`[Auto-Updater]: ${err.message}`);
+    report('error-close');
+    if (!pgAdminMainScreen.isDestroyed()) showManualUpdateNotice(pgAdminMainScreen, data);
+  }
+}
+
+// Installs a downloaded update on Windows. The app is closed by the installer,
+// not from here, so this only finishes if the update was not installed.
+export async function installWindowsUpdate({ pgAdminMainScreen, configStore, menuCallbacks }) {
+  if (windowsUpdater.busy || !windowsUpdater.isReady()) return;
+
+  // Kept for the next start of the app, to report how the update went.
+  configStore.set('pending_update', windowsUpdateData);
+  try {
+    await windowsUpdater.install();
+  } catch (err) {
+    misc.writeServerLog(`[Auto-Updater]: ${err.message}`);
+    configStore.delete('pending_update');
+    if (pgAdminMainScreen.isDestroyed()) return;
+    if (!windowsUpdater.isReady()) {
+      updateConfigAndMenus('error-close', configStore, pgAdminMainScreen, menuCallbacks);
+    }
+    showManualUpdateNotice(pgAdminMainScreen, windowsUpdateData);
+  }
+}
+
 // Handles 'sendDataForAppUpdate' IPC event: updates config, refreshes menus, triggers update check, or installs update if requested.
 function handleSendDataForAppUpdate({
   pgAdminMainScreen,
@@ -85,6 +176,10 @@ function handleSendDataForAppUpdate({
       data.current_version_int &&
       data.product_name
     ) {
+      if (windowsUpdater) {
+        downloadWindowsUpdate({ pgAdminMainScreen, configStore, menuCallbacks }, data);
+        return;
+      }
       const ftpUrl = encodeURIComponent(
         `${data.auto_update_url}/pgadmin4-${data.upgrade_version}-${process.arch}.zip`,
       );
@@ -120,10 +215,17 @@ export function setupAutoUpdater({
   UUID,
   forceQuitAndInstallUpdate,
 }) {
-  // For now only macOS is supported for electron auto-update, and not on
-  // Intel Macs, as later releases are built for Apple Silicon only.
-  if (process.platform === 'darwin' && !isAutoUpdateDisabled()) {
-    registerAutoUpdaterEvents({ pgAdminMainScreen, configStore, menuCallbacks });
+  // Only macOS and Windows are supported, and not Intel Macs, as later
+  // releases are built for Apple Silicon only.
+  if ((process.platform === 'darwin' || windowsUpdater) && !isAutoUpdateDisabled()) {
+    if (windowsUpdater) {
+      // A downloaded update is not kept when the app is closed, so ignore any
+      // state left by a run that did not close normally.
+      updateConfigAndMenus('error-close', configStore, pgAdminMainScreen, menuCallbacks);
+      windowsUpdater.removeOldDownloads();
+    } else {
+      registerAutoUpdaterEvents({ pgAdminMainScreen, configStore, menuCallbacks });
+    }
     ipcMain.on(
       'sendDataForAppUpdate',
       handleSendDataForAppUpdate({

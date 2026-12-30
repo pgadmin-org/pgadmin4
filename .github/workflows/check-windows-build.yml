@@ -146,4 +146,6 @@ jobs:
         with:
           name: pgadmin4-windows-build-output
           if-no-files-found: error
-          path: dist/*.exe
+          path: |
+            dist/*.exe
+            dist/*.exe.sha256

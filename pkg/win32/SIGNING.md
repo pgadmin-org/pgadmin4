@@ -356,6 +356,12 @@ Two things to check afterwards:
   to switch over at a moment of your choosing, but only until the old one
   expires, after which the build fails. The old certificate can then
   be left in the store, since its name no longer matches.
+
+  In-app updates are only installed if the certificate's subject is one of
+  `TRUSTED_SIGNERS` in `runtime/src/js/windows_update.js`. If the subject is
+  going to change, add the new one there and make a release that is signed
+  with the old certificate before switching over, or the desktop app will
+  refuse the update and show the download link instead.
 - **The subject name may not change.** If the old and new certificates have
   the same subject, `sign-files.bat` finds two and refuses to sign, and it
   carries on refusing after the old one expires. Test the new one with
