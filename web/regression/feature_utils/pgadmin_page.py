@@ -1083,8 +1083,8 @@ class PgadminPage:
     def wait_for_spinner_to_disappear(self):
         def spinner_has_disappeared(driver):
             try:
-                driver.find_element(By.ID, "pg-spinner")
-                return False
+                return not driver.find_element(
+                    By.ID, "pg-spinner").is_displayed()
             except NoSuchElementException:
                 return True
 

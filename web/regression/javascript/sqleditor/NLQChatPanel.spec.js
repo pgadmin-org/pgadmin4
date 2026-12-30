@@ -291,6 +291,21 @@ describe('NLQChatPanel Component', () => {
       expect(screen.queryByText('Querying the database...')).not.toBeInTheDocument();
     });
 
+    it('should focus the input when an answer is complete, not when it is opened', async () => {
+      const stream = createStreamingFetch();
+      global.fetch = stream.fetchMock;
+      renderWithContexts(<ThemedNLQChatPanel />);
+      const input = screen.getByPlaceholderText(/describe the SQL you need/i);
+      act(() => jest.advanceTimersByTime(100));
+      expect(input).not.toHaveFocus();
+
+      await submit('How many users are there?');
+      await stream.send({ type: 'complete', content: '42', sql: null, history: [] });
+      await stream.end();
+      act(() => jest.advanceTimersByTime(100));
+      expect(input).toHaveFocus();
+    });
+
     it('should stop cycling placeholder messages once the LLM has produced text', async () => {
       const stream = createStreamingFetch();
       global.fetch = stream.fetchMock;

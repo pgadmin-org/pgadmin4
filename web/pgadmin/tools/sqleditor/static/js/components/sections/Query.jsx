@@ -328,6 +328,15 @@ export default function Query({onTextSelect, setQtStatePartial}) {
   };
 
   useEffect(()=>{
+    // An editor that is enabled late must not take the focus from another panel,
+    // from a field of the main window, or from another tab: a tab behind one is
+    // an iframe without a size.
+    if(queryToolCtx.editor_disabled || !window.innerWidth || document.activeElement != document.body
+      || window.parent.document.activeElement.matches('input, textarea, [contenteditable]')) return;
+    (queryToolCtx.params.is_query_tool|| queryToolCtx.preferences.view_edit_promotion_warning) && editor.current.focus();
+  }, [queryToolCtx.editor_disabled]);
+
+  useEffect(()=>{
     layoutDocker.eventBus.registerListener(LAYOUT_EVENTS.ACTIVE, (currentTabId)=>{
       currentTabId == PANELS.QUERY && editor.current.focus();
     });
@@ -454,9 +463,6 @@ export default function Query({onTextSelect, setQtStatePartial}) {
     };
 
     eventBus.registerListener(QUERY_TOOL_EVENTS.EDITOR_LAST_FOCUS, lastFocus);
-    setTimeout(()=>{
-      (queryToolCtx.params.is_query_tool|| queryToolCtx.preferences.view_edit_promotion_warning) && editor.current.focus();
-    }, 250);
 
     eventBus.registerListener(QUERY_TOOL_EVENTS.TRIGGER_SAVE_QUERY_TOOL_DATA, ()=>{
       setSaveQtData(true);
