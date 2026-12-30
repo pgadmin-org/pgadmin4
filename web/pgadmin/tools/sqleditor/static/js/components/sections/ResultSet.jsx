@@ -1816,7 +1816,9 @@ export function ResultSet() {
   const recordRowIdx = Math.max(Math.min(recordIdx, rows.length - 1), 0);
   const recordKey = recordView && rows[recordRowIdx] ? rowKeyGetter(rows[recordRowIdx]) : null;
 
-  const toggleRecordView = ()=>{
+  // The toolbar buttons hold on to the first callback they get. One that is made
+  // on each render would keep the first result in memory until the tab is closed.
+  const toggleRecordView = useLatestFunc(()=>{
     if(!recordView) {
       // Start from the first selected row or the row of the selected cell. The
       // rows go first, as in Copy, because the view itself selects them.
@@ -1838,7 +1840,7 @@ export function ResultSet() {
       }
     }
     setRecordView((prev)=>!prev);
-  };
+  });
 
   useEffect(()=>{
     // Copy and Delete work on the grid selection, so keep exactly the viewed

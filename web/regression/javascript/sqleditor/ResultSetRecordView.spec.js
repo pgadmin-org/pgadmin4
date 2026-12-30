@@ -72,6 +72,7 @@ import { LayoutDockerContext } from '../../../pgadmin/static/js/helpers/Layout';
 import { PgAdminProvider } from '../../../pgadmin/static/js/PgAdminProvider';
 import { QueryToolContext, QueryToolEventsContext } from '../../../pgadmin/tools/sqleditor/static/js/components/QueryToolComponent.jsx';
 import { ResultSet, ResultSetUtils } from '../../../pgadmin/tools/sqleditor/static/js/components/sections/ResultSet';
+import * as Toolbar from '../../../pgadmin/tools/sqleditor/static/js/components/sections/ResultSetToolbar';
 import { QUERY_TOOL_EVENTS } from '../../../pgadmin/tools/sqleditor/static/js/components/QueryToolConstants';
 
 const PK = new ResultSetUtils({}, {}, 1, true).clientPK;
@@ -196,6 +197,14 @@ describe('ResultSet Single Record View', () => {
     await fire(QUERY_TOOL_EVENTS.EXECUTION_START, 'SELECT 2', {});
     await click('Single Record View');
     expect(screen.getByText('Row 1 (1 of 3 on this page)')).toBeInTheDocument();
+  });
+
+  it('keeps its callback for a new result, as the toolbar would keep the first result with it', async () => {
+    const toolbar = jest.spyOn(Toolbar, 'ResultSetToolbar');
+    await renderResult(makeRows(3));
+    spies.push(toolbar);
+    await fire(QUERY_TOOL_EVENTS.EXECUTION_START, 'SELECT 2', {});
+    expect(new Set(toolbar.mock.calls.map(([props]) => props.onRecordViewToggle)).size).toBe(1);
   });
 
   it('filters by the selected cell only in the grid', async () => {
