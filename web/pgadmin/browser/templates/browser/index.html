@@ -34,7 +34,7 @@ if(window.electronUI) {
   // Uncaught errors do not pass through console.error, so they would
   // otherwise never reach the log. This matters most for errors thrown
   // whilst React renders: React 19 reports those with reportError() and
-  // then unmounts the whole tree, leaving a blank window.
+  // then unmounts the whole tree, leaving only the loading screen.
   const logUncaught = (kind, err) => {
     window.electronUI?.log(`--------------[UI ${kind}]---------------
         ${parseConsoleArgs([err])}
@@ -60,58 +60,6 @@ console.log(arguments);
 /* Show proper error dialog */
 console.log(err);
 }
-/*
- * Show loading spinner till every js module is loaded completely
- * Referenced url:
- * http://stackoverflow.com/questions/15581563/requirejs-load-script-progress
- * Little bit tweaked as per need
- */
-require.onResourceLoad = function (context, map, depMaps) {
-  var loadingStatusEl = panel = document.getElementById('pg-spinner');
-  if (loadingStatusEl) {
-    if (!context) {
-      // we will call onResourceLoad(false) by ourselves when requirejs
-      // is not loading anything d-none the indicator and exit
-      setTimeout(function() {
-        if (panel != null) {
-            try{
-                $(panel).remove();
-            }
-            catch(e){
-                panel.outerHTML = "";
-                delete panel;
-            }
-          return;
-        }
-      }, 500);
-    }
-
-    // show indicator when any module is loaded and
-    // shedule requirejs status (loading/idle) check
-    panel.style.display = "";
-    clearTimeout(panel.ttimer);
-    panel.ttimer = setTimeout(function () {
-      var context = require.s.contexts._;
-      var inited = true;
-      for (name in context.registry) {
-        var m = context.registry[name];
-        if (m.inited !== true) {
-          inited = false;
-          break;
-        }
-      }
-
-      // here the "inited" variable will be true, if requirejs is "idle",
-      // false if "loading"
-      if (inited) {
-        // will fire if module loads in 400ms. TODO: reset this timer
-        // for slow module loading
-        require.onResourceLoad(false);
-      }
-    }, 400)
-  }
-};
-
 {% endblock %}
 
 {% block css_link %}
@@ -119,12 +67,17 @@ require.onResourceLoad = function (context, map, depMaps) {
 {% endblock %}
 
 {% block body %}
+<style nonce="{{ csp_nonce }}">
+    #root:not(:empty) + .pg-sp-container {
+        display: none;
+    }
+</style>
+<div id="root" style="height: 100%"></div>
 <div id="pg-spinner" class="pg-sp-container">
   <div class="pg-sp-content">
     <div class="row"><div class="col-12 pg-sp-icon"></div></div>
     <div class="row"><div class="col-12 pg-sp-text">{{ _('Loading {0} v{1}...').format(config.APP_NAME, config.APP_VERSION) }}</div></div>
   </div>
 </div>
-<div id="root" style="height: 100%"></div>
 
 {% endblock %}

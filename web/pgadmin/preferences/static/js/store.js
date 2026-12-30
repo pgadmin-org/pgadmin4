@@ -2,6 +2,7 @@ import {create} from 'zustand';
 import getApiInstance from '../../../static/js/api_instance';
 import url_for from 'sources/url_for';
 import pgAdmin from 'sources/pgadmin';
+import pgWindow from 'sources/window';
 
 const usePreferences = create((set, get)=>({
   data: {},
@@ -51,6 +52,8 @@ export default usePreferences;
 const preferenceChangeBroadcast = new BroadcastChannel('preference-change');
 
 export function setupPreferenceBroadcast() {
+  pgAdmin.Browser.getPreferencesVersion = ()=>usePreferences.getState().version;
+
   const broadcast = (state)=>{
     preferenceChangeBroadcast.postMessage({
       data: state.data,
@@ -75,25 +78,21 @@ export function setupPreferenceBroadcast() {
 }
 
 export function listenPreferenceBroadcast() {
-  preferenceChangeBroadcast.onmessage = (ev)=>{
-    const currState = usePreferences.getState();
-    if(currState.version < ev.data.version) {
-      usePreferences.setState({
-        ...usePreferences.getState(),
-        ...ev.data,
-      });
-    }
-  };
-
-  // initial sync
-  preferenceChangeBroadcast.postMessage('sync');
-
   return new Promise((resolve)=>{
-    const i = setInterval(()=>{
-      if(usePreferences.getState()?.version > 0) {
-        clearInterval(i);
+    preferenceChangeBroadcast.onmessage = (ev)=>{
+      if(usePreferences.getState().version < ev.data.version) {
+        usePreferences.setState(ev.data);
+      }
+      // The version stays 0 until the main window has loaded the preferences.
+      // Any other main window answers too, but may have older ones.
+      const {version} = usePreferences.getState();
+      const expected = pgWindow.pgAdmin?.Browser?.getPreferencesVersion?.() ?? 0;
+      if(version > 0 && version >= expected) {
         resolve();
       }
-    }, 100);
+    };
+
+    // initial sync
+    preferenceChangeBroadcast.postMessage('sync');
   });
 }

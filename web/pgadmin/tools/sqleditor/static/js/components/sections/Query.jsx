@@ -328,6 +328,16 @@ export default function Query({onTextSelect, setQtStatePartial}) {
   };
 
   useEffect(()=>{
+    // An editor that is enabled late must not take the focus from another panel,
+    // from a field or another tool in the main window, or from another tab. A tab
+    // behind one is an iframe without a size, but can still have the focus.
+    const mainFocus = window.parent.document.activeElement;
+    if(queryToolCtx.editor_disabled || !window.innerWidth || document.activeElement != document.body
+      || (mainFocus != window.frameElement && mainFocus.offsetWidth && mainFocus.matches('input, textarea, [contenteditable], iframe'))) return;
+    (queryToolCtx.params.is_query_tool|| queryToolCtx.preferences.view_edit_promotion_warning) && editor.current.focus();
+  }, [queryToolCtx.editor_disabled]);
+
+  useEffect(()=>{
     layoutDocker.eventBus.registerListener(LAYOUT_EVENTS.ACTIVE, (currentTabId)=>{
       currentTabId == PANELS.QUERY && editor.current.focus();
     });
@@ -454,9 +464,6 @@ export default function Query({onTextSelect, setQtStatePartial}) {
     };
 
     eventBus.registerListener(QUERY_TOOL_EVENTS.EDITOR_LAST_FOCUS, lastFocus);
-    setTimeout(()=>{
-      (queryToolCtx.params.is_query_tool|| queryToolCtx.preferences.view_edit_promotion_warning) && editor.current.focus();
-    }, 250);
 
     eventBus.registerListener(QUERY_TOOL_EVENTS.TRIGGER_SAVE_QUERY_TOOL_DATA, ()=>{
       setSaveQtData(true);
