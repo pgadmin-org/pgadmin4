@@ -115,6 +115,9 @@ class SchemaDiffTableCompare(SchemaDiffObjectCompare):
         self._add_fk_referenced_schema(source_tables, target_schema)
         self._add_fk_referenced_schema(target_tables)
         self._clear_trigger_target_schema(source_tables, target_schema)
+        self._sort_storage_options(source_tables)
+        self._sort_storage_options(target_tables)
+        self._use_target_local_values(source_tables, target_tables)
 
         # If both the dict have no items then return None.
         if not (source_tables or target_tables) or (
@@ -319,6 +322,71 @@ class SchemaDiffTableCompare(SchemaDiffObjectCompare):
                 foreign_key['referenced_schema'] = \
                     SchemaDiffTableCompare._fk_referenced_schema(
                         foreign_key, target_schema)
+
+    @staticmethod
+    def _sort_storage_options(tables):
+        """
+        Sort the storage options of the given tables and their indexes.
+
+        PostgreSQL keeps them in the order they were set, which has no
+        meaning. They cannot be ignored, as some options are not shown
+        anywhere else.
+        """
+        if not isinstance(tables, dict):
+            return
+        for table in tables.values():
+            for key in ('reloptions', 'toast_reloptions'):
+                if table.get(key):
+                    table[key] = sorted(table[key])
+            if table.get('vacuum_settings_str'):
+                table['vacuum_settings_str'] = '\n'.join(
+                    sorted(table['vacuum_settings_str'].split('\n')))
+            # False if the indexes could not be fetched.
+            for index in (table.get('index') or {}).values():
+                if index.get('reloptions'):
+                    index['reloptions'] = sorted(index['reloptions'])
+
+    @staticmethod
+    def _use_target_local_values(source_tables, target_tables):
+        """
+        Give each source table the target's value of the properties that
+        only have a meaning within one database, so that equal tables are
+        not reported as different because of them (#11175).
+
+        What they stand for is compared through other properties: a type or
+        a parent table by its name, and a covering index as an index or a
+        constraint of the table. They are not in keys_to_ignore, as that
+        would also skip an index or a trigger of the same name, and they are
+        not removed, as generating the SQL needs some of them.
+        """
+        if not isinstance(source_tables, dict) or \
+                not isinstance(target_tables, dict):
+            return
+
+        def _copy(source, target, keys):
+            for key in keys:
+                if key in source and key in target:
+                    source[key] = target[key]
+
+        def _by_name(table, collection):
+            return {item.get('name'): item
+                    for item in table.get(collection) or []}
+
+        for name, source in source_tables.items():
+            target = target_tables.get(name)
+            if target is None:
+                continue
+            _copy(source, target, ('reloftype', 'typoid', 'default_amname'))
+            for collection, keys in (
+                    # 'isdup' is whether another schema has a type of the
+                    # same name.
+                    ('columns', ('isdup', 'inheritedid')),
+                    ('foreign_key',
+                     ('coveringindex', 'autoindex', 'hasindex'))):
+                target_items = _by_name(target, collection)
+                for item in source.get(collection) or []:
+                    if item.get('name') in target_items:
+                        _copy(item, target_items[item['name']], keys)
 
     @staticmethod
     def _fk_for_target(foreign_key, target_table):
