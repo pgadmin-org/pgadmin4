@@ -1,5 +1,5 @@
 CREATE DOMAIN public."Dom1_$%{}[]()&*^!@""'`\/#"
-    AS numeric(5,2)
+    AS numeric(5, 2)
     DEFAULT 3
     NOT NULL;
 

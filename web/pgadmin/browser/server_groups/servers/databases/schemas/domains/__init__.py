@@ -9,6 +9,7 @@
 
 """Implements the Domain Node."""
 
+import re
 from functools import wraps
 
 import json
@@ -479,16 +480,13 @@ It may have been removed by another user or moved to another schema.
         # The Length and the precision of the Datatype should be separate.
         # The Format we getting from database is: numeric(1,1)
         # So, we need to separate Length: 1, Precision: 1
+        # The type can continue after the bracket, for example:
+        # timestamp(2) with time zone, character varying(9)[]
 
-        if basetype != '' and basetype.find("(") > 0:
-            substr = basetype[basetype.find("(") + 1:len(
-                basetype) - 1]
-            typlen = substr.split(",")
-            typ_len = typlen[0]
-            if len(typlen) > 1:
-                typ_precision = typlen[1]
-            else:
-                typ_precision = ''
+        match = re.search(r'\(([^,)]*)(?:,([^)]*))?\)', basetype)
+        if match:
+            typ_len = match.group(1)
+            typ_precision = match.group(2) or ''
 
         return {'typlen': typ_len, 'precision': typ_precision}
 
