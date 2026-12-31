@@ -13,6 +13,7 @@ import userEvent from '@testing-library/user-event';
 import axios from 'axios';
 import MockAdapter from 'axios-mock-adapter';
 import pgAdmin from 'sources/pgadmin';
+import current_user from 'pgadmin.user_management.current_user';
 import Theme from '../../../pgadmin/static/js/Theme';
 import { TreeNode } from '../../../pgadmin/static/js/tree/tree_nodes';
 import SearchObjects from '../../../pgadmin/tools/search_objects/static/js/SearchObjects';
@@ -179,13 +180,15 @@ describe('SearchObjects', ()=>{
       });
 
       let prefSpy;
-      const lastTypeKey = 'pgadmin.search_objects.last_type';
-      const lastSearchKey = 'pgadmin.search_objects.last_search';
+      const userId = current_user.id;
+      const lastTypeKey = `pgadmin.search_objects.last_type:${userId}`;
+      const lastSearchKey = `pgadmin.search_objects.last_search:${userId}`;
 
       afterEach(()=>{
         prefSpy?.mockRestore();
         Storage.prototype.getItem.mockRestore?.();
         Storage.prototype.setItem.mockRestore?.();
+        current_user.id = userId;
         localStorage.removeItem(lastTypeKey);
         sessionStorage.removeItem(lastSearchKey);
       });
@@ -246,6 +249,29 @@ describe('SearchObjects', ()=>{
           await user.keyboard(keys);
           expect(input.value).toBe(expected);
         });
+
+      it('isolates remembered selections by user and ignores unscoped values', async ()=>{
+        localStorage.setItem('pgadmin.search_objects.last_type', 'cast');
+        sessionStorage.setItem('pgadmin.search_objects.last_search', 'legacy');
+        try {
+          await searchWithPref('function', 11, 124, true);
+          await user.click(await ctrl.findByText('Functions'));
+          await user.click(await ctrl.findByText('Casts'));
+          ctrl.unmount();
+          current_user.id = 'another-user';
+          await mountWithPref('function', 11, 124, true);
+          expect(ctrl.getByRole('searchbox').value).toBe('');
+          expect(await ctrl.findByText('Functions')).toBeTruthy();
+          ctrl.unmount();
+          current_user.id = userId;
+          await mountWithPref('function', 11, 124, true);
+          expect(ctrl.getByRole('searchbox').value).toBe('plp');
+          expect(await ctrl.findByText('Casts')).toBeTruthy();
+        } finally {
+          localStorage.removeItem('pgadmin.search_objects.last_type');
+          sessionStorage.removeItem('pgadmin.search_objects.last_search');
+        }
+      });
 
       it('ignores the remembered search when disabled', async ()=>{
         sessionStorage.setItem(lastSearchKey, 'previous');

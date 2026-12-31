@@ -14,6 +14,7 @@ import HelpIcon from '@mui/icons-material/HelpRounded';
 import SearchRoundedIcon from '@mui/icons-material/SearchRounded';
 import ContentCopyIcon from '@mui/icons-material/ContentCopy';
 import pgAdmin from 'sources/pgadmin';
+import current_user from 'pgadmin.user_management.current_user';
 import gettext from 'sources/gettext';
 import url_for from 'sources/url_for';
 import Loader from 'sources/components/Loader';
@@ -297,10 +298,9 @@ function getComparator(sortColumn) {
     return dir*(a[key].localeCompare(b[key]));
   };
 }
-const lastTypeKey = 'pgadmin.search_objects.last_type';
-const lastSearchKey = 'pgadmin.search_objects.last_search';
-
 export default function SearchObjects({nodeData}) {
+  const lastTypeKey = `pgadmin.search_objects.last_type:${current_user.id}`;
+  const lastSearchKey = `pgadmin.search_objects.last_search:${current_user.id}`;
   const preferences = usePreferences.getState().getPreferencesForModule('search_objects');
   const rememberLastSelection = usePreferences.getState().getPreferencesForModule('browser').remember_last_selection;
   const [type, setType] = React.useState(()=>preferences.default_object_type || 'all');
