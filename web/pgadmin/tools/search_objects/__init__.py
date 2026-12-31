@@ -72,7 +72,8 @@ class SearchObjectsModule(PgAdminModule):
             control_props={'allowClear': False},
             help_str=gettext(
                 'The object type selected in the object type drop-down when '
-                'the Search Objects dialog is opened. If the database server '
+                'the Search Objects dialog is opened unless a remembered '
+                'type takes precedence. If the database server '
                 'does not support the chosen type, All types is selected '
                 'instead.'
             )
