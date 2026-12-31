@@ -62,5 +62,3 @@ web/regression/.coverage
 .worktree/
 web/regression/covhtml/
 web/regression/htmlcov/
-/.vs
-sessions/
