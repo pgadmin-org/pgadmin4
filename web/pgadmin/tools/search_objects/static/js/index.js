@@ -10,6 +10,8 @@ import pgAdmin from 'sources/pgadmin';
 import pgBrowser from 'top/browser/static/js/browser';
 import gettext from 'sources/gettext';
 import SearchObjects from './SearchObjects';
+import usePreferences from '../../../../preferences/static/js/store';
+import {resolveSearchTarget} from './searchTarget';
 import {getPanelTitle} from '../../../sqleditor/static/js/sqleditor_title';
 import { BROWSER_PANELS } from '../../../../browser/static/js/constants';
 
@@ -34,6 +36,20 @@ export default class SearchObjectModule {
       return;
     this.initialized = true;
 
+    const rememberDatabase = (item)=>{
+      if(!this.rememberLastTime() || !item?.path) return;
+      const treeNode = pgBrowser.tree.findNode(item.path);
+      const databaseItem = treeNode?.getData()?._type === 'database' ? treeNode :
+        treeNode?.ancestorNode((ancestor)=>ancestor.getData()?._type === 'database');
+      const database = databaseItem?.getData();
+      if(database?.connected && database.allowConn) {
+        this.lastDatabasePath = databaseItem.path;
+      }
+    };
+    this.rememberDatabase = rememberDatabase;
+    pgBrowser.Events.on('pgadmin-browser:node:selected', rememberDatabase);
+    pgBrowser.Events.on('pgadmin:database:connected', rememberDatabase);
+
     // Define the nodes on which the menus to be appear
     let menus = [{
       name: 'search_objects',
@@ -53,31 +69,24 @@ export default class SearchObjectModule {
     pgBrowser.add_menus(menus);
   }
 
-  search_objects_enabled(obj) {
-    let isEnabled = (() => {
-      if (!_.isUndefined(obj) && !_.isNull(obj)) {
-        if (_.indexOf(pgAdmin.unsupported_nodes, obj._type) == -1) {
-          if (obj._type == 'database' && obj.allowConn) {
-            return true;
-          } else if (obj._type != 'database') {
-            return true;
-          } else {
-            return false;
-          }
-        } else {
-          return false;
-        }
-      } else {
-        return false;
-      }
-    })();
+  rememberLastTime() {
+    return usePreferences.getState().getPreferencesForModule('browser').remember_last_selection;
+  }
 
-    return isEnabled;
+  searchTarget(item, node) {
+    return resolveSearchTarget(pgBrowser.tree, item, node, pgAdmin.unsupported_nodes,
+      this.rememberLastTime() ? this.lastDatabasePath : undefined);
+  }
+
+  search_objects_enabled(obj, item) {
+    return Boolean(this.searchTarget(item, obj));
   }
 
   show_search_objects(action, treeItem) {
-    const nodeData = pgBrowser.tree.getTreeNodeHierarchy(treeItem);
-    const panelTitle = gettext('Search Objects - ') + getPanelTitle(pgBrowser, treeItem);
+    const nodeData = this.searchTarget(treeItem, pgBrowser.tree.itemData(treeItem));
+    if(!nodeData) return;
+    this.rememberDatabase(treeItem);
+    const panelTitle = gettext('Search Objects - ') + getPanelTitle(pgBrowser, null, null, nodeData);
     const panelId = BROWSER_PANELS.SEARCH_OBJECTS;
     pgAdmin.Browser.docker.default_workspace.openDialog({
       id: panelId,

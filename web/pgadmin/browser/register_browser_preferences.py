@@ -17,6 +17,20 @@ import config
 
 
 def register_browser_preferences(self):
+    self.preference.register(
+        'options', 'remember_last_selection',
+        gettext('Remember last selection'), 'boolean', False,
+        category_label=PREF_LABEL_OPTIONS,
+        help_str=gettext(
+            'Restore previous selections in supported tools. Search Objects '
+            'remembers the last supported object type in this browser, '
+            'restores the last search text in this tab and '
+            'uses the last connected database in this session when the '
+            'current selection is outside a database and the connection '
+            'is still available.'
+        )
+    )
+
     self.show_system_objects = self.preference.register(
         'display', 'show_system_objects',
         gettext("Show system objects?"), 'boolean', False,

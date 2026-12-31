@@ -297,14 +297,31 @@ function getComparator(sortColumn) {
     return dir*(a[key].localeCompare(b[key]));
   };
 }
+const lastTypeKey = 'pgadmin.search_objects.last_type';
+const lastSearchKey = 'pgadmin.search_objects.last_search';
+
 export default function SearchObjects({nodeData}) {
-  const [type, setType] = React.useState(()=>(
-    usePreferences.getState().getPreferencesForModule('search_objects').default_object_type || 'all'
-  ));
+  const preferences = usePreferences.getState().getPreferencesForModule('search_objects');
+  const rememberLastSelection = usePreferences.getState().getPreferencesForModule('browser').remember_last_selection;
+  const [type, setType] = React.useState(()=>preferences.default_object_type || 'all');
   /* Types the server has confirmed it supports, filled in once loaded */
   const supportedTypes = React.useRef(['all']);
   const [loaderText, setLoaderText] = useState('');
-  const [search, setSearch] = useState('');
+  const [search, setSearch] = useState(()=>{
+    if(!rememberLastSelection) return '';
+    try {
+      return sessionStorage.getItem(lastSearchKey) || '';
+    } catch {
+      return '';
+    }
+  });
+  const searchInput = React.useRef(null);
+  React.useLayoutEffect(()=>{
+    if(searchInput.current?.value) {
+      searchInput.current.focus();
+      searchInput.current.select();
+    }
+  }, []);
   const [footerText, setFooterText] = useState('0 matches found.');
   const [searchData, setSearchData] = useState([]);
   const [sortColumns, setSortColumns] = useState([]);
@@ -357,6 +374,13 @@ export default function SearchObjects({nodeData}) {
     // less than 3 characters then return from the function.
     if (search.length < 3)
       return;
+    if(rememberLastSelection) {
+      try {
+        sessionStorage.setItem(lastSearchKey, search);
+      } catch {
+        // Searching is still available when browser storage is blocked.
+      }
+    }
     setLoaderText(gettext('Searching....'));
     setErrorMsg('');
 
@@ -397,6 +421,17 @@ export default function SearchObjects({nodeData}) {
     }
   };
 
+  const onTypeChange = (selectedType)=>{
+    setType(selectedType);
+    if(!rememberLastSelection) return;
+
+    try {
+      localStorage.setItem(lastTypeKey, selectedType);
+    } catch {
+      // Keep the selection for this dialog when storage is unavailable.
+    }
+  };
+
   const typeOptions = ()=> {
     return new Promise((resolve, reject)=>{
       try {
@@ -411,9 +446,17 @@ export default function SearchObjects({nodeData}) {
               typeOpt.push({label:gettext(element[1]), value:element[0]});
             });
             supportedTypes.current = typeOpt.map((opt)=>opt.value);
-            /* The default type from the preferences may not be supported
-             * by this server, so fall back to all types. */
-            if(!supportedTypes.current.includes(type)) {
+            let lastType;
+            if(rememberLastSelection) {
+              try {
+                lastType = localStorage.getItem(lastTypeKey);
+              } catch {
+                // Use the preference when storage is unavailable.
+              }
+            }
+            if(supportedTypes.current.includes(lastType)) {
+              setType(lastType);
+            } else if(!supportedTypes.current.includes(type)) {
               setType('all');
             }
 
@@ -434,9 +477,9 @@ export default function SearchObjects({nodeData}) {
     <StyledBox>
       <Loader message={loaderText} />
       <Box className='SearchObjects-toolbar'>
-        <InputText type="search" className='SearchObjects-inputSearch' data-label="search" placeholder={gettext('Type at least 3 characters')} value={search} onChange={setSearch} onKeyPress={onEnterPress} autoFocus/>
+        <InputText type="search" className='SearchObjects-inputSearch' data-label="search" placeholder={gettext('Type at least 3 characters')} value={search} onChange={setSearch} onKeyPress={onEnterPress} inputRef={searchInput} autoFocus/>
         <Box sx={{marginLeft: '4px', width: '50%'}}>
-          <InputSelect value={type} controlProps={{allowClear: false}} options={typeOptions} onChange={(v)=>setType(v)}/>
+          <InputSelect value={type} controlProps={{allowClear: false}} options={typeOptions} onChange={onTypeChange}/>
         </Box>
         <PrimaryButton style={{width: '120px'}} data-test="search" className='SearchObjects-Btnmargin' startIcon={<SearchRoundedIcon />}
           onClick={onSearch} disabled={search.length < 3}>{gettext('Search')}</PrimaryButton>

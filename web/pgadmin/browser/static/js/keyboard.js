@@ -333,15 +333,10 @@ _.extend(pgBrowser.keyboardNavigation, {
     pgAdmin.Tools.SQLEditor.showViewData({'mnuid': 3}, tree.i);
   },
   bindSubMenuSearchObjects: function() {
-    const tree = this.getTreeDetails();
-
-    if (!tree.d)
-      return;
-
     // Check if the search objects is enabled for the current node
     let disabled = pgBrowser.MainMenus.find((m)=>(m.name=='tools'))?.menuItems?.find((m)=>(m.name=='search_objects'))?.isDisabled;
     // Call show search object to open the search object dialog.
-    !disabled && pgAdmin.Tools.SearchObjects.show_search_objects('', tree.i);
+    !disabled && pgAdmin.Tools.SearchObjects.show_search_objects('', pgBrowser.tree.selected());
   },
   bindSubMenuProperties: function() {
     const tree = this.getTreeDetails();
