@@ -879,6 +879,29 @@ class ViewNode(PGChildNodeView, VacuumSettings, SchemaDiffViewCompare):
 
         if 'definition' in data and data['definition']:
             sql += self.get_columns_sql(did, vid)
+        if data.get('del_sql'):
+            sql += self._get_recreate_rules_and_triggers_sql(
+                vid, data, old_data)
+        return sql
+
+    def _get_recreate_rules_and_triggers_sql(self, vid, data, old_data):
+        """
+        Dropping the view to change its definition also drops its rules and
+        triggers, so get the SQL to create them again on the new view.
+        :param vid: View Id.
+        :param data: data for get sql.
+        :param old_data: old view data for get sql.
+        :return: sql for the rules and triggers of the view.
+        """
+        schema = data.get('schema') or old_data['schema']
+        name = data.get('name') or old_data['name']
+        sql = ''
+        for get_sql in (self.get_rule_sql, self.get_trigger_sql,
+                        self.get_compound_trigger_sql):
+            result = get_sql(vid, False, schema=schema, name=name)
+            if not isinstance(result, str):
+                raise ExecuteError(result.get_data(as_text=True))
+            sql += result
         return sql
 
     def _get_create_view_sql(self, data):
@@ -1218,11 +1241,14 @@ class ViewNode(PGChildNodeView, VacuumSettings, SchemaDiffViewCompare):
 
         return columns
 
-    def get_rule_sql(self, vid, display_comments=True):
+    def get_rule_sql(self, vid, display_comments=True, schema=None,
+                     name=None):
         """
         Get all non system rules of view node,
         generate their sql and render
         into sql tab
+        schema, name: create the rules on this view instead of the one
+        they are on now.
         """
 
         self.rule_temp_path = 'rules'
@@ -1247,6 +1273,10 @@ class ViewNode(PGChildNodeView, VacuumSettings, SchemaDiffViewCompare):
                 )
                 status, res = self.conn.execute_dict(SQL)
                 res = parse_rule_definition(res)
+                if schema:
+                    res['schema'] = schema
+                if name:
+                    res['view'] = name
                 SQL = render_template("/".join(
                     [self.rule_temp_path,
                      self._SQL_PREFIX + self._CREATE_SQL]),
@@ -1257,13 +1287,15 @@ class ViewNode(PGChildNodeView, VacuumSettings, SchemaDiffViewCompare):
         return sql_data
 
     def _generate_and_return_trigger_sql(self, vid, data, display_comments,
-                                         sql_data):
+                                         sql_data, schema=None, name=None):
         """
         Iterate trigger data and generate sql for different tabs of trigger.
         vid: View ID
         data: Trigger data for iteration.
         display_comments: comments for sql
         sql_data: Sql queries
+        schema, name: create the triggers on this view instead of the one
+        they are on now.
         return: Check if any error then return error, else return sql data.
         """
 
@@ -1286,8 +1318,8 @@ class ViewNode(PGChildNodeView, VacuumSettings, SchemaDiffViewCompare):
             if len(res['rows']) == 0:
                 continue
             res_rows = dict(res['rows'][0])
-            res_rows['table'] = res_rows['relname']
-            res_rows['schema'] = self.view_schema
+            res_rows['table'] = name or res_rows['relname']
+            res_rows['schema'] = schema or self.view_schema
 
             if len(res_rows['tgattr']) > 1:
                 columns = ', '.join(res_rows['tgattr'].split(' '))
@@ -1321,7 +1353,8 @@ class ViewNode(PGChildNodeView, VacuumSettings, SchemaDiffViewCompare):
 
         return False, '', sql_data
 
-    def get_compound_trigger_sql(self, vid, display_comments=True):
+    def get_compound_trigger_sql(self, vid, display_comments=True,
+                                 schema=None, name=None):
         """
         Get all compound trigger nodes associated with view node,
         generate their sql and render into sql tab
@@ -1345,14 +1378,15 @@ class ViewNode(PGChildNodeView, VacuumSettings, SchemaDiffViewCompare):
 
             is_error, errmsg, sql_data = \
                 self._generate_and_return_trigger_sql(
-                    vid, data, display_comments, sql_data)
+                    vid, data, display_comments, sql_data, schema, name)
 
             if is_error:
                 return errmsg
 
         return sql_data
 
-    def get_trigger_sql(self, vid, display_comments=True):
+    def get_trigger_sql(self, vid, display_comments=True, schema=None,
+                        name=None):
         """
         Get all trigger nodes associated with view node,
         generate their sql and render
@@ -1403,8 +1437,8 @@ class ViewNode(PGChildNodeView, VacuumSettings, SchemaDiffViewCompare):
             # (which is referred from many places) we have used
             # data.table and not data.relname so compatibility add new key as
             # table in res_rows.
-            res_rows['table'] = res_rows['relname']
-            res_rows['schema'] = self.view_schema
+            res_rows['table'] = name or res_rows['relname']
+            res_rows['schema'] = schema or self.view_schema
 
             # Get trigger function with its schema name
             SQL = render_template("/".join([

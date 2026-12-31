@@ -1,0 +1,79 @@
+{
+  "scenarios": [
+    {
+      "type": "create",
+      "name": "Create Table for View to recreate",
+      "endpoint": "NODE-table.obj",
+      "sql_endpoint": "NODE-table.sql_id",
+      "data": {
+        "name": "test_view_recreate_table",
+        "check_constraint": [],
+        "coll_inherits": "[]",
+        "columns": [
+          {
+            "name": "col1",
+            "cltype": "integer"
+          },
+          {
+            "name": "col2",
+            "cltype": "integer"
+          }
+        ],
+        "schema": "public"
+      },
+      "store_object_id": true
+    },
+    {
+      "type": "create",
+      "name": "Create View to recreate",
+      "endpoint": "NODE-view.obj",
+      "sql_endpoint": "NODE-view.sql_id",
+      "data": {
+        "definition": "SELECT col1, col2 FROM test_view_recreate_table;",
+        "name": "testview_Recreate",
+        "owner": "<OWNER>",
+        "schema": "public",
+        "comment": "view comment"
+      }
+    },
+    {
+      "type": "alter",
+      "name": "Alter View (removing a column, keeping rules and triggers)",
+      "endpoint": "NODE-view.obj_id",
+      "sql_endpoint": "NODE-view.sql_id",
+      "msql_endpoint": "NODE-view.msql_id",
+      "pre_scenario_sql": "CREATE FUNCTION public.testview_recreate_ins() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN INSERT INTO public.test_view_recreate_table (col1) VALUES (NEW.col1); RETURN NEW; END $$; CREATE TRIGGER \"testview_Recreate_ins\" INSTEAD OF INSERT ON public.\"testview_Recreate\" FOR EACH ROW EXECUTE FUNCTION public.testview_recreate_ins(); COMMENT ON TRIGGER \"testview_Recreate_ins\" ON public.\"testview_Recreate\" IS 'trigger comment'; CREATE RULE \"testview_Recreate_del\" AS ON DELETE TO public.\"testview_Recreate\" DO INSTEAD NOTHING; COMMENT ON RULE \"testview_Recreate_del\" ON public.\"testview_Recreate\" IS 'rule comment';",
+      "data": {
+        "definition": "SELECT col1 FROM test_view_recreate_table;"
+      },
+      "expected_sql_file": "alter_view_recreate_definition.sql",
+      "expected_msql_file": "alter_view_recreate_definition_msql.sql"
+    },
+    {
+      "type": "alter",
+      "name": "Alter View (renaming and changing a column type, keeping rules and triggers)",
+      "endpoint": "NODE-view.obj_id",
+      "sql_endpoint": "NODE-view.sql_id",
+      "msql_endpoint": "NODE-view.msql_id",
+      "data": {
+        "name": "testview_Recreate_renamed",
+        "definition": "SELECT col1::bigint AS col1 FROM test_view_recreate_table;"
+      },
+      "expected_sql_file": "alter_view_recreate_rename.sql",
+      "expected_msql_file": "alter_view_recreate_rename_msql.sql"
+    },
+    {
+      "type": "delete",
+      "name": "Drop View to recreate",
+      "endpoint": "NODE-view.delete_id",
+      "data": {},
+      "post_scenario_sql": "DROP FUNCTION public.testview_recreate_ins();"
+    },
+    {
+      "type": "delete",
+      "name": "Drop Table for View to recreate",
+      "endpoint": "NODE-table.delete_id",
+      "data": {}
+    }
+  ]
+}
