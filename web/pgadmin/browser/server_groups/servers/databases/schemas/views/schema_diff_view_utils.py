@@ -130,9 +130,15 @@ class SchemaDiffViewCompare(SchemaDiffObjectCompare):
         diff = ''
 
         # Get the difference DDL/DML statements for table
+        recreated = False
         if isinstance(diff_dict, dict) and len(diff_dict) > 0:
+            # If the view has to be dropped and created again, its rules and
+            # triggers are created below from the source, so the target's
+            # ones must not be restored first.
+            diff_dict['recreate_children'] = False
             target_params['diff_data'] = diff_dict
             diff = self.get_sql_from_view_diff(**target_params)
+            recreated = bool(diff_dict.get('del_sql'))
 
         ignore_sub_modules = ['column']
         if self.manager.server_type == 'pg' or self.manager.version < 120000:
@@ -146,6 +152,13 @@ class SchemaDiffViewCompare(SchemaDiffObjectCompare):
 
                 dict1 = copy.deepcopy(source[module.node_type])
                 dict2 = copy.deepcopy(target[module.node_type])
+
+                # Dropping the view dropped all of the target's ones.
+                if recreated:
+                    diff = SchemaDiffViewCompare._compare_source_only(
+                        dict1.keys(), module_view, source_params,
+                        target_params, dict1, diff, target_schema)
+                    continue
 
                 # Find the duplicate keys in both the dictionaries
                 dict1_keys = set(dict1.keys())

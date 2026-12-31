@@ -879,7 +879,7 @@ class ViewNode(PGChildNodeView, VacuumSettings, SchemaDiffViewCompare):
 
         if 'definition' in data and data['definition']:
             sql += self.get_columns_sql(did, vid)
-        if data.get('del_sql'):
+        if data.get('del_sql') and data.get('recreate_children', True):
             sql += self._get_recreate_rules_and_triggers_sql(
                 vid, data, old_data)
         return sql
@@ -1214,33 +1214,6 @@ class ViewNode(PGChildNodeView, VacuumSettings, SchemaDiffViewCompare):
 
         return data
 
-    def get_trigger_column_details(self, tid, clist):
-        """
-        This function will fetch list of column for trigger
-
-        Args:
-            tid: Table OID
-            clist: List of columns
-
-        Returns:
-            Updated properties data with column
-        """
-
-        self.trigger_temp_path = 'schemas/triggers'
-        SQL = render_template("/".join([self.trigger_temp_path,
-                                        self._GET_COLUMNS_SQL]),
-                              tid=tid, clist=clist)
-        status, rset = self.conn.execute_2darray(SQL)
-        if not status:
-            return internal_server_error(errormsg=rset)
-        # 'tgattr' contains list of columns from table used in trigger
-        columns = []
-
-        for row in rset['rows']:
-            columns.append({'column': row['name']})
-
-        return columns
-
     def get_rule_sql(self, vid, display_comments=True, schema=None,
                      name=None):
         """
@@ -1321,14 +1294,14 @@ class ViewNode(PGChildNodeView, VacuumSettings, SchemaDiffViewCompare):
             res_rows['table'] = name or res_rows['relname']
             res_rows['schema'] = schema or self.view_schema
 
-            if len(res_rows['tgattr']) > 1:
+            if res_rows['tgattr']:
                 columns = ', '.join(res_rows['tgattr'].split(' '))
                 SQL = render_template("/".join(
                     [self.ct_trigger_temp_path,
                      'sql/{0}/#{1}#/get_columns.sql'.format(
                          self.manager.server_type,
                          self.manager.version)]),
-                    tid=trigger['oid'],
+                    tid=vid,
                     clist=columns)
 
                 status, rset = self.conn.execute_2darray(SQL)
@@ -1394,6 +1367,8 @@ class ViewNode(PGChildNodeView, VacuumSettings, SchemaDiffViewCompare):
         """
         from pgadmin.browser.server_groups.servers.databases.schemas.utils \
             import trigger_definition
+        from pgadmin.browser.server_groups.servers.databases.schemas. \
+            tables.triggers import utils as trigger_utils
 
         # Define template path
         self.trigger_temp_path = 'triggers'
@@ -1427,10 +1402,10 @@ class ViewNode(PGChildNodeView, VacuumSettings, SchemaDiffViewCompare):
                 res_rows['tgargs'] = ', '.join(
                     res_rows['tgargs'])
 
-            if len(res_rows['tgattr']) > 1:
+            if res_rows['tgattr']:
                 columns = ', '.join(res_rows['tgattr'].split(' '))
-                res_rows['columns'] = self.get_trigger_column_details(
-                    trigger['oid'], columns)
+                res_rows['columns'] = trigger_utils.get_column_details(
+                    self.conn, vid, columns)
             res_rows = trigger_definition(res_rows)
 
             # It should be relname and not table, but in create.sql

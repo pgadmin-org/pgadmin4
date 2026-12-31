@@ -4,7 +4,8 @@
 
 CREATE OR REPLACE VIEW public."testview_Recreate_renamed"
  AS
- SELECT col1::bigint AS col1
+ SELECT col1::bigint AS col1,
+    col2
    FROM test_view_recreate_table;
 
 ALTER TABLE public."testview_Recreate_renamed"
@@ -30,3 +31,16 @@ CREATE OR REPLACE TRIGGER "testview_Recreate_ins"
 
 COMMENT ON TRIGGER "testview_Recreate_ins" ON public."testview_Recreate_renamed"
     IS 'trigger comment';
+
+CREATE OR REPLACE TRIGGER "testview_Recreate_upd"
+    AFTER UPDATE OF col1
+    ON public."testview_Recreate_renamed"
+    FOR EACH STATEMENT
+    EXECUTE FUNCTION public.testview_recreate_ins();
+
+
+CREATE OR REPLACE TRIGGER "testview_Recreate_upd2"
+    AFTER UPDATE OF col1, col2
+    ON public."testview_Recreate_renamed"
+    FOR EACH STATEMENT
+    EXECUTE FUNCTION public.testview_recreate_ins();

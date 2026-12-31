@@ -691,7 +691,9 @@ class RuleView(PGChildNodeView, SchemaDiffObjectCompare):
                                           did=src_params['did'],
                                           scid=src_params['scid'],
                                           tid=src_params['tid'],
-                                          oid=source['oid'])
+                                          oid=source['oid'],
+                                          target_schema=kwargs.get(
+                                              'target_schema'))
         elif comp_status == 'target_only':
             diff = self.get_sql_from_diff(gid=tgt_params['gid'],
                                           sid=tgt_params['sid'],
