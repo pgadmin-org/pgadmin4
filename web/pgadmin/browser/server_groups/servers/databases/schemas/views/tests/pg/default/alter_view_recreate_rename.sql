@@ -4,8 +4,8 @@
 
 CREATE OR REPLACE VIEW public."testview_Recreate_renamed"
  AS
- SELECT col1::bigint AS col1,
-    col2
+ SELECT test_view_recreate_table.col1::bigint AS col1,
+    test_view_recreate_table.col2
    FROM test_view_recreate_table;
 
 ALTER TABLE public."testview_Recreate_renamed"

@@ -4,8 +4,8 @@
 
 CREATE OR REPLACE VIEW public."testview_Recreate"
  AS
- SELECT col1,
-    col2
+ SELECT test_view_recreate_table.col1,
+    test_view_recreate_table.col2
    FROM test_view_recreate_table;
 
 ALTER TABLE public."testview_Recreate"
