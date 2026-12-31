@@ -109,6 +109,56 @@
       "data": {
         "name": "Dom2_$%{}[]()&*^!@\"'`\\/#"
       }
+    }, {
+      "type": "create",
+      "name": "Create Domain with timestamp with time zone data type and length",
+      "endpoint": "NODE-domain.obj",
+      "sql_endpoint": "NODE-domain.sql_id",
+      "msql_endpoint": "NODE-domain.msql",
+      "data": {
+        "name": "Dom1_$%{}[]()&*^!@\"'`\\/#",
+        "schema": "public",
+        "schema_id": "<SCHEMA_ID>",
+        "owner": "<OWNER>",
+        "basensp": "public",
+        "basetype": "timestamp with time zone",
+        "typlen": 2,
+        "seclabels": []
+      },
+      "expected_sql_file": "create_domain_timestamp.sql",
+      "expected_msql_file": "msql_create_domain_timestamp.sql"
+    }, {
+      "type": "delete",
+      "name": "Drop domain of timestamp with time zone data type",
+      "endpoint": "NODE-domain.delete_id",
+      "data": {
+        "name": "Dom1_$%{}[]()&*^!@\"'`\\/#"
+      }
+    }, {
+      "type": "create",
+      "name": "Create Domain with character varying[] data type and length",
+      "endpoint": "NODE-domain.obj",
+      "sql_endpoint": "NODE-domain.sql_id",
+      "msql_endpoint": "NODE-domain.msql",
+      "data": {
+        "name": "Dom1_$%{}[]()&*^!@\"'`\\/#",
+        "schema": "public",
+        "schema_id": "<SCHEMA_ID>",
+        "owner": "<OWNER>",
+        "basensp": "public",
+        "basetype": "character varying[]",
+        "typlen": 9,
+        "seclabels": []
+      },
+      "expected_sql_file": "create_domain_varchar_array.sql",
+      "expected_msql_file": "msql_create_domain_varchar_array.sql"
+    }, {
+      "type": "delete",
+      "name": "Drop domain of character varying[] data type",
+      "endpoint": "NODE-domain.delete_id",
+      "data": {
+        "name": "Dom1_$%{}[]()&*^!@\"'`\\/#"
+      }
     }
   ]
 }

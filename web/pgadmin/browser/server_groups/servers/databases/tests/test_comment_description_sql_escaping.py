@@ -66,11 +66,14 @@ def _abs(*parts):
 
 
 # Jinja loader roots needed by the affected templates. Each template imports
-# macros via paths like ``macros/schemas/security.macros`` or
+# macros via paths like ``macros/schemas/security.macros``,
+# ``types/macros/get_full_type_sql_format.macros`` or
 # ``macros/privilege.macros`` which resolve against these roots.
 MACRO_ROOTS = [
     _abs('pgadmin', 'browser', 'server_groups', 'servers',
          'databases', 'schemas', 'templates'),
+    _abs('pgadmin', 'browser', 'server_groups', 'servers',
+         'databases', 'schemas', 'types', 'templates'),
     _abs('pgadmin', 'browser', 'server_groups', 'servers', 'templates'),
 ]
 

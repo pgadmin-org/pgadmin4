@@ -1,7 +1,8 @@
 {% import 'macros/schemas/security.macros' as SECLABEL %}
+{% import 'types/macros/get_full_type_sql_format.macros' as GET_TYPE %}
 {% if data %}
 CREATE DOMAIN {{ conn|qtIdent(data.basensp, data.name) }}
-    AS {{ conn|qtTypeIdent(data.basetype) }}{% if data.typlen %}({{data.typlen}}{% if data.precision %},{{data.precision}}{% endif %}){% endif %}{% if data.collname and data.collname != "pg_catalog.\"default\"" %}
+    AS {% if data.fulltype %}{{ data.fulltype }}{% else %}{% set is_array = data.basetype.endswith('[]') %}{{ GET_TYPE.CREATE_TYPE_SQL(conn, conn|qtTypeIdent(data.basetype[:-2] if is_array else data.basetype), data.typlen, data.precision, is_array) }}{% endif %}{% if data.collname and data.collname != "pg_catalog.\"default\"" %}
 
     COLLATE {{ data.collname }}{% endif %}{% if data.typdefault %}
 
