@@ -13,6 +13,7 @@ import ObjectBreadcrumbs from './components/ObjectBreadcrumbs';
 import Layout, { LAYOUT_EVENTS, LayoutDocker, getDefaultGroup } from './helpers/Layout';
 import gettext from 'sources/gettext';
 import ObjectExplorer from './tree/ObjectExplorer';
+import ErrorBoundary from './helpers/ErrorBoundary';
 import Properties from '../../misc/properties/Properties';
 import SQL from '../../misc/sql/static/js/SQL';
 import Statistics from '../../misc/statistics/static/js/Statistics';
@@ -93,7 +94,7 @@ let defaultLayout = {
               LayoutDocker.getPanel({
                 id: BROWSER_PANELS.OBJECT_EXPLORER,
                 title: gettext('Object Explorer'),
-                content: <ObjectExplorer />,
+                content: <ErrorBoundary><ObjectExplorer /></ErrorBoundary>,
                 group: 'object-explorer'
               }),
             ],
