@@ -67,6 +67,18 @@
       "expected_msql_file": "alter_view_recreate_rename_msql.sql"
     },
     {
+      "type": "alter",
+      "name": "Alter View (changing a column type, keeping a rule whose condition has a literal with DO)",
+      "endpoint": "NODE-view.obj_id",
+      "sql_endpoint": "NODE-view.sql_id",
+      "msql_endpoint": "NODE-view.msql_id",
+      "pre_scenario_sql": "CREATE RULE \"testview_Recreate_done\" AS ON UPDATE TO public.\"testview_Recreate_renamed\" WHERE (old.col1::text = 'DONE') DO INSTEAD NOTHING;",
+      "data": {
+        "definition": "SELECT col1::numeric AS col1, col2 FROM test_view_recreate_table;"
+      },
+      "expected_msql_file": "alter_view_recreate_rule_literal_msql.sql"
+    },
+    {
       "type": "delete",
       "name": "Drop View to recreate",
       "endpoint": "NODE-view.delete_id",

@@ -895,13 +895,55 @@ class ViewNode(PGChildNodeView, VacuumSettings, SchemaDiffViewCompare):
         """
         schema = data.get('schema') or old_data['schema']
         name = data.get('name') or old_data['name']
-        sql = ''
-        for get_sql in (self.get_rule_sql, self.get_trigger_sql,
-                        self.get_compound_trigger_sql):
+        sql = self._get_recreate_rules_sql(vid, schema, name)
+        for get_sql in (self.get_trigger_sql, self.get_compound_trigger_sql):
             result = get_sql(vid, False, schema=schema, name=name)
             if not isinstance(result, str):
                 raise ExecuteError(result.get_data(as_text=True))
             sql += result
+        return sql
+
+    # The start of pg_get_ruledef(): CREATE RULE name AS ON event TO
+    # schema.view, with the names quoted where needed.
+    _RULE_IDENT = r'(?:"(?:[^"]|"")*"|[^\s".]+)'
+    _RULE_TARGET = re.compile(
+        r'CREATE RULE ' + _RULE_IDENT + r' AS\s+ON \w+ TO ' +
+        _RULE_IDENT + r'\.' + _RULE_IDENT)
+
+    def _get_recreate_rules_sql(self, vid, schema, name):
+        """
+        Get the SQL to create the rules of the view again. They are taken
+        from pg_get_ruledef() as they are, so that nothing of them is lost,
+        with only the view they are on changed to the recreated one.
+        :param vid: View Id.
+        :param schema: schema of the recreated view.
+        :param name: name of the recreated view.
+        :return: sql for the rules of the view.
+        """
+        status, res = self.conn.execute_dict(render_template("/".join(
+            ['rules', self._SQL_PREFIX + self._PROPERTIES_SQL]), tid=vid))
+        if not status:
+            raise ExecuteError(res)
+
+        view = self.qtIdent(self.conn, schema, name)
+        sql = ''
+        for rule in res['rows']:
+            if rule['system_rule']:
+                continue
+            match = ViewNode._RULE_TARGET.match(rule['definition'])
+            if match is None:
+                raise ExecuteError(gettext(
+                    'Could not get the definition of the rule {0}.').format(
+                    rule['name']))
+            start = match.group(0)
+            sql += '\n{0}{1}{2}\n'.format(
+                start[:start.rindex(' TO ') + 4], view,
+                rule['definition'][match.end():])
+            if rule['comment']:
+                sql += '\nCOMMENT ON RULE {0} ON {1}\n    IS {2};\n'.format(
+                    self.qtIdent(self.conn, rule['name']), view,
+                    get_driver(PG_DEFAULT_DRIVER).qtLiteral(
+                        rule['comment'], self.conn))
         return sql
 
     def _get_create_view_sql(self, data):
@@ -1214,14 +1256,11 @@ class ViewNode(PGChildNodeView, VacuumSettings, SchemaDiffViewCompare):
 
         return data
 
-    def get_rule_sql(self, vid, display_comments=True, schema=None,
-                     name=None):
+    def get_rule_sql(self, vid, display_comments=True):
         """
         Get all non system rules of view node,
         generate their sql and render
         into sql tab
-        schema, name: create the rules on this view instead of the one
-        they are on now.
         """
 
         self.rule_temp_path = 'rules'
@@ -1246,10 +1285,6 @@ class ViewNode(PGChildNodeView, VacuumSettings, SchemaDiffViewCompare):
                 )
                 status, res = self.conn.execute_dict(SQL)
                 res = parse_rule_definition(res)
-                if schema:
-                    res['schema'] = schema
-                if name:
-                    res['view'] = name
                 SQL = render_template("/".join(
                     [self.rule_temp_path,
                      self._SQL_PREFIX + self._CREATE_SQL]),

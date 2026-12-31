@@ -12,10 +12,11 @@ COMMENT ON VIEW public."testview_Recreate_renamed"
     IS 'view comment';
 
 CREATE RULE "testview_Recreate_del" AS
-    ON DELETE TO public."testview_Recreate_renamed"
-    DO INSTEAD NOTHING;
+    ON DELETE TO public."testview_Recreate_renamed" DO INSTEAD NOTHING;
 
-COMMENT ON RULE "testview_Recreate_del" ON public."testview_Recreate_renamed" IS 'rule comment';
+COMMENT ON RULE "testview_Recreate_del" ON public."testview_Recreate_renamed"
+    IS 'rule comment';
+
 CREATE OR REPLACE TRIGGER "testview_Recreate_ins"
     INSTEAD OF INSERT
     ON public."testview_Recreate_renamed"
