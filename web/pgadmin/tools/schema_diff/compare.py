@@ -108,6 +108,29 @@ class SchemaDiffObjectCompare:
                                     ignore_tablespace=ignore_tablespace,
                                     ignore_grants=ignore_grants)
 
+    @staticmethod
+    def _clear_trigger_target_schema(source_objects, target_schema):
+        """
+        Clear the schema of each function and constraint table that a source
+        trigger uses in the target schema.
+
+        Those schemas are None when they are the schema of the trigger's own
+        table. In the target, that is the target schema, so a source trigger
+        that uses the same function or table must have None there as well, or
+        the two would always compare as different.
+
+        :param source_objects: Source tables or views by name
+        :param target_schema: Name of the target schema
+        """
+        if not isinstance(source_objects, dict):
+            return
+        for obj in source_objects.values():
+            triggers = obj.get('trigger') if isinstance(obj, dict) else None
+            for trigger in (triggers or {}).values():
+                for key in ('function_schema', 'constraint_schema'):
+                    if trigger.get(key) == target_schema:
+                        trigger[key] = None
+
     def ddl_compare(self, **kwargs):
         """
         This function will compare object properties and

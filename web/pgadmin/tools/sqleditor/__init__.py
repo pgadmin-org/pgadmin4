@@ -40,7 +40,8 @@ from pgadmin.tools.sqleditor.command import QueryToolCommand, ObjectRegistry, \
 from pgadmin.tools.sqleditor.utils.constant_definition import ASYNC_OK, \
     ASYNC_EXECUTION_ABORTED, \
     CONNECTION_STATUS_MESSAGE_MAPPING, TX_STATUS_INERROR
-from pgadmin.tools.sqleditor.utils.start_running_query import StartRunningQuery
+from pgadmin.tools.sqleditor.utils.start_running_query import \
+    StartRunningQuery, QueryThread
 from pgadmin.tools.sqleditor.utils.update_session_grid_transaction import \
     update_session_grid_transaction
 from pgadmin.utils import PgAdminModule
@@ -169,6 +170,7 @@ class SqlEditorModule(PgAdminModule):
             'sqleditor.poll',
             'sqleditor.fetch_window',
             'sqleditor.fetch_all_from_start',
+            'sqleditor.column_comments',
             'sqleditor.save',
             'sqleditor.inclusive_filter',
             'sqleditor.exclusive_filter',
@@ -405,10 +407,16 @@ def initialize_viewdata(trans_id, cmd_type, obj_type, sgid, sid, did, obj_id):
 
     # Use pickle to store the command object which will be used later by the
     # sql grid module.
-    sql_grid_data[str(trans_id)] = {
+    entry = {
         # -1 specify the highest protocol version available
         'command_obj': pickle.dumps(command_obj, -1)
     }
+    if str(trans_id) in sql_grid_data:
+        # The tab is initialised again, and has a new connection now.
+        entry['old_conn_ids'] = _release_old_connections(
+            manager, sql_grid_data[str(trans_id)], (conn_id,))
+        auto_complete_objects.pop(_auto_complete_key(trans_id), None)
+    sql_grid_data[str(trans_id)] = entry
 
     # Store the grid dictionary into the session variable
     session['gridData'] = sql_grid_data
@@ -619,8 +627,8 @@ def _has_custom_credentials(manager, **kwargs):
 
 def _release_old_connections(manager, entry, new_conn_ids):
     """
-    Release the connections a Query Tool tab had before it was initialised
-    again, with the results they hold.
+    Release the connections a Query Tool or View/Edit Data tab had before it
+    was initialised again, with the results they hold.
 
     :param manager: Server manager of the tab's new connections
     :param entry: What the session stored for the tab until now
@@ -1254,6 +1262,26 @@ def extract_sql_from_network_parameters(request_data, request_arguments,
         return request_arguments or request_form_data
 
 
+# Seconds a poll request waits for a running query before answering 'Busy'.
+POLL_WAIT = 0.1
+
+
+def _get_query_thread(trans_obj):
+    """
+    Return the thread still running the query of the given transaction object,
+    or None if there is none.
+    """
+    native_id = trans_obj.get_thread_native_id()
+    if native_id:
+        for thread in threading.enumerate():
+            # The system may give the id of a finished thread to another one,
+            # so look at query threads only.
+            if isinstance(thread, QueryThread) and thread.is_alive() and \
+                    native_id == getattr(thread, 'native_id', thread.ident):
+                return thread
+    return None
+
+
 @blueprint.route('/poll/<int:trans_id>', methods=["GET"], endpoint='poll')
 @permissions_required(AllPermissionTypes.tools_query_tool)
 @pga_login_required
@@ -1281,27 +1309,30 @@ def poll(trans_id):
     data_obj = {}
     data_result_rows_per_page = Preferences.module(MODULE_NAME).\
         preference('data_result_rows_per_page').get()
-    # Check the transaction and connection status
-    status, error_msg, conn, trans_obj, session_obj = \
-        check_transaction_status(trans_id)
 
-    if type(error_msg) is Response:
-        return error_msg
+    # For the first 10 seconds of a query the browser polls again as soon as
+    # it gets an answer, so give a running query a moment to finish rather
+    # than answer 'Busy' many times a second. Everything is read again after
+    # the wait, as other requests may have changed it.
+    for wait in (POLL_WAIT, None):
+        # Check the transaction and connection status
+        status, error_msg, conn, trans_obj, session_obj = \
+            check_transaction_status(trans_id)
 
-    if error_msg == ERROR_MSG_TRANS_ID_NOT_FOUND:
-        return make_json_response(success=0, errormsg=error_msg,
-                                  info='DATAGRID_TRANSACTION_REQUIRED',
-                                  status=404)
+        if type(error_msg) is Response:
+            return error_msg
 
-    is_thread_alive = False
-    if trans_obj.get_thread_native_id():
-        for thread in threading.enumerate():
-            _native_id = thread.native_id if hasattr(thread, 'native_id'
-                                                     ) else thread.ident
-            if _native_id == trans_obj.get_thread_native_id() and\
-                    thread.is_alive():
-                is_thread_alive = True
-                break
+        if error_msg == ERROR_MSG_TRANS_ID_NOT_FOUND:
+            return make_json_response(success=0, errormsg=error_msg,
+                                      info='DATAGRID_TRANSACTION_REQUIRED',
+                                      status=404)
+
+        thread = _get_query_thread(trans_obj)
+        if thread is None or wait is None:
+            break
+        thread.join(wait)
+
+    is_thread_alive = thread is not None
 
     # if transaction object is instance of QueryToolCommand
     # and transaction aborted for some reason then issue a
@@ -2628,6 +2659,79 @@ def download_binary_data(trans_id):
         download_name='binary_data',
         mimetype='application/octet-stream'
     )
+
+
+@blueprint.route(
+    '/column_comments/<int:trans_id>',
+    methods=["POST"], endpoint='column_comments'
+)
+@permissions_required(AllPermissionTypes.tools_query_tool)
+@pga_login_required
+def column_comments(trans_id):
+    """
+    This method returns the comments of the table columns of the result set.
+    The client sends the table OIDs of the result set columns and gets the
+    comments along with the table OID and column number, so that it can map
+    them back to the result set columns.
+    """
+    (status, error_msg, conn, trans_obj,
+     session_obj) = check_transaction_status(trans_id)
+
+    if isinstance(error_msg, Response):
+        return error_msg
+    if error_msg == ERROR_MSG_TRANS_ID_NOT_FOUND:
+        return make_json_response(
+            success=0,
+            errormsg=error_msg,
+            info='DATAGRID_TRANSACTION_REQUIRED',
+            status=404
+        )
+
+    if not status or conn is None or trans_obj is None:
+        return internal_server_error(
+            errormsg=TRANSACTION_STATUS_CHECK_FAILED
+        )
+
+    data = request.get_json(silent=True)
+    table_oids = data.get('table_oids') if isinstance(data, dict) else None
+    if not isinstance(table_oids, list) or \
+            not all(type(oid) is int and 0 < oid < 2 ** 32
+                    for oid in table_oids):
+        return bad_request(errormsg=gettext('Invalid table OIDs.'))
+
+    if not table_oids:
+        return make_json_response(data=[])
+
+    # Don't use the connection of the user's queries, as a failure here would
+    # abort a transaction they have open on it.
+    if getattr(trans_obj, 'conn_id_ac', None):
+        _, error_msg, conn, _, _ = \
+            check_transaction_status(trans_id, auto_comp=True)
+        if isinstance(error_msg, Response):
+            return error_msg
+    else:
+        # View/Edit Data has no second connection of its own.
+        conn = get_driver(PG_DEFAULT_DRIVER).connection_manager(
+            trans_obj.sid).connection(
+                did=trans_obj.did,
+                **({"database": trans_obj.dbname} if hasattr(
+                    trans_obj, 'dbname') else {}))
+    if not conn.connected():
+        status, msg = connect_as_transaction_user(conn, trans_obj)
+        if not status:
+            return internal_server_error(errormsg=msg)
+
+    status, res = conn.execute_dict(
+        "SELECT objoid AS table_oid, objsubid AS table_column, description "
+        "FROM pg_catalog.pg_description "
+        "WHERE classoid = 'pg_catalog.pg_class'::pg_catalog.regclass "
+        "AND objsubid > 0 AND objoid = ANY(%s::pg_catalog.oid[]);",
+        [table_oids]
+    )
+    if not status:
+        return internal_server_error(errormsg=res)
+
+    return make_json_response(data=res['rows'])
 
 
 @blueprint.route(

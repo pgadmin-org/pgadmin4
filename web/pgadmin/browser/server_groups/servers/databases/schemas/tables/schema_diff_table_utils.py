@@ -19,10 +19,11 @@ from pgadmin.tools.schema_diff.node_registry import SchemaDiffRegistry
 
 
 class SchemaDiffTableCompare(SchemaDiffObjectCompare):
+    # Tablespace OIDs are local to a cluster. Compare their names instead.
     table_keys_to_ignore = ['oid', 'schema', 'edit_types', 'attnum',
                             'col_type', 'references', 'reltuples', 'oid-2',
                             'rows_cnt', 'hastoasttable', 'relhassubclass',
-                            'relacl_str', 'setting']
+                            'relacl_str', 'setting', 'spcoid']
 
     # 'seqrelid' (the sequence a column owns) and 'defseqrelid' (the
     # sequence referenced by the column's nextval() DEFAULT) are compared
@@ -113,6 +114,7 @@ class SchemaDiffTableCompare(SchemaDiffObjectCompare):
 
         self._add_fk_referenced_schema(source_tables, target_schema)
         self._add_fk_referenced_schema(target_tables)
+        self._clear_trigger_target_schema(source_tables, target_schema)
 
         # If both the dict have no items then return None.
         if not (source_tables or target_tables) or (

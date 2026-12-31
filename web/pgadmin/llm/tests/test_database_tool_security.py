@@ -539,6 +539,79 @@ class ExecuteReadonlyQueryProtocolTestCase(BaseTestGenerator):
         )
 
 
+class ExecuteReadonlyQueryLimitWrapperTestCase(BaseTestGenerator):
+    """Checks the SQL sent when a SELECT is wrapped to limit its rows.
+
+    A trailing semicolon must not end up inside the subquery, and a
+    trailing "--" comment must not hide the closing parenthesis.
+    """
+
+    scenarios = [
+        ('No terminator', dict(
+            query='SELECT 1',
+            inner='SELECT 1',
+        )),
+        ('Trailing semicolon', dict(
+            query='SELECT 1;',
+            inner='SELECT 1',
+        )),
+        ('Trailing line comment', dict(
+            query='SELECT 1 -- one',
+            inner='SELECT 1 -- one',
+        )),
+        ('Semicolon before a line comment', dict(
+            query='SELECT 1; -- one',
+            inner='SELECT 1',
+        )),
+        ('LIMIT in a column name', dict(
+            query='SELECT rate_limit FROM plans',
+            inner='SELECT rate_limit FROM plans',
+        )),
+        ('Own LIMIT', dict(
+            query='SELECT id FROM plans LIMIT 100;',
+            inner='SELECT id FROM plans LIMIT 100',
+        )),
+        ('Leading line comment', dict(
+            query='-- all plans\nSELECT id FROM plans;',
+            inner='-- all plans\nSELECT id FROM plans',
+        )),
+        ('Leading block comment', dict(
+            query='/* all plans */ SELECT id FROM plans',
+            inner='/* all plans */ SELECT id FROM plans',
+        )),
+        ('Leading parenthesis', dict(
+            query='(SELECT 1) UNION (SELECT 2);',
+            inner='(SELECT 1) UNION (SELECT 2)',
+        )),
+    ]
+
+    def setUp(self):
+        pass
+
+    def runTest(self):
+        mock_conn = MagicMock()
+        mock_conn.execute_void.return_value = (True, None)
+        mock_conn.execute_2darray.return_value = (
+            True, {'columns': [], 'rows': []}
+        )
+
+        with patch(
+            'pgadmin.llm.tools.database._get_connection',
+            return_value=(MagicMock(), mock_conn)
+        ), patch(
+            'pgadmin.llm.tools.database._connect_readonly',
+            return_value=(True, None)
+        ):
+            execute_readonly_query(
+                sid=1, did=1, query=self.query, max_rows=10
+            )
+
+        self.assertEqual(
+            mock_conn.execute_2darray.call_args.args[0],
+            f'SELECT * FROM ({self.inner}\n) AS llm_subquery LIMIT 11'
+        )
+
+
 class ConnectReadonlyForcesPrepareThresholdTestCase(BaseTestGenerator):
     """Pins that _connect_readonly forces conn.conn.prepare_threshold = 0.
 

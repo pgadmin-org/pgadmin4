@@ -33,6 +33,19 @@ Click the *Login* button to securely log into pgAdmin.
 Please note that if the pgAdmin server is restarted, then you will be logged
 out. You need to re-login to continue.
 
+Choosing the Language
+*********************
+
+Until the browser is closed, the *Login* page opens in the language pgAdmin
+was last shown in there. Otherwise it uses the language the administrator set
+with ``DEFAULT_LANGUAGE`` in ``config_local.py``, for example
+``DEFAULT_LANGUAGE = 'fr'`` (in the container, set
+``PGADMIN_CONFIG_DEFAULT_LANGUAGE`` to ``'fr'``, quotes included), then your
+browser's preferred language if pgAdmin has a translation for it, and English
+if neither applies. Where the page shows a *Language* box, use it to choose
+another; it is saved as your preference when you log in. If you leave the box
+alone, your saved preference is kept and used once you are logged in.
+
 Recovering a Lost Password
 **************************
 

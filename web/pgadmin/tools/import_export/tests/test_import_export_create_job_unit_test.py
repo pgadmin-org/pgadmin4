@@ -1244,7 +1244,7 @@ class IECreateJobTest(BaseTestGenerator):
              ),
              url=import_export_url,
              expected_cmd_opts=['--command', 'COPY', 'TO', 'WITH',
-                                '(select * from export_test_table)'],
+                                '(select * from export_test_table\\n)'],
              not_expected_cmd_opts=['FORMAT binary', 'FORMAT text', 'DEFAULT',
                                     'FORCE_NOT_NULL', 'FORCE_NULL'],
              expected_exit_code=[0, None]
@@ -1279,7 +1279,7 @@ class IECreateJobTest(BaseTestGenerator):
                                 'FORMAT csv', 'HEADER',
                                 'ENCODING \\\'LATIN1\\\'',
                                 'DELIMITER E\\\'\\\\t\\\'',
-                                '(select * from export_test_table)'],
+                                '(select * from export_test_table\\n)'],
              not_expected_cmd_opts=['FORMAT binary', 'FORMAT text', 'DEFAULT',
                                     'FORCE_NOT_NULL', 'FORCE_NULL'],
              expected_exit_code=[0, None]
@@ -1314,7 +1314,7 @@ class IECreateJobTest(BaseTestGenerator):
              url=import_export_url,
              expected_cmd_opts=['--command', 'COPY', 'TO', 'WITH',
                                 'FORMAT csv', 'FORCE_QUOTE (test_col_010)',
-                                '(select * from export_test_table)'],
+                                '(select * from export_test_table\\n)'],
              not_expected_cmd_opts=['FORMAT binary', 'FORMAT text', 'DEFAULT',
                                     'FORCE_NOT_NULL', 'FORCE_NULL'],
              expected_exit_code=[0, None]
@@ -1348,7 +1348,7 @@ class IECreateJobTest(BaseTestGenerator):
              url=import_export_url,
              expected_cmd_opts=['--command', 'COPY', 'TO', 'WITH',
                                 'FORMAT csv', 'FORCE_QUOTE *',
-                                '(select * from export_test_table)'],
+                                '(select * from export_test_table\\n)'],
              not_expected_cmd_opts=['FORMAT binary', 'FORMAT text', 'DEFAULT',
                                     'FORCE_NOT_NULL', 'FORCE_NULL'],
              expected_exit_code=[0, None]
@@ -1379,7 +1379,7 @@ class IECreateJobTest(BaseTestGenerator):
              ),
              url=import_export_url,
              expected_cmd_opts=['--command', 'COPY', 'TO', 'WITH',
-                                '(select * from export_test_table)'],
+                                '(select * from export_test_table\\n)'],
              not_expected_cmd_opts=['FORMAT binary', 'FORMAT text', 'DEFAULT',
                                     'FORCE_NOT_NULL', 'FORCE_NULL'],
              expected_exit_code=[0, None]
@@ -1411,7 +1411,7 @@ class IECreateJobTest(BaseTestGenerator):
              url=import_export_url,
              expected_cmd_opts=['--command', 'COPY', 'TO', 'WITH',
                                 'FORMAT binary', 'ENCODING \'UTF8\'',
-                                '(select * from export_test_table_02)'],
+                                '(select * from export_test_table_02\\n)'],
              not_expected_cmd_opts=['FORMAT csv', 'FORMAT text', 'HEADER',
                                     'DELIMITER', 'QUOTE', 'ESCAPE',
                                     'FORCE_QUOTE_COLUMNS', 'NULL',
@@ -1537,7 +1537,8 @@ class IECreateJobTest(BaseTestGenerator):
              url=import_export_url,
              expected_cmd_opts=[
                  '--command', 'COPY', 'TO', 'WITH',
-                 '(SELECT player, points FROM results WHERE points > 20)'],
+                 '(SELECT player, points FROM results WHERE points > 20'
+                 '\\n)'],
              not_expected_cmd_opts=[';)'],
              expected_exit_code=[0, None]
          )),
@@ -1567,7 +1568,7 @@ class IECreateJobTest(BaseTestGenerator):
              ),
              url=import_export_url,
              expected_cmd_opts=['--command', 'COPY', 'TO', 'WITH',
-                                '(SELECT 1)'],
+                                '(SELECT 1\\n)'],
              not_expected_cmd_opts=[';)'],
              expected_exit_code=[0, None]
          )),
@@ -1597,7 +1598,37 @@ class IECreateJobTest(BaseTestGenerator):
              ),
              url=import_export_url,
              expected_cmd_opts=['--command', 'COPY', 'TO', 'WITH',
-                                '(SELECT 1 -- comment;\\n)'],
+                                '(SELECT 1 -- comment;\\n\\n)'],
+             not_expected_cmd_opts=['-- comment)'],
+             expected_exit_code=[0, None]
+         )),
+        ('When exporting using a query that ends in a line comment',
+         dict(
+             class_params=dict(
+                 sid=1,
+                 name='test_export_server',
+                 port=5444,
+                 host='localhost',
+                 database='postgres',
+                 bfile='test_export',
+                 username='postgres'
+             ),
+             params=dict(
+                 filename='test_export_file_query_comment',
+                 format='csv',
+                 encoding='',
+                 header=False,
+                 delimiter=',',
+                 quote='"',
+                 escape='"',
+                 is_import=False,
+                 is_query_export=True,
+                 database='postgres',
+                 query='SELECT 1 -- comment',
+             ),
+             url=import_export_url,
+             expected_cmd_opts=['--command', 'COPY', 'TO', 'WITH',
+                                '(SELECT 1 -- comment\\n)'],
              not_expected_cmd_opts=['-- comment)'],
              expected_exit_code=[0, None]
          )),
@@ -1820,7 +1851,7 @@ class IEUnsafeNonAsciiFilenameTestCase(unittest.TestCase):
 
 
 class IEStripTrailingSemicolonsTest(BaseTestGenerator):
-    """Test the _strip_trailing_semicolons function"""
+    """Test the strip_trailing_semicolons function"""
 
     scenarios = [
         ('No semicolon',
@@ -1849,11 +1880,25 @@ class IEStripTrailingSemicolonsTest(BaseTestGenerator):
          dict(query='SELECT $q$;$q$', expected='SELECT $q$;$q$')),
         ('Only semicolons and trailing whitespace',
          dict(query=';\n ; ', expected='')),
+        ('Line comment after a trailing semicolon is removed',
+         dict(query='SELECT 1; -- c;\n', expected='SELECT 1')),
+        ('Block comment after a trailing semicolon is removed',
+         dict(query='SELECT 1;\n/* c; */', expected='SELECT 1')),
+        ('Comment between statements is preserved',
+         dict(query='SELECT 1; -- c\nSELECT 2;',
+              expected='SELECT 1; -- c\nSELECT 2')),
+        ('Backslash in a standard string is an ordinary character',
+         dict(query="SELECT '\\', '; --';", expected="SELECT '\\', '; --'")),
+        ('Dollar signs in an identifier do not start a dollar quote',
+         dict(query="SELECT 1 AS a$b$, '$b$; --'",
+              expected="SELECT 1 AS a$b$, '$b$; --'")),
+        ('Backslash in an escape string escapes the quote',
+         dict(query="SELECT E'\\'; --';", expected="SELECT E'\\'; --'")),
         ('Leading whitespace before semicolons is preserved',
          dict(query=' ; \n ; ', expected=' ')),
     ]
 
     def runTest(self):
-        from pgadmin.tools.import_export import _strip_trailing_semicolons
+        from pgadmin.utils.sql_text import strip_trailing_semicolons
         self.assertEqual(
-            _strip_trailing_semicolons(self.query), self.expected)
+            strip_trailing_semicolons(self.query), self.expected)

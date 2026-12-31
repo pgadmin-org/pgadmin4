@@ -54,7 +54,7 @@ Flask-WTF==1.3.*; python_version > '3.9'
 Flask==3.1.*
 google-api-python-client==2.*
 google-auth-oauthlib==1.3.1; python_version <= '3.9'
-google-auth-oauthlib==1.5.0; python_version > '3.9'
+google-auth-oauthlib==1.6.0; python_version > '3.9'
 gssapi==1.12.*
 jsonformatter~=0.3.4
 keyring==25.*
@@ -81,6 +81,10 @@ qrcode[pil]==8.*
 requests>=2.32.3
 setuptools<82; python_version <= '3.9'
 setuptools==84.*; python_version > '3.9'
+# Installed by Flask-SocketIO. 1.3.0 and 1.3.1 need Python 3.10 but declare
+# support for 3.6, so pip would install them on 3.9, where pgAdmin then fails
+# to start.
+simple-websocket<1.3; python_version <= '3.9'
 SQLAlchemy==2.*
 sqlparse==0.*; python_version <= '3.9'
 sqlparse>=0.6.1,<0.7; python_version > '3.9'

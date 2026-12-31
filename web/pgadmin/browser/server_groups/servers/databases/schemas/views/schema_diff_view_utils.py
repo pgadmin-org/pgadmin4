@@ -61,6 +61,8 @@ class SchemaDiffViewCompare(SchemaDiffObjectCompare):
         if 'scid' in target_params and target_params['scid'] is not None:
             target_views = self.fetch_objects_to_compare(**target_params)
 
+        self._clear_trigger_target_schema(source_views, target_schema)
+
         # If both the dict have no items then return None.
         if not (source_views or target_views) or (
                 len(source_views) <= 0 and len(target_views) <= 0):

@@ -254,14 +254,31 @@ function asRenderer(Component) {
   return render;
 }
 
+/* An editor that renders into the document body stays on screen when the grid
+ * is hidden, so cancel it then.
+ */
+function asPopupEditor(Editor) {
+  const PopupEditor = (props)=>{
+    const {hidden} = useContext(DataGridExtrasContext);
+    useEffect(()=>{
+      hidden && props.onClose(false, false);
+    }, [hidden]);
+    return hidden ? null : <Editor {...props} />;
+  };
+  PopupEditor.propTypes = {
+    onClose: PropTypes.func,
+  };
+  return asRenderer(PopupEditor);
+}
+
 const renderers = {
   TextFormatter: asRenderer(Formatters.TextFormatter),
   NumberFormatter: asRenderer(Formatters.NumberFormatter),
   BinaryFormatter: asRenderer(Formatters.BinaryFormatter),
-  TextEditor: asRenderer(Editors.TextEditor),
+  TextEditor: asPopupEditor(Editors.TextEditor),
   NumberEditor: asRenderer(Editors.NumberEditor),
   CheckboxEditor: asRenderer(Editors.CheckboxEditor),
-  JsonTextEditor: asRenderer(Editors.JsonTextEditor),
+  JsonTextEditor: asPopupEditor(Editors.JsonTextEditor),
   SelectAllHeaderRenderer: asRenderer(SelectAllHeaderRenderer),
 };
 
@@ -457,7 +474,7 @@ export function getColumnWidth(column, rows, measureText, columnWidthBy, maxColu
 
 export default function QueryToolDataGrid({columns, rows, totalRowCount, dataChangeStore,
   onSelectedCellChange, selectedColumns, onSelectedColumnsChange, columnWidthBy, startRowNum, maxColumnDataDisplayLength,
-  fontScale, rowKeyGetter, ...props}) {
+  fontScale, rowKeyGetter, hidden=false, ...props}) {
   const [readyColumns, setReadyColumns] = useState([]);
   const gridSizes = useMemo(()=>getGridSizes(fontScale), [fontScale]);
   const [lastSelectedColumn, setLastSelectedColumn] = useState(null);
@@ -512,8 +529,8 @@ export default function QueryToolDataGrid({columns, rows, totalRowCount, dataCha
   }, []);
 
   const dataGridExtras = useMemo(()=>({
-    onSelectedCellChange, handleShortcuts, startRowNum
-  }), [onSelectedCellChange]);
+    onSelectedCellChange, handleShortcuts, startRowNum, hidden
+  }), [onSelectedCellChange, hidden]);
 
   // Save column width to window object on resize
   const handleColumnResize = (column, width) => {
@@ -588,6 +605,7 @@ QueryToolDataGrid.propTypes = {
   selectedColumns: PropTypes.objectOf(Set),
   onSelectedColumnsChange: PropTypes.func,
   rowKeyGetter: PropTypes.func,
+  hidden: PropTypes.bool,
   columnWidthBy: PropTypes.oneOfType([PropTypes.string, PropTypes.number]),
   startRowNum: PropTypes.number,
   maxColumnDataDisplayLength: PropTypes.number,

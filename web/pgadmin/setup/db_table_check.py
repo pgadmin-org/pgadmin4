@@ -19,14 +19,16 @@ def check_db_tables():
     is_error = False
     invalid_tb_names = list()
     db_table_names = get_db_table_names()
+    # The caller's session may hold the only connection that the pool allows.
+    connection = db.session.connection()
     # check table is actually present in the db.
     for table_name in db_table_names:
         try:
-            if not db.inspect(db.engine).has_table(table_name=table_name):
+            if not db.inspect(connection).has_table(table_name=table_name):
                 invalid_tb_names.append(table_name)
                 is_error = True
         except AttributeError:
-            if not db.engine.dialect.has_table(db.engine, table_name):
+            if not connection.dialect.has_table(connection, table_name):
                 invalid_tb_names.append(table_name)
                 is_error = True
 
