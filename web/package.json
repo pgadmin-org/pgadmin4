@@ -53,7 +53,7 @@
     "webfonts-loader": "^8.1.1",
     "webpack": "^5.114.2",
     "webpack-bundle-analyzer": "^5.4.3",
-    "webpack-cli": "^7.3.3",
+    "webpack-cli": "^8.0.0",
     "yarn-audit-html": "7.3.2"
   },
   "optionalDependencies": {
