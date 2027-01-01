@@ -282,6 +282,26 @@
       },
       "is_list": false
     },
+    {
+      "name": "Get exclusion constraint details: For a constraint of a partitioned table.",
+      "is_positive_test": true,
+      "inventory_data": {
+        "server_min_version": 170000,
+        "skip_msg": "Exclusion constraints on partitioned tables are not supported by PPAS/PG 16 and below.",
+        "query": "\"CREATE TABLE %s.%s(id int NOT NULL, name text) PARTITION BY RANGE (id)\" % (schema_name, table_name)"
+      },
+      "test_data": {},
+      "mocking_required": false,
+      "mock_data": {},
+      "expected_data": {
+        "status_code": 200,
+        "error_msg": null,
+        "test_result_data": {
+          "spcname": null
+        }
+      },
+      "is_list": false
+    },
     {"name": "Get exclusion constraint details: For existing multiple constraint ids.",
       "is_positive_test": true,
       "inventory_data": {

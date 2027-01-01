@@ -59,10 +59,9 @@ class IndexConstraintGetTestCase(BaseTestGenerator):
         # Create table
         self.table_name = "table_indexconstraint_%s" % \
                           (str(uuid.uuid4())[1:8])
-        self.table_id = tables_utils.create_table(self.server,
-                                                  self.db_name,
-                                                  self.schema_name,
-                                                  self.table_name)
+        self.table_id = tables_utils.create_table(
+            self.server, self.db_name, self.schema_name, self.table_name,
+            self.inventory_data.get("query"))
 
         # Create constraint
         self.constraint_name = self.data["constraint_name"] + \
@@ -85,6 +84,10 @@ class IndexConstraintGetTestCase(BaseTestGenerator):
 
             # Assert response
             utils.assert_status_code(self, response)
+            expected = self.expected_data["test_result_data"]
+            if "spcname" in expected:
+                self.assertEqual(response.json["spcname"],
+                                 expected["spcname"])
         else:
             if self.mocking_required:
                 with patch(self.mock_data["function_name"],

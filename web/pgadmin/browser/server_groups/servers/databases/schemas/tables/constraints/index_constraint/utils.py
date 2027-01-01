@@ -256,6 +256,32 @@ def _check_required_args(data, name):
     return False, '', name
 
 
+def _set_default_tablespace(conn, data, old_data, did, template_path):
+    """
+    When the tablespace is cleared, move the index to the database's
+    default tablespace. A constraint of a partitioned table has no
+    tablespace when it uses the default one, so this is also how Schema
+    Diff moves it back there.
+    :param conn: Connection Object
+    :param data: data
+    :param old_data: properties of the existing constraint
+    :param did: Database ID
+    :param template_path: Template Path
+    :return:
+    """
+    if 'spcname' not in data or data['spcname'] or \
+            not old_data['spcname']:
+        return
+
+    sql = render_template("/".join([template_path,
+                                    'get_default_tablespace.sql']),
+                          did=did)
+    status, res = conn.execute_scalar(sql)
+    if not status:
+        raise ExecuteError(res)
+    data['spcname'] = res
+
+
 @get_template_path
 def get_sql(conn, data, did, tid, ctype, cid=None, template_path=None):
     """
@@ -286,6 +312,8 @@ def get_sql(conn, data, did, tid, ctype, cid=None, template_path=None):
         old_data = res['rows'][0]
         if 'name' not in data:
             name = data['name'] = old_data['name']
+
+        _set_default_tablespace(conn, data, old_data, did, template_path)
 
         sql = render_template("/".join([template_path, 'update.sql']),
                               data=data,
