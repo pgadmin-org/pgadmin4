@@ -352,7 +352,7 @@ function parsePlan(data, ctx) {
       data['rowsx_flag'] = '4';
     }
     if('loops' in data) {
-      data['rowsx'] = Math.ceil10(data['rowsx'] / data['loops'] || 1, -2);
+      data['rowsx'] = Math.ceil10(data['rowsx'] / (data['loops'] || 1), -2);
     } else {
       data['rowsx'] = Math.ceil10(data['rowsx'], -2);
     }
@@ -439,7 +439,7 @@ function parsePlan(data, ctx) {
       idx++;
     });
   } else if('loops' in data && 'exclusive' in data) {
-    data['inclusive'] = Math.ceil10(data['Actual Total Time'] / data['loops'] || 1, -3);
+    data['inclusive'] = Math.ceil10(data['Actual Total Time'] / (data['loops'] || 1), -3);
     data['exclusive'] = data['inclusive'];
   }
 
