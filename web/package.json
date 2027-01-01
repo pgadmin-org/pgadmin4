@@ -94,7 +94,7 @@
     "dompurify": "^3.5.2",
     "hotkeys-js": "^4.1.4",
     "html-react-parser": "^6.1.13",
-    "html-to-image": "1.11.13",
+    "html-to-image": "2.3.75",
     "json-bignumber": "^1.1.1",
     "leaflet": "^1.9.4",
     "lodash": "4.*",
