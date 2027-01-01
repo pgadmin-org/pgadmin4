@@ -907,7 +907,7 @@ class ViewNode(PGChildNodeView, VacuumSettings, SchemaDiffViewCompare):
     # schema.view, with the names quoted where needed.
     _RULE_IDENT = r'(?:"(?:[^"]|"")*"|[^\s".]+)'
     _RULE_TARGET = re.compile(
-        r'CREATE RULE ' + _RULE_IDENT + r' AS\s+ON \w+ TO ' +
+        r'(CREATE RULE ' + _RULE_IDENT + r' AS\s+ON \w+ TO )' +
         _RULE_IDENT + r'\.' + _RULE_IDENT)
 
     def _get_recreate_rules_sql(self, vid, schema, name):
@@ -935,10 +935,8 @@ class ViewNode(PGChildNodeView, VacuumSettings, SchemaDiffViewCompare):
                 raise ExecuteError(gettext(
                     'Could not get the definition of the rule {0}.').format(
                     rule['name']))
-            start = match.group(0)
             sql += '\n{0}{1}{2}\n'.format(
-                start[:start.rindex(' TO ') + 4], view,
-                rule['definition'][match.end():])
+                match.group(1), view, rule['definition'][match.end():])
             if rule['comment']:
                 sql += '\nCOMMENT ON RULE {0} ON {1}\n    IS {2};\n'.format(
                     self.qtIdent(self.conn, rule['name']), view,

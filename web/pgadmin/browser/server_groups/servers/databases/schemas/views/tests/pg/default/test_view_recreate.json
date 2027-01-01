@@ -86,6 +86,36 @@
       "post_scenario_sql": "DROP FUNCTION public.testview_recreate_ins();"
     },
     {
+      "type": "create",
+      "name": "Create View to recreate whose name has TO in it",
+      "endpoint": "NODE-view.obj",
+      "sql_endpoint": "NODE-view.sql_id",
+      "data": {
+        "definition": "SELECT col1, col2 FROM test_view_recreate_table;",
+        "name": "testview TO recreate",
+        "owner": "<OWNER>",
+        "schema": "public"
+      }
+    },
+    {
+      "type": "alter",
+      "name": "Alter View whose name has TO in it (removing a column, keeping its rule)",
+      "endpoint": "NODE-view.obj_id",
+      "sql_endpoint": "NODE-view.sql_id",
+      "msql_endpoint": "NODE-view.msql_id",
+      "pre_scenario_sql": "CREATE RULE testview_to_del AS ON DELETE TO public.\"testview TO recreate\" DO INSTEAD NOTHING;",
+      "data": {
+        "definition": "SELECT col1 FROM test_view_recreate_table;"
+      },
+      "expected_msql_file": "alter_view_recreate_to_in_name_msql.sql"
+    },
+    {
+      "type": "delete",
+      "name": "Drop View to recreate whose name has TO in it",
+      "endpoint": "NODE-view.delete_id",
+      "data": {}
+    },
+    {
       "type": "delete",
       "name": "Drop Table for View to recreate",
       "endpoint": "NODE-table.delete_id",
