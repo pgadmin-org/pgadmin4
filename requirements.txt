@@ -28,7 +28,7 @@ boto3==1.45.*; python_version > '3.9'
 certifi==2026.11.20
 cryptography==50.0.*; python_version <= '3.9'
 cryptography==51.0.*; python_version > '3.9'
-Flask-Babel==4.0.*
+Flask-Babel==5.1.*
 Flask-Compress==1.*
 Flask-Login==0.*
 Flask-Mail==0.*
