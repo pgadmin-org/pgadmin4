@@ -12,7 +12,8 @@
 When a constraint differs in something else as well, it is compared and
 updated by table_constraint_comp(). With the "ignore tablespace" option the
 tablespace must not count as a difference, and must not be passed on to the
-update, or the script would move the index anyway.
+update, or the script would move the index anyway. A constraint that has to
+be dropped and added again must be added in the target's tablespace.
 """
 
 import copy
@@ -69,6 +70,32 @@ class TestSchemaDiffConstraintTablespaceUnit(BaseTestGenerator):
               source=dict(spcname='pga_ts', comment='new'),
               target=dict(spcname='pga_ts2'),
               changed=True)),
+        ('A recreated primary key keeps the target tablespace when '
+         'tablespaces are ignored',
+         dict(constraint_type='primary_key', ignore_tablespace=True,
+              source=dict(spcname='pga_ts', condeferrable=True),
+              target=dict(spcname='pga_ts2'),
+              recreated='pga_ts2')),
+        ('A recreated unique constraint of a partitioned table in the '
+         'default tablespace stays there when tablespaces are ignored',
+         dict(constraint_type='unique_constraint', ignore_tablespace=True,
+              source=dict(spcname='pga_ts2', col_count=2,
+                          columns=[{'column': 'id'}, {'column': 'b'}]),
+              target=dict(spcname=None),
+              recreated=None)),
+        ('A recreated exclusion constraint keeps the target tablespace '
+         'when tablespaces are ignored',
+         dict(constraint_type='exclude_constraint', ignore_tablespace=True,
+              source=dict(spcname='pga_ts',
+                          columns=[{'column': 'id'}, {'column': 'b'}]),
+              target=dict(spcname='pga_ts2'),
+              recreated='pga_ts2')),
+        ('A recreated primary key moves to the source tablespace when '
+         'tablespaces are compared',
+         dict(constraint_type='primary_key', ignore_tablespace=False,
+              source=dict(spcname='pga_ts', condeferrable=True),
+              target=dict(spcname='pga_ts2'),
+              recreated='pga_ts')),
     ]
 
     def runTest(self):
@@ -80,6 +107,15 @@ class TestSchemaDiffConstraintTablespaceUnit(BaseTestGenerator):
         diff = SchemaDiffTableCompare.table_constraint_comp(
             copy.deepcopy(source), copy.deepcopy(target),
             ignore_tablespace=self.ignore_tablespace)[self.constraint_type]
+
+        if hasattr(self, 'recreated'):
+            self.assertEqual(diff['changed'], [])
+            self.assertEqual([c['name'] for c in diff['deleted']],
+                             ['orders_key'])
+            self.assertEqual([c['name'] for c in diff['added']],
+                             ['orders_key'])
+            self.assertEqual(diff['added'][0]['spcname'], self.recreated)
+            return
 
         self.assertEqual(diff['added'], [])
         self.assertEqual(diff['deleted'], [])

@@ -347,6 +347,23 @@ class SchemaDiffTableCompare(SchemaDiffObjectCompare):
         return foreign_key
 
     @staticmethod
+    def _recreated_constraint(source, target, ignore_tablespace):
+        """
+        The constraint to add again when it has to be dropped and created
+        to apply the changes. With the tablespaces ignored, its index stays
+        in the tablespace it has in the target.
+        :param source: Source constraint
+        :param target: Target constraint
+        :param ignore_tablespace: Whether tablespaces are ignored
+        :return: Constraint to add
+        """
+        if not ignore_tablespace or 'spcname' not in source:
+            return source
+        recreated = copy.deepcopy(source)
+        recreated['spcname'] = target.get('spcname')
+        return recreated
+
+    @staticmethod
     def table_constraint_comp(source_table, target_table,
                               ignore_tablespace=False):
         """
@@ -430,7 +447,10 @@ class SchemaDiffTableCompare(SchemaDiffObjectCompare):
                                         target_table.get('schema'))
                                     tar_val = ref_schema(tmp_tar)
                                 if src_val != tar_val:
-                                    added.append(source)
+                                    added.append(SchemaDiffTableCompare.
+                                                 _recreated_constraint(
+                                                     source, tmp,
+                                                     ignore_tablespace))
                                     deleted.append(tmp_updated)
                                     tmp_updated = None
                                     break
