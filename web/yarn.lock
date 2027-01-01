@@ -9323,10 +9323,10 @@ __metadata:
   languageName: node
   linkType: hard
 
-"html-to-image@npm:1.11.13":
-  version: 1.11.13
-  resolution: "html-to-image@npm:1.11.13"
-  checksum: 10c0/03bd7192d87b99499e37ff12a8e2b41ddce4cf8e33a93dfadff18df0f213434c7f1ba8328db2158f4805da07b7aec3c90aec3152908281153217e86784218b10
+"html-to-image@npm:2.3.75":
+  version: 2.3.75
+  resolution: "html-to-image@npm:2.3.75"
+  checksum: 10c0/43473aafc32a2a79e7217f1580657dac03cb64dad4a14f9b8226c138dc9f69ddc42a07427fb6cacc83acc778ae12ef4d51811983c7f37a857bcf488eed751b3e
   languageName: node
   linkType: hard
 
@@ -13253,7 +13253,7 @@ __metadata:
     globals: "npm:^17.15.1"
     hotkeys-js: "npm:^4.1.4"
     html-react-parser: "npm:^6.1.13"
-    html-to-image: "npm:1.11.13"
+    html-to-image: "npm:2.3.75"
     image-minimizer-webpack-plugin: "npm:^5.0.0"
     imports-loader: "npm:^5.0.0"
     jest: "npm:^30.5.2"
