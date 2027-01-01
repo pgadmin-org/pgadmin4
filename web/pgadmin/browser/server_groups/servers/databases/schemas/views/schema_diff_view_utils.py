@@ -131,6 +131,9 @@ class SchemaDiffViewCompare(SchemaDiffObjectCompare):
 
         # Get the difference DDL/DML statements for table
         if isinstance(diff_dict, dict) and len(diff_dict) > 0:
+            # The rules and triggers of the view are compared below, so the
+            # target's ones must not be restored if the view is recreated.
+            diff_dict['recreate_children'] = False
             target_params['diff_data'] = diff_dict
             diff = self.get_sql_from_view_diff(**target_params)
 

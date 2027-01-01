@@ -879,6 +879,69 @@ class ViewNode(PGChildNodeView, VacuumSettings, SchemaDiffViewCompare):
 
         if 'definition' in data and data['definition']:
             sql += self.get_columns_sql(did, vid)
+        if data.get('del_sql') and data.get('recreate_children', True):
+            sql += self._get_recreate_rules_and_triggers_sql(
+                vid, data, old_data)
+        return sql
+
+    def _get_recreate_rules_and_triggers_sql(self, vid, data, old_data):
+        """
+        Dropping the view to change its definition also drops its rules and
+        triggers, so get the SQL to create them again on the new view.
+        :param vid: View Id.
+        :param data: data for get sql.
+        :param old_data: old view data for get sql.
+        :return: sql for the rules and triggers of the view.
+        """
+        schema = data.get('schema') or old_data['schema']
+        name = data.get('name') or old_data['name']
+        sql = self._get_recreate_rules_sql(vid, schema, name)
+        for get_sql in (self.get_trigger_sql, self.get_compound_trigger_sql):
+            result = get_sql(vid, False, schema=schema, name=name)
+            if not isinstance(result, str):
+                raise ExecuteError(result.get_data(as_text=True))
+            sql += result
+        return sql
+
+    # The start of pg_get_ruledef(): CREATE RULE name AS ON event TO
+    # schema.view, with the names quoted where needed.
+    _RULE_IDENT = r'(?:"(?:[^"]|"")*"|[^\s".]+)'
+    _RULE_TARGET = re.compile(
+        r'(CREATE RULE ' + _RULE_IDENT + r' AS\s+ON \w+ TO )' +
+        _RULE_IDENT + r'\.' + _RULE_IDENT)
+
+    def _get_recreate_rules_sql(self, vid, schema, name):
+        """
+        Get the SQL to create the rules of the view again. They are taken
+        from pg_get_ruledef() as they are, so that nothing of them is lost,
+        with only the view they are on changed to the recreated one.
+        :param vid: View Id.
+        :param schema: schema of the recreated view.
+        :param name: name of the recreated view.
+        :return: sql for the rules of the view.
+        """
+        status, res = self.conn.execute_dict(render_template("/".join(
+            ['rules', self._SQL_PREFIX + self._PROPERTIES_SQL]), tid=vid))
+        if not status:
+            raise ExecuteError(res)
+
+        view = self.qtIdent(self.conn, schema, name)
+        sql = ''
+        for rule in res['rows']:
+            if rule['system_rule']:
+                continue
+            match = ViewNode._RULE_TARGET.match(rule['definition'])
+            if match is None:
+                raise ExecuteError(gettext(
+                    'Could not get the definition of the rule {0}.').format(
+                    rule['name']))
+            sql += '\n{0}{1}{2}\n'.format(
+                match.group(1), view, rule['definition'][match.end():])
+            if rule['comment']:
+                sql += '\nCOMMENT ON RULE {0} ON {1}\n    IS {2};\n'.format(
+                    self.qtIdent(self.conn, rule['name']), view,
+                    get_driver(PG_DEFAULT_DRIVER).qtLiteral(
+                        rule['comment'], self.conn))
         return sql
 
     def _get_create_view_sql(self, data):
@@ -1191,33 +1254,6 @@ class ViewNode(PGChildNodeView, VacuumSettings, SchemaDiffViewCompare):
 
         return data
 
-    def get_trigger_column_details(self, tid, clist):
-        """
-        This function will fetch list of column for trigger
-
-        Args:
-            tid: Table OID
-            clist: List of columns
-
-        Returns:
-            Updated properties data with column
-        """
-
-        self.trigger_temp_path = 'schemas/triggers'
-        SQL = render_template("/".join([self.trigger_temp_path,
-                                        self._GET_COLUMNS_SQL]),
-                              tid=tid, clist=clist)
-        status, rset = self.conn.execute_2darray(SQL)
-        if not status:
-            return internal_server_error(errormsg=rset)
-        # 'tgattr' contains list of columns from table used in trigger
-        columns = []
-
-        for row in rset['rows']:
-            columns.append({'column': row['name']})
-
-        return columns
-
     def get_rule_sql(self, vid, display_comments=True):
         """
         Get all non system rules of view node,
@@ -1257,13 +1293,15 @@ class ViewNode(PGChildNodeView, VacuumSettings, SchemaDiffViewCompare):
         return sql_data
 
     def _generate_and_return_trigger_sql(self, vid, data, display_comments,
-                                         sql_data):
+                                         sql_data, schema=None, name=None):
         """
         Iterate trigger data and generate sql for different tabs of trigger.
         vid: View ID
         data: Trigger data for iteration.
         display_comments: comments for sql
         sql_data: Sql queries
+        schema, name: create the triggers on this view instead of the one
+        they are on now.
         return: Check if any error then return error, else return sql data.
         """
 
@@ -1286,17 +1324,17 @@ class ViewNode(PGChildNodeView, VacuumSettings, SchemaDiffViewCompare):
             if len(res['rows']) == 0:
                 continue
             res_rows = dict(res['rows'][0])
-            res_rows['table'] = res_rows['relname']
-            res_rows['schema'] = self.view_schema
+            res_rows['table'] = name or res_rows['relname']
+            res_rows['schema'] = schema or self.view_schema
 
-            if len(res_rows['tgattr']) > 1:
+            if res_rows['tgattr']:
                 columns = ', '.join(res_rows['tgattr'].split(' '))
                 SQL = render_template("/".join(
                     [self.ct_trigger_temp_path,
                      'sql/{0}/#{1}#/get_columns.sql'.format(
                          self.manager.server_type,
                          self.manager.version)]),
-                    tid=trigger['oid'],
+                    tid=vid,
                     clist=columns)
 
                 status, rset = self.conn.execute_2darray(SQL)
@@ -1321,7 +1359,8 @@ class ViewNode(PGChildNodeView, VacuumSettings, SchemaDiffViewCompare):
 
         return False, '', sql_data
 
-    def get_compound_trigger_sql(self, vid, display_comments=True):
+    def get_compound_trigger_sql(self, vid, display_comments=True,
+                                 schema=None, name=None):
         """
         Get all compound trigger nodes associated with view node,
         generate their sql and render into sql tab
@@ -1345,14 +1384,15 @@ class ViewNode(PGChildNodeView, VacuumSettings, SchemaDiffViewCompare):
 
             is_error, errmsg, sql_data = \
                 self._generate_and_return_trigger_sql(
-                    vid, data, display_comments, sql_data)
+                    vid, data, display_comments, sql_data, schema, name)
 
             if is_error:
                 return errmsg
 
         return sql_data
 
-    def get_trigger_sql(self, vid, display_comments=True):
+    def get_trigger_sql(self, vid, display_comments=True, schema=None,
+                        name=None):
         """
         Get all trigger nodes associated with view node,
         generate their sql and render
@@ -1360,6 +1400,8 @@ class ViewNode(PGChildNodeView, VacuumSettings, SchemaDiffViewCompare):
         """
         from pgadmin.browser.server_groups.servers.databases.schemas.utils \
             import trigger_definition
+        from pgadmin.browser.server_groups.servers.databases.schemas. \
+            tables.triggers import utils as trigger_utils
 
         # Define template path
         self.trigger_temp_path = 'triggers'
@@ -1393,18 +1435,18 @@ class ViewNode(PGChildNodeView, VacuumSettings, SchemaDiffViewCompare):
                 res_rows['tgargs'] = ', '.join(
                     res_rows['tgargs'])
 
-            if len(res_rows['tgattr']) > 1:
+            if res_rows['tgattr']:
                 columns = ', '.join(res_rows['tgattr'].split(' '))
-                res_rows['columns'] = self.get_trigger_column_details(
-                    trigger['oid'], columns)
+                res_rows['columns'] = trigger_utils.get_column_details(
+                    self.conn, vid, columns)
             res_rows = trigger_definition(res_rows)
 
             # It should be relname and not table, but in create.sql
             # (which is referred from many places) we have used
             # data.table and not data.relname so compatibility add new key as
             # table in res_rows.
-            res_rows['table'] = res_rows['relname']
-            res_rows['schema'] = self.view_schema
+            res_rows['table'] = name or res_rows['relname']
+            res_rows['schema'] = schema or self.view_schema
 
             # Get trigger function with its schema name
             SQL = render_template("/".join([
