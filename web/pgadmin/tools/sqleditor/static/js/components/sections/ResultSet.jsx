@@ -1603,9 +1603,8 @@ export function ResultSet() {
       }
       let insPosn = 0;
       if(selectedRows.size > 0) {
-        let selectedRowsSorted = Array.from(selectedRows);
-        selectedRowsSorted.sort();
-        insPosn = _.findIndex(rows, (r)=>rowKeyGetter(r)==selectedRowsSorted[selectedRowsSorted.length-1])+1;
+        // Below the lowest selected row, as shown in the grid.
+        insPosn = _.findLastIndex(rows, (r)=>selectedRows.has(rowKeyGetter(r)))+1;
       }
       let byteaCellSelection = columns.filter(o=>o.type=='bytea');
       if (byteaCellSelection.length>0) {
@@ -1636,7 +1635,7 @@ export function ResultSet() {
     };
     eventBus.registerListener(QUERY_TOOL_EVENTS.TRIGGER_ADD_ROWS, triggerAddRows);
     return ()=>eventBus.deregisterListener(QUERY_TOOL_EVENTS.TRIGGER_ADD_ROWS, triggerAddRows);
-  }, [columns, selectedRows.size, queryData?.can_insert]);
+  }, [columns, rows, selectedRows, queryData?.can_insert]);
 
   const gvColumnsSignature = React.useMemo(() => columns.map(c => c.key).join(','), [columns]);
 
