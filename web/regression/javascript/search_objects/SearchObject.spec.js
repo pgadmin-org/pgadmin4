@@ -107,17 +107,42 @@ describe('SearchObjects', ()=>{
 
   describe('SearchObjects', ()=>{
     let ctrl;
-    let ctrlMount = async ()=>{
+    let ctrlMount = async (previousFocus)=>{
+      const frameFocus = previousFocus?.contentDocument?.activeElement;
       await act(async ()=>{
         ctrl = await render(
           <Theme>
-            <SearchObjects nodeData={nodeData}/>
+            <SearchObjects nodeData={nodeData} previousFocus={previousFocus} frameFocus={frameFocus}/>
           </Theme>
         );
       });
       return render();
     };
     const user = userEvent.setup();
+
+    it.each([false, true])('restores typing at the previous cursor position (iframe: %s)', async (inFrame)=>{
+      const frame = inFrame ? document.body.appendChild(document.createElement('iframe')) : null;
+      const editorDocument = frame?.contentDocument ?? document;
+      const focusWindow = frame && jest.spyOn(frame.contentWindow, 'focus').mockImplementation(()=>{});
+      const editor = editorDocument.body.appendChild(editorDocument.createElement('textarea'));
+      try {
+        editor.value = 'SELECT 1';
+        editor.focus();
+        editor.setSelectionRange(7, 7);
+        await ctrlMount(frame ?? editor);
+        expect(ctrl.getByRole('searchbox')).toHaveFocus();
+        ctrl.unmount();
+        await waitFor(()=>expect(document.activeElement).toBe(frame ?? editor));
+        expect(editorDocument.activeElement).toBe(editor);
+        if(inFrame) expect(focusWindow).toHaveBeenCalled();
+        expect(editor.selectionStart).toBe(7);
+        await user.keyboard('2');
+        expect(editor.value).toBe('SELECT 21');
+      } finally {
+        editor.remove();
+        frame?.remove();
+      }
+    });
 
     it('search', async ()=>{
       await ctrlMount();

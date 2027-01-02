@@ -297,7 +297,19 @@ function getComparator(sortColumn) {
     return dir*(a[key].localeCompare(b[key]));
   };
 }
-export default function SearchObjects({nodeData}) {
+export default function SearchObjects({nodeData, previousFocus, frameFocus}) {
+  React.useLayoutEffect(()=>{
+    return ()=>{
+      requestAnimationFrame(()=>{
+        if(!previousFocus?.isConnected || previousFocus === document.body) return;
+        previousFocus.focus({preventScroll: true});
+        previousFocus.contentWindow?.focus();
+        if(frameFocus?.isConnected && frameFocus !== previousFocus.contentDocument?.body) {
+          frameFocus.focus({preventScroll: true});
+        }
+      });
+    };
+  }, [previousFocus, frameFocus]);
   const [type, setType] = React.useState(()=>(
     usePreferences.getState().getPreferencesForModule('search_objects').default_object_type || 'all'
   ));
@@ -484,4 +496,6 @@ export default function SearchObjects({nodeData}) {
 
 SearchObjects.propTypes = {
   nodeData: PropTypes.object,
+  previousFocus: PropTypes.object,
+  frameFocus: PropTypes.object,
 };

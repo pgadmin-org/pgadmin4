@@ -79,12 +79,14 @@ export default class SearchObjectModule {
     const nodeData = pgBrowser.tree.getTreeNodeHierarchy(treeItem);
     const panelTitle = gettext('Search Objects - ') + getPanelTitle(pgBrowser, treeItem);
     const panelId = BROWSER_PANELS.SEARCH_OBJECTS;
+    const previousFocus = document.activeElement;
+    const frameFocus = previousFocus?.contentDocument?.activeElement;
     pgAdmin.Browser.docker.default_workspace.openDialog({
       id: panelId,
       title: panelTitle,
       manualClose: false,
       content: (
-        <SearchObjects nodeData={nodeData}/>
+        <SearchObjects nodeData={nodeData} previousFocus={previousFocus} frameFocus={frameFocus}/>
       )
     }, pgAdmin.Browser.stdW.md, pgAdmin.Browser.stdH.lg);
   }
